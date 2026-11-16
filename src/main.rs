@@ -4,6 +4,7 @@ mod i18n;
 mod neighbors;
 #[cfg(target_os = "linux")]
 mod privileges;
+mod runner;
 mod startup;
 mod tray;
 fn main() -> std::process::ExitCode {

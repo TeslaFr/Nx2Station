@@ -6,13 +6,14 @@ license = "MIT"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:eframe", "dep:tray-icon", "dep:gtk", "dep:directories", "dep:serde", "dep:serde_json"]
+desktop = ["dep:eframe", "dep:tray-icon", "dep:gtk", "dep:directories", "dep:serde", "dep:serde_json", "dep:serde_norway"]
 
 [dependencies]
 tray-icon = { version = "0.21", optional = true, default-features = false }
 directories = { version = "6", optional = true }
 serde = { version = "1", optional = true, features = ["derive"] }
 serde_json = { version = "1", optional = true }
+serde_norway = { version = "0.9.42", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 eframe = { version = "0.37", optional = true, default-features = false, features = ["wgpu", "default_fonts"] }
