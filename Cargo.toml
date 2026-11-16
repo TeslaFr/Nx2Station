@@ -6,7 +6,7 @@ license = "MIT"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:eframe", "dep:tray-icon", "dep:gtk", "dep:directories", "dep:serde", "dep:serde_json", "dep:serde_norway", "dep:sha2", "dep:flate2", "dep:tar", "dep:zip", "dep:ureq", "dep:libc"]
+desktop = ["dep:eframe", "dep:tray-icon", "dep:gtk", "dep:directories", "dep:serde", "dep:serde_json", "dep:serde_norway", "dep:sha2", "dep:flate2", "dep:tar", "dep:zip", "dep:ureq", "dep:libc", "dep:windows-sys"]
 
 [dependencies]
 tray-icon = { version = "0.21", optional = true, default-features = false }
@@ -25,6 +25,9 @@ libc = { version = "=0.2.191", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 eframe = { version = "0.37", optional = true, default-features = false, features = ["wgpu", "default_fonts"] }
+# Kill a script phase's whole process tree via a job object (no process groups
+# on Windows). Only the job-object, process-creation and base handle bindings.
+windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 eframe = { version = "0.37", optional = true, default-features = false, features = ["wgpu", "default_fonts"] }

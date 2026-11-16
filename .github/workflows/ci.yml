@@ -53,7 +53,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Verify pinned Node checksums against nodejs.org
-        if: runner.os == 'Linux' || runner.os == 'macOS'
+        if: runner.os == 'Linux' || runner.os == 'macOS' || runner.os == 'Windows'
         shell: bash
         run: |
           set -euo pipefail

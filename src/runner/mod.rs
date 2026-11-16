@@ -189,7 +189,7 @@ impl Drop for FinishGuard {
 
 /// Parse the major version out of a `vX.Y.Z` string. Only used by the Node
 /// provisioning path, on the platforms the runner supports.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn node_major(version: &str) -> Option<u32> {
     version
         .trim_start_matches('v')
@@ -199,7 +199,7 @@ fn node_major(version: &str) -> Option<u32> {
 }
 
 /// Which Node runtime a run should use.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NodeChoice {
     /// Reuse the system Node already on PATH; the value is its major version.
@@ -211,7 +211,7 @@ enum NodeChoice {
 
 /// A probe for a system Node/npm, behind a trait so tests never depend on a
 /// real Node being installed.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub trait SystemNode {
     /// The major version of the system `node`, or `None` when it is absent or
     /// its version cannot be parsed.
@@ -221,25 +221,41 @@ pub trait SystemNode {
 }
 
 /// The real probe: runs `node --version` and `npm --version` on the host.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct HostNode;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// Run `<program> <arg>` to probe a system tool. On Windows `npm` is `npm.cmd`,
+/// which `Command::new("npm")` cannot resolve (CreateProcess only appends
+/// `.exe`), so the probe goes through `cmd /C` there, exactly like the phases;
+/// `CREATE_NO_WINDOW` keeps a console from flashing for this GUI app.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn probe_tool(program: &str, arg: &str) -> Option<std::process::Output> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/C", program, arg])
+            .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+            .output()
+            .ok()
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new(program).arg(arg).output().ok()
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl SystemNode for HostNode {
     fn version(&self) -> Option<u32> {
-        let output = std::process::Command::new("node")
-            .arg("--version")
-            .output()
-            .ok()?;
+        let output = probe_tool("node", "--version")?;
         if !output.status.success() {
             return None;
         }
         node_major(String::from_utf8_lossy(&output.stdout).trim())
     }
     fn has_npm(&self) -> bool {
-        std::process::Command::new("npm")
-            .arg("--version")
-            .output()
+        probe_tool("npm", "--version")
             .map(|o| o.status.success())
             .unwrap_or(false)
     }
@@ -250,7 +266,7 @@ impl SystemNode for HostNode {
 /// major (if present) and `npm` whether system npm is present. A system Node is
 /// reused only when `force_standalone` is off, the Node is present and new
 /// enough, and npm is present too; otherwise the private runtime is chosen.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn choose_node(
     min: Option<u32>,
     force_standalone: bool,
@@ -270,7 +286,7 @@ fn choose_node(
 /// bin dir to prepend to PATH when the private runtime is used, or `None` when
 /// a compatible system Node is reused (it is already on PATH). The chosen
 /// runtime is logged to the console. Only the private branch downloads.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn resolve_node(
     minimum: u32,
     force_standalone: bool,
@@ -340,7 +356,7 @@ fn run_chain(
     update: bool,
     force_standalone: bool,
 ) -> Result<i32, String> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         run_chain_supported(
             script,
@@ -353,7 +369,7 @@ fn run_chain(
             force_standalone,
         )
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = (
             script,
@@ -369,7 +385,7 @@ fn run_chain(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[allow(clippy::too_many_arguments)]
 fn run_chain_supported(
     script: &Script,
@@ -442,9 +458,13 @@ fn run_chain_supported(
     Ok(last)
 }
 
-/// Pure-logic test, kept platform-neutral. `node_major` only exists on the
-/// Node provisioning path (Linux/macOS), so its test is gated the same way.
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+/// Pure-logic test, kept platform-neutral. `node_major` and `choose_node` only
+/// exist on the Node provisioning path (Linux/macOS/Windows), so these pure
+/// tests are gated the same way; they need no shell and run everywhere it does.
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 mod logic_tests {
     use super::{NodeChoice, choose_node, node_major};
 

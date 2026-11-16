@@ -10,6 +10,12 @@ use super::archive;
 use super::fetch::{Fetch, Fetched};
 use super::manifest::{self, NodeBuild, Target};
 
+/// The Node executable's file name on the host (`node.exe` on Windows).
+#[cfg(windows)]
+const NODE_EXE: &str = "node.exe";
+#[cfg(not(windows))]
+const NODE_EXE: &str = "node";
+
 /// Short slug naming the OS/arch pair inside the runtime path.
 fn target_slug(target: Target) -> String {
     format!("{}-{}", target.os, target.arch)
@@ -97,7 +103,7 @@ fn install_node(
     let bin_dir = dest.join(build.bin_subdir);
     // Fast path: a completed install is always whole (it is renamed into place
     // atomically), so the node binary being present means it is ready.
-    if bin_dir.join("node").exists() {
+    if bin_dir.join(NODE_EXE).exists() {
         return Ok(bin_dir);
     }
 
@@ -107,7 +113,7 @@ fn install_node(
 
     with_runtime_lock(&lock_path, || {
         // Another installer may have finished while we waited for the lock.
-        if bin_dir.join("node").exists() {
+        if bin_dir.join(NODE_EXE).exists() {
             return Ok(bin_dir.clone());
         }
 
@@ -135,8 +141,14 @@ fn install_node(
         ));
         let _ = std::fs::remove_dir_all(&temp);
 
+        // Windows Node ships as a `.zip`; every other target ships as `.tar.gz`.
+        let extract: fn(&[u8], &Path) -> Result<(), String> = if build.url.ends_with(".zip") {
+            archive::extract_zip
+        } else {
+            archive::extract_tar_gz
+        };
         let result = (|| -> Result<(), String> {
-            archive::extract_tar_gz(&bytes, &temp)?;
+            extract(&bytes, &temp)?;
             validate_node(&temp.join(build.bin_subdir))?;
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -157,7 +169,7 @@ fn install_node(
 
 /// Validate a freshly extracted runtime by running its `node --version`.
 fn validate_node(bin_dir: &Path) -> Result<(), String> {
-    let node = bin_dir.join("node");
+    let node = bin_dir.join(NODE_EXE);
     let output = Command::new(&node)
         .arg("--version")
         .output()

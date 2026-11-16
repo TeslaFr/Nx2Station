@@ -77,6 +77,28 @@ fn prepend_path(extra: &Path) -> Result<std::ffi::OsString, String> {
     std::env::join_paths(dirs).map_err(|e| format!("invalid PATH: {e}"))
 }
 
+/// Builds the command for a phase. On Windows every phase runs through
+/// `cmd /C` so that `PATH`/`PATHEXT` resolve `npm.cmd` and other `.cmd`/`.bat`
+/// shims (`Command::new("npm")` cannot, since CreateProcess only appends
+/// `.exe`); `CREATE_NO_WINDOW` keeps a console from flashing for this GUI app.
+/// On Unix the program is spawned directly.
+fn build_command(program: &str, args: &[String]) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C").arg(program).args(args);
+        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        cmd
+    }
+}
+
 #[cfg(unix)]
 fn signal_tree(child: &Child, signal: i32) {
     // The child leads its own group (process_group(0)), so pgid == pid.
@@ -85,19 +107,98 @@ fn signal_tree(child: &Child, signal: i32) {
     let _ = unsafe { libc::killpg(child.id() as libc::pid_t, signal) };
 }
 
-#[cfg(not(unix))]
-fn signal_tree(child: &mut Child, _signal: i32) {
-    let _ = child.kill();
-}
-
 #[cfg(unix)]
 const SIGTERM: i32 = libc::SIGTERM;
 #[cfg(unix)]
 const SIGKILL: i32 = libc::SIGKILL;
-#[cfg(not(unix))]
-const SIGTERM: i32 = 15;
-#[cfg(not(unix))]
-const SIGKILL: i32 = 9;
+
+/// Owns a Windows job object used to terminate a phase's whole process tree.
+/// Windows has no process groups or signals, so the child (and every process it
+/// spawns) is assigned to a job; terminating or closing the job kills the tree.
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject,
+    };
+
+    pub(super) struct Job {
+        handle: HANDLE,
+    }
+
+    impl Job {
+        /// Create an anonymous job marked KILL_ON_JOB_CLOSE, so closing the last
+        /// handle also kills every process still assigned to it.
+        pub(super) fn create() -> Result<Self, String> {
+            // SAFETY: a standard Win32 call; null attributes/name request an
+            // anonymous job with default security.
+            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if handle.is_null() {
+                return Err(format!(
+                    "CreateJobObjectW failed: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            let job = Job { handle };
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = Default::default();
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // SAFETY: `info` is a valid, correctly sized extended-limit struct
+            // that outlives the call.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    job.handle,
+                    JobObjectExtendedLimitInformation,
+                    std::ptr::addr_of!(info).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+            if ok == 0 {
+                return Err(format!(
+                    "SetInformationJobObject failed: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            Ok(job)
+        }
+
+        /// Assign `child` to the job right after spawn. Nested jobs are allowed
+        /// on Windows 8+, so this succeeds even if the child is already in a job.
+        pub(super) fn assign(&self, child: &Child) -> Result<(), String> {
+            let process: HANDLE = child.as_raw_handle() as HANDLE;
+            // SAFETY: both handles are valid; the child was just spawned.
+            let ok = unsafe { AssignProcessToJobObject(self.handle, process) };
+            if ok == 0 {
+                return Err(format!(
+                    "AssignProcessToJobObject failed: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            Ok(())
+        }
+
+        /// Terminate every process in the job with exit code 1. This also frees
+        /// any output pipes a lingering descendant was holding open.
+        pub(super) fn terminate(&self) {
+            // SAFETY: the job handle is valid for the lifetime of `self`.
+            let _ = unsafe { TerminateJobObject(self.handle, 1) };
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // Closing the last handle to a KILL_ON_JOB_CLOSE job also kills any
+            // process still assigned to it.
+            // SAFETY: `handle` came from CreateJobObjectW and is closed once.
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
 
 /// True once the leader has exited. On Unix it is left as an unreaped zombie
 /// (WNOWAIT) so its pid/pgid stays reserved until the final `wait()`.
@@ -122,6 +223,7 @@ fn leader_exited(child: &mut Child) -> bool {
 
 /// SIGTERM the group, give `done` up to TERM_GRACE to become true, then
 /// SIGKILL the group. The leader must not have been reaped.
+#[cfg(unix)]
 fn stop_tree(child: &mut Child, done: impl Fn(&mut Child) -> bool) {
     signal_tree(child, SIGTERM);
     let deadline = Instant::now() + TERM_GRACE;
@@ -150,8 +252,9 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// Runs `phase` in `cwd`, streaming output into `console`. When `extra_path` is
 /// `Some`, it is prepended to `PATH` (the provisioned runtime's bin dir); when
 /// `None`, `PATH` is left untouched, so a script that declares no runtime is not
-/// handed any provisioned one. When `stop` becomes true the whole process group
-/// is terminated. Returns the exit code (128+signal when signalled).
+/// handed any provisioned one. When `stop` becomes true the whole process tree
+/// is terminated (the process group on Unix, a job object on Windows). Returns
+/// the exit code (128+signal when signalled on Unix).
 pub fn run_phase(
     phase: &Phase,
     cwd: &Path,
@@ -160,9 +263,8 @@ pub fn run_phase(
     console: &Console,
 ) -> Result<i32, String> {
     let (program, args) = phase.argv.split_first().ok_or("empty command")?;
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .current_dir(cwd)
+    let mut cmd = build_command(program, args);
+    cmd.current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -174,9 +276,18 @@ pub fn run_phase(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
+    // On Windows the job must exist before spawn so the child can be assigned
+    // the instant it exists; closing it on any early return kills the tree.
+    #[cfg(windows)]
+    let job = job::Job::create()?;
+
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot start {program}: {e}"))?;
+
+    // Place the child (and thus every process it spawns) under the job at once.
+    #[cfg(windows)]
+    job.assign(&child)?;
 
     let out = child.stdout.take().map(|r| {
         let c = console.clone();
@@ -192,18 +303,24 @@ pub fn run_phase(
     loop {
         if leader_exited(&mut child) {
             // Let the pumps drain normally; if a background process kept the
-            // pipes open, tear the group down so they reach EOF.
+            // pipes open, tear the tree down so they reach EOF.
             let deadline = Instant::now() + TERM_GRACE;
             while Instant::now() < deadline && !pumps_done(&handles) {
                 thread::sleep(Duration::from_millis(10));
             }
             if !pumps_done(&handles) {
+                #[cfg(unix)]
                 stop_tree(&mut child, |_| pumps_done(&handles));
+                #[cfg(windows)]
+                job.terminate();
             }
             break;
         }
         if stop.load(Ordering::SeqCst) {
+            #[cfg(unix)]
             stop_tree(&mut child, leader_exited);
+            #[cfg(windows)]
+            job.terminate();
             break;
         }
         thread::sleep(POLL);
@@ -289,7 +406,21 @@ mod tests {
     }
 
     #[test]
-    fn spawn_failure_is_an_error() {
+    fn an_empty_command_is_an_error() {
+        let console = Console::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let tmp = std::env::temp_dir();
+        let empty = Phase { argv: vec![] };
+        assert!(run_phase(&empty, &tmp, None, &stop, &console).is_err());
+    }
+
+    // On Unix a missing program fails to spawn (an error). On Windows the phase
+    // runs through `cmd /C`, which spawns fine and then exits non-zero when the
+    // command is not found, so this is a failing exit code, not a spawn error;
+    // that path is covered by the chain's "command failed" handling instead.
+    #[cfg(unix)]
+    #[test]
+    fn spawning_a_missing_binary_is_an_error() {
         let console = Console::default();
         let stop = Arc::new(AtomicBool::new(false));
         let tmp = std::env::temp_dir();
@@ -297,8 +428,6 @@ mod tests {
             argv: vec!["/definitely/not/a/binary".into()],
         };
         assert!(run_phase(&phase, &tmp, None, &stop, &console).is_err());
-        let empty = Phase { argv: vec![] };
-        assert!(run_phase(&empty, &tmp, None, &stop, &console).is_err());
     }
 
     #[cfg(unix)]

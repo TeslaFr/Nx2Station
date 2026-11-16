@@ -47,6 +47,22 @@ const NODE_MACOS_ARM64: NodeBuild = NodeBuild {
     bin_subdir: "node-v24.22.3-darwin-arm64/bin",
 };
 
+// Windows Node ships as a `.zip` whose root folder holds `node.exe` and
+// `npm.cmd` directly (no `bin/` subdir), so `bin_subdir` is that root folder.
+const NODE_WINDOWS_X64: NodeBuild = NodeBuild {
+    version: "v24.22.3",
+    url: "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip",
+    sha256: "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
+    bin_subdir: "node-v24.22.3-win-x64",
+};
+
+const NODE_WINDOWS_ARM64: NodeBuild = NodeBuild {
+    version: "v24.22.3",
+    url: "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-arm64.zip",
+    sha256: "b3cc74a295b39d4f273271e96f58c06dd2b35757ca12abec64c7d0598b434f14",
+    bin_subdir: "node-v24.22.3-win-arm64",
+};
+
 /// The host target, or `None` where no Node build is pinned yet.
 pub fn current_target() -> Option<Target> {
     let arch = match std::env::consts::ARCH {
@@ -57,6 +73,7 @@ pub fn current_target() -> Option<Target> {
     let os = match std::env::consts::OS {
         "linux" => "linux",
         "macos" => "macos",
+        "windows" => "windows",
         _ => return None,
     };
     Some(Target { os, arch })
@@ -69,6 +86,8 @@ pub fn node_build(target: Target) -> Option<&'static NodeBuild> {
         ("linux", "aarch64") => Some(&NODE_LINUX_ARM64),
         ("macos", "x86_64") => Some(&NODE_MACOS_X64),
         ("macos", "aarch64") => Some(&NODE_MACOS_ARM64),
+        ("windows", "x86_64") => Some(&NODE_WINDOWS_X64),
+        ("windows", "aarch64") => Some(&NODE_WINDOWS_ARM64),
         _ => None,
     }
 }
@@ -131,9 +150,34 @@ mod tests {
     }
 
     #[test]
-    fn the_host_target_has_a_pinned_build_on_linux_or_macos() {
-        if cfg!(any(target_os = "linux", target_os = "macos")) {
-            let target = current_target().expect("x86_64/aarch64 host");
+    fn a_windows_node_build_is_pinned_and_consistent() {
+        for arch in ["x86_64", "aarch64"] {
+            let build = node_build(Target {
+                os: "windows",
+                arch,
+            })
+            .unwrap();
+            assert!(build.url.ends_with(".zip"));
+            assert_eq!(build.sha256.len(), 64);
+            assert!(build.url.contains(build.version));
+            let node_arch = if arch == "x86_64" { "x64" } else { "arm64" };
+            // The Windows bin_subdir is the extracted root folder itself (no /bin).
+            assert_eq!(
+                build.bin_subdir,
+                format!("node-{}-win-{node_arch}", build.version)
+            );
+            assert!(build.url.ends_with(&format!("-win-{node_arch}.zip")));
+        }
+    }
+
+    #[test]
+    fn the_host_target_has_a_pinned_build() {
+        if cfg!(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "windows"
+        )) {
+            let target = current_target().expect("supported x86_64/aarch64 host");
             assert!(node_build(target).is_some());
         }
     }
