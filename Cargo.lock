@@ -1905,6 +1905,7 @@ dependencies = [
  "eframe",
  "flate2",
  "gtk",
+ "libc",
  "serde",
  "serde_json",
  "serde_norway",
