@@ -1,5 +1,6 @@
 use crate::{
     i18n::{self, Language, SavedDevice, Settings},
+    neighbors::Neighbors,
     tray::{Action, Tray},
 };
 use eframe::egui::{self, Color32, RichText};
@@ -35,6 +36,7 @@ pub struct App {
     new_name: String,
     /// Device being named in the dialog, with the text typed so far.
     naming: Option<(Ipv4Addr, String)>,
+    neighbors: Neighbors,
     quitting: bool,
     path: Option<PathBuf>,
 }
@@ -80,6 +82,7 @@ impl App {
             new_device: String::new(),
             new_name: String::new(),
             naming: None,
+            neighbors: Neighbors::default(),
             history,
             server: None,
             tray,
@@ -332,7 +335,20 @@ impl App {
                         }
                         ui.end_row();
                         for row in &rows {
-                            ui.label(source_label(language, row.source));
+                            let address = ui.label(source_label(language, row.source));
+                            if let Some(ip) = device_ip(row.source) {
+                                // Looked up only while the pointer is over it.
+                                address.on_hover_ui(|ui| {
+                                    ui.label(match self.neighbors.mac(ip) {
+                                        Some(mac) => {
+                                            format!("{} {mac}", language.text("MAC :", "MAC:"))
+                                        }
+                                        None => language
+                                            .text("Adresse MAC inconnue", "Unknown MAC address")
+                                            .into(),
+                                    });
+                                });
+                            }
                             ui.label(self.name_of(row.source).unwrap_or_default());
                             ui.label(match row.source {
                                 Source::Device(_) if row.added => language.text("Ajouté", "Added"),
@@ -883,6 +899,8 @@ mod tests {
                 new_device: String::new(),
                 new_name: String::new(),
                 naming: None,
+                // Tests never read the system neighbour table.
+                neighbors: Neighbors::fixed(BTreeMap::new()),
                 server: None,
                 tray: None,
                 actions,
@@ -1596,6 +1614,37 @@ mod tests {
         assert_eq!(borders(&frame(egui::ViewportClass::Immediate)), [screen]);
         // Embedded in the main window, egui's own window frame outlines it.
         assert!(borders(&frame(egui::ViewportClass::EmbeddedWindow)).is_empty());
+    }
+    /// Leaves the pointer still over `pos` long enough for a tooltip to show.
+    fn hover(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) -> egui::FullOutput {
+        let mut out = pointer_frame(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+        for _ in 0..90 {
+            out = pointer_frame(app, ctx, vec![]);
+        }
+        out
+    }
+    #[test]
+    fn hovering_an_ip_shows_its_mac_or_says_it_is_unknown() {
+        let (mut app, _) = app();
+        app.neighbors = Neighbors::fixed(BTreeMap::from([(D42, "98:b6:e9:01:02:03".into())]));
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        push(&app, 57, 1000, Category::Http, "x", "y");
+        app.history.push(Entry::server("DNS UDP", "boom"));
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let rows = pointer_frame(&mut app, &ctx, vec![]);
+        let over = |text: &str| find(&rows, text).unwrap().center();
+        let known = "MAC : 98:b6:e9:01:02:03";
+        let unknown = "Adresse MAC inconnue";
+        let out = hover(&mut app, &ctx, over("192.168.1.42"));
+        assert!(find(&out, known).is_some());
+        assert!(find(&out, unknown).is_none());
+        let out = hover(&mut app, &ctx, over("192.168.1.57"));
+        assert!(find(&out, unknown).is_some());
+        assert!(find(&out, known).is_none());
+        let out = hover(&mut app, &ctx, over("serveur"));
+        assert!(find(&out, unknown).is_none());
+        assert!(find(&out, known).is_none());
     }
     #[test]
     fn a_missing_tray_keeps_traffic_windows_open() {
