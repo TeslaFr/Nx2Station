@@ -52,6 +52,16 @@ jobs:
       - run: cargo test --locked --no-default-features
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Verify pinned Node archives
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -eu
+          for url in $(grep -o 'https://nodejs.org/dist/[^"]*\.tar\.gz' src/runner/manifest.rs); do
+            want=$(grep -A1 "$url" src/runner/manifest.rs | grep -o '[0-9a-f]\{64\}')
+            got=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)
+            [ "$want" = "$got" ] || { echo "SHA-256 mismatch for $url: manifest $want, actual $got"; exit 1; }
+          done
       - run: cargo build --locked --release
       - name: Verify Windows runtime and administrator manifest
         if: runner.os == 'Windows'
