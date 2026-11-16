@@ -17,8 +17,10 @@
 # A device row shows a "Scripts" button listing the visible scripts; selecting
 # one runs it against that row's IPv4 address, with {IP} substituted into the
 # commands. Output streams into a console panel with a Stop button. One run at
-# a time. Runtimes (currently only Node.js) are private to the application and
-# downloaded on first use; this is Linux-only for now.
+# a time. Runtimes (currently only Node.js): by default a compatible system Node
+# is reused when present (its major is high enough and npm is available),
+# otherwise a private copy is downloaded on first use. A settings checkbox can
+# force the private runtime (settings.json: force_standalone). Linux-only for now.
 
 scripts:
   # Run a project straight from its Git repository (no local git needed; the

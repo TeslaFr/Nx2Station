@@ -55,6 +55,10 @@ pub struct Settings {
     /// source is shown once and not on every launch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub confirmed_sources: Vec<String>,
+    /// Always provision the private, downloaded runtime for a script, instead of
+    /// reusing a compatible system runtime (the default) when one is present.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub force_standalone: bool,
 }
 /// A device remembered across sessions because the user added or named it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -90,13 +90,16 @@ impl Runner {
 
     /// Start running `script` against `ip` on a background thread. Refuses a
     /// second run while one is already active. With `update` true the project
-    /// tree is conditionally refreshed (ETag) before the phases run.
+    /// tree is conditionally refreshed (ETag) before the phases run. With
+    /// `force_standalone` true the private, downloaded runtime is always used;
+    /// otherwise a compatible system runtime is reused when present.
     pub fn launch<F: Fetch + Send + 'static>(
         &self,
         script: Script,
         ip: Ipv4Addr,
         data_dir: PathBuf,
         update: bool,
+        force_standalone: bool,
         fetch: F,
     ) -> Result<(), String> {
         if self
@@ -128,7 +131,16 @@ impl Runner {
                 active,
                 finished: false,
             };
-            let outcome = run_chain(&script, ip, &data_dir, &fetch, &stop, &console, update);
+            let outcome = run_chain(
+                &script,
+                ip,
+                &data_dir,
+                &fetch,
+                &stop,
+                &console,
+                update,
+                force_standalone,
+            );
             // A user Stop takes precedence over however the chain happened to
             // end (a killed phase looks like exit 143, a cancelled download
             // returns an error): report a neutral stopped state, not a failure.
@@ -186,6 +198,127 @@ fn node_major(version: &str) -> Option<u32> {
         .and_then(|major| major.parse().ok())
 }
 
+/// Which Node runtime a run should use.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NodeChoice {
+    /// Reuse the system Node already on PATH; the value is its major version.
+    /// Nothing is downloaded and no bin dir is prepended.
+    System(u32),
+    /// Provision and use the private, pinned Node.
+    Private,
+}
+
+/// A probe for a system Node/npm, behind a trait so tests never depend on a
+/// real Node being installed.
+#[cfg(target_os = "linux")]
+pub trait SystemNode {
+    /// The major version of the system `node`, or `None` when it is absent or
+    /// its version cannot be parsed.
+    fn version(&self) -> Option<u32>;
+    /// Whether a system `npm` is present and runnable.
+    fn has_npm(&self) -> bool;
+}
+
+/// The real probe: runs `node --version` and `npm --version` on the host.
+#[cfg(target_os = "linux")]
+struct HostNode;
+
+#[cfg(target_os = "linux")]
+impl SystemNode for HostNode {
+    fn version(&self) -> Option<u32> {
+        let output = std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        node_major(String::from_utf8_lossy(&output.stdout).trim())
+    }
+    fn has_npm(&self) -> bool {
+        std::process::Command::new("npm")
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+}
+
+/// Decide which Node runtime to use. Pure, so it is exhaustively unit-tested.
+/// `min` is the script's minimum major (if any); `system` is the system Node's
+/// major (if present) and `npm` whether system npm is present. A system Node is
+/// reused only when `force_standalone` is off, the Node is present and new
+/// enough, and npm is present too; otherwise the private runtime is chosen.
+#[cfg(target_os = "linux")]
+fn choose_node(
+    min: Option<u32>,
+    force_standalone: bool,
+    system: Option<u32>,
+    npm: bool,
+) -> NodeChoice {
+    if force_standalone {
+        return NodeChoice::Private;
+    }
+    match system {
+        Some(major) if npm && manifest::satisfies(major, min) => NodeChoice::System(major),
+        _ => NodeChoice::Private,
+    }
+}
+
+/// Resolve the Node runtime for a script that declares `minimum`. Returns the
+/// bin dir to prepend to PATH when the private runtime is used, or `None` when
+/// a compatible system Node is reused (it is already on PATH). The chosen
+/// runtime is logged to the console. Only the private branch downloads.
+#[cfg(target_os = "linux")]
+fn resolve_node(
+    minimum: u32,
+    force_standalone: bool,
+    system: &dyn SystemNode,
+    data_dir: &Path,
+    fetch: &dyn Fetch,
+    stop: &Arc<AtomicBool>,
+    console: &Console,
+) -> Result<Option<PathBuf>, String> {
+    let choice = choose_node(
+        Some(minimum),
+        force_standalone,
+        system.version(),
+        system.has_npm(),
+    );
+    match choice {
+        NodeChoice::System(major) => {
+            console.push(
+                Stream::Status,
+                format!("Node systeme v{major} / System Node v{major}"),
+            );
+            Ok(None)
+        }
+        NodeChoice::Private => {
+            let target =
+                manifest::current_target().ok_or("no pinned Node build for this platform")?;
+            let build =
+                manifest::node_build(target).ok_or("no pinned Node build for this platform")?;
+            let shipped = node_major(build.version)
+                .ok_or_else(|| format!("cannot parse bundled Node version {}", build.version))?;
+            if !manifest::satisfies(shipped, Some(minimum)) {
+                return Err(format!(
+                    "script needs Node >= {minimum}, but the bundled runtime is {}",
+                    build.version
+                ));
+            }
+            if stopped(stop) {
+                return Err("stopped".to_string());
+            }
+            console.push(
+                Stream::Status,
+                format!("Node prive {v} / Private Node {v}", v = build.version),
+            );
+            Ok(Some(runtime::ensure_node(data_dir, target, fetch, stop)?))
+        }
+    }
+}
+
 fn stopped(stop: &Arc<AtomicBool>) -> bool {
     stop.load(Ordering::SeqCst)
 }
@@ -197,6 +330,7 @@ fn stopped(stop: &Arc<AtomicBool>) -> bool {
 /// Stage 1 is Linux-only. On any other platform the runner refuses to download
 /// and execute third-party code (the Windows build runs elevated), running
 /// nothing.
+#[allow(clippy::too_many_arguments)]
 fn run_chain(
     script: &Script,
     ip: Ipv4Addr,
@@ -205,19 +339,39 @@ fn run_chain(
     stop: &Arc<AtomicBool>,
     console: &Console,
     update: bool,
+    force_standalone: bool,
 ) -> Result<i32, String> {
     #[cfg(target_os = "linux")]
     {
-        run_chain_linux(script, ip, data_dir, fetch, stop, console, update)
+        run_chain_linux(
+            script,
+            ip,
+            data_dir,
+            fetch,
+            stop,
+            console,
+            update,
+            force_standalone,
+        )
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (script, ip, data_dir, fetch, stop, console, update);
+        let _ = (
+            script,
+            ip,
+            data_dir,
+            fetch,
+            stop,
+            console,
+            update,
+            force_standalone,
+        );
         Err("Les scripts ne sont pas encore pris en charge sur ce système.".to_string())
     }
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 fn run_chain_linux(
     script: &Script,
     ip: Ipv4Addr,
@@ -226,24 +380,21 @@ fn run_chain_linux(
     stop: &Arc<AtomicBool>,
     console: &Console,
     update: bool,
+    force_standalone: bool,
 ) -> Result<i32, String> {
-    // 1. Node runtime, only when the script asks for it.
+    // 1. Node runtime, only when the script asks for it. Either reuse a
+    // compatible system Node (nothing prepended; it is already on PATH) or
+    // provision the private one and prepend its bin dir.
     let node_bin = if let Some(minimum) = script.deps.node {
-        let target = manifest::current_target().ok_or("no pinned Node build for this platform")?;
-        let build = manifest::node_build(target).ok_or("no pinned Node build for this platform")?;
-        let shipped = node_major(build.version)
-            .ok_or_else(|| format!("cannot parse bundled Node version {}", build.version))?;
-        if !manifest::satisfies(shipped, Some(minimum)) {
-            return Err(format!(
-                "script needs Node >= {minimum}, but the bundled runtime is {}",
-                build.version
-            ));
-        }
-        if stopped(stop) {
-            return Err("stopped".to_string());
-        }
-        console.push(Stream::Status, "provisioning Node runtime");
-        Some(runtime::ensure_node(data_dir, target, fetch, stop)?)
+        resolve_node(
+            minimum,
+            force_standalone,
+            &HostNode,
+            data_dir,
+            fetch,
+            stop,
+            console,
+        )?
     } else {
         None
     };
@@ -296,13 +447,71 @@ fn run_chain_linux(
 /// Linux provisioning path, so its test is gated the same way.
 #[cfg(all(test, target_os = "linux"))]
 mod logic_tests {
-    use super::node_major;
+    use super::{NodeChoice, choose_node, node_major};
 
     #[test]
     fn node_major_is_parsed() {
         assert_eq!(node_major("v24.22.3"), Some(24));
         assert_eq!(node_major("20.1.0"), Some(20));
         assert_eq!(node_major("junk"), None);
+    }
+
+    // `choose_node` is pure; exercise the whole decision space:
+    // force on/off x system present/absent/too-old x npm present/absent x
+    // min some/none.
+    #[test]
+    fn force_standalone_always_picks_the_private_runtime() {
+        // Even a perfectly compatible system Node is ignored when forced.
+        assert_eq!(
+            choose_node(Some(20), true, Some(24), true),
+            NodeChoice::Private
+        );
+        assert_eq!(choose_node(None, true, Some(24), true), NodeChoice::Private);
+        assert_eq!(
+            choose_node(Some(20), true, None, false),
+            NodeChoice::Private
+        );
+    }
+
+    #[test]
+    fn a_compatible_system_node_is_reused_when_not_forced() {
+        // Newer than, equal to, and (with no floor) any version all qualify.
+        assert_eq!(
+            choose_node(Some(20), false, Some(24), true),
+            NodeChoice::System(24)
+        );
+        assert_eq!(
+            choose_node(Some(20), false, Some(20), true),
+            NodeChoice::System(20)
+        );
+        assert_eq!(
+            choose_node(None, false, Some(18), true),
+            NodeChoice::System(18)
+        );
+    }
+
+    #[test]
+    fn an_absent_too_old_or_npm_less_system_falls_back_to_private() {
+        // Absent node.
+        assert_eq!(
+            choose_node(Some(20), false, None, true),
+            NodeChoice::Private
+        );
+        // Present but too old.
+        assert_eq!(
+            choose_node(Some(20), false, Some(18), true),
+            NodeChoice::Private
+        );
+        // Present and new enough, but no npm.
+        assert_eq!(
+            choose_node(Some(20), false, Some(24), false),
+            NodeChoice::Private
+        );
+        // Absent node and no npm.
+        assert_eq!(
+            choose_node(Some(20), false, None, false),
+            NodeChoice::Private
+        );
     }
 }
 
@@ -317,7 +526,7 @@ mod tests {
     use fetch::Fetched;
     use std::collections::HashMap;
     use std::io::Write;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     #[derive(Clone)]
@@ -434,7 +643,7 @@ mod tests {
         let runner = Runner::new();
         let s = script(&["/bin/echo PRE"], &["/bin/echo EXEC"], &["/bin/echo POST"]);
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, fetch())
+            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, false, fetch())
             .unwrap();
 
         let done = wait_until(
@@ -461,13 +670,21 @@ mod tests {
         let runner = Runner::new();
         let slow = script(&[], &["/bin/sh -c 'sleep 0.4'"], &[]);
         runner
-            .launch(slow, Ipv4Addr::LOCALHOST, data.clone(), false, fetch())
+            .launch(
+                slow,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
             .unwrap();
 
         let second = runner.launch(
             script(&[], &["/bin/echo hi"], &[]),
             Ipv4Addr::LOCALHOST,
             data.clone(),
+            false,
             false,
             fetch(),
         );
@@ -484,6 +701,7 @@ mod tests {
                 script(&[], &["/bin/echo again"], &[]),
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
+                false,
                 false,
                 fetch(),
             )
@@ -506,7 +724,7 @@ mod tests {
             &["/bin/echo POST"],
         );
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, fetch())
+            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, false, fetch())
             .unwrap();
 
         let status = wait_until(
@@ -539,7 +757,7 @@ mod tests {
             &["/bin/echo POST"],
         );
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, fetch())
+            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, false, fetch())
             .unwrap();
 
         // Wait until the exec phase has actually started (PRE is on the console).
@@ -582,7 +800,14 @@ mod tests {
         // Stop is pressed, so this proves stop is threaded into the fetch.
         let s = script(&[], &["/bin/echo never"], &[]);
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, BlockingFetch)
+            .launch(
+                s,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                BlockingFetch,
+            )
             .unwrap();
 
         // Wait until provisioning has started (the fetch is now blocking).
@@ -639,6 +864,7 @@ mod tests {
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
                 false,
+                false,
                 PanicFetch,
             )
             .unwrap();
@@ -662,6 +888,7 @@ mod tests {
                 script(&[], &["/bin/echo again"], &[]),
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
+                false,
                 false,
                 fetch(),
             )
@@ -703,6 +930,7 @@ mod tests {
                 s,
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
+                false,
                 false,
                 HttpClient::new(),
             )
@@ -748,5 +976,123 @@ mod tests {
             panic!("expected a 200 body");
         };
         assert_eq!(manifest::sha256_hex(&bytes), build.sha256);
+    }
+
+    /// A system probe with scripted answers, so the resolution logic can be
+    /// tested without a real `node`/`npm` on the host.
+    struct FakeSystem {
+        version: Option<u32>,
+        npm: bool,
+    }
+
+    impl SystemNode for FakeSystem {
+        fn version(&self) -> Option<u32> {
+            self.version
+        }
+        fn has_npm(&self) -> bool {
+            self.npm
+        }
+    }
+
+    /// A fetcher that records how many times it is asked for a URL and never
+    /// serves a body, so a test can prove whether the private download path was
+    /// entered without actually downloading anything.
+    #[derive(Clone, Default)]
+    struct CountingFetch {
+        calls: Arc<Mutex<usize>>,
+    }
+
+    impl CountingFetch {
+        fn count(&self) -> usize {
+            *self.calls.lock().unwrap_or_else(|e| e.into_inner())
+        }
+    }
+
+    impl Fetch for CountingFetch {
+        fn get(
+            &self,
+            url: &str,
+            _etag: Option<&str>,
+            _stop: &Arc<AtomicBool>,
+        ) -> Result<Fetched, String> {
+            *self.calls.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+            Err(format!("no route for {url}"))
+        }
+    }
+
+    fn no_stop() -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(false))
+    }
+
+    #[test]
+    fn resolve_node_reuses_a_compatible_system_node_without_fetching() {
+        let data = scratch("resolve-system");
+        let console = Console::default();
+        let fetch = CountingFetch::default();
+        let system = FakeSystem {
+            version: Some(24),
+            npm: true,
+        };
+        let bin = resolve_node(20, false, &system, &data, &fetch, &no_stop(), &console).unwrap();
+        // No private bin dir is prepended; the system runtime is on PATH.
+        assert_eq!(bin, None);
+        // The system branch must not touch the network at all.
+        assert_eq!(fetch.count(), 0, "the system branch must not fetch");
+        assert!(
+            console
+                .snapshot()
+                .iter()
+                .any(|l| l.stream == Stream::Status && l.text.contains("System Node v24")),
+            "the chosen system runtime must be logged"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn resolve_node_provisions_the_private_runtime_when_forced() {
+        let data = scratch("resolve-private");
+        let console = Console::default();
+        let fetch = CountingFetch::default();
+        // A perfectly good system Node is present, but force_standalone wins.
+        let system = FakeSystem {
+            version: Some(24),
+            npm: true,
+        };
+        let result = resolve_node(20, true, &system, &data, &fetch, &no_stop(), &console);
+        // The private branch enters download/provisioning: our CountingFetch
+        // serves nothing, so the provisioning fails, but the fetch was reached.
+        assert!(
+            result.is_err(),
+            "the private branch must attempt a download"
+        );
+        assert_eq!(
+            fetch.count(),
+            1,
+            "the private branch must fetch exactly once"
+        );
+        assert!(
+            console
+                .snapshot()
+                .iter()
+                .any(|l| l.stream == Stream::Status && l.text.contains("Private Node")),
+            "the chosen private runtime must be logged"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn resolve_node_falls_back_to_private_when_no_system_node() {
+        let data = scratch("resolve-fallback");
+        let console = Console::default();
+        let fetch = CountingFetch::default();
+        // No system Node and no npm: must fall back to the private runtime.
+        let system = FakeSystem {
+            version: None,
+            npm: false,
+        };
+        let result = resolve_node(20, false, &system, &data, &fetch, &no_stop(), &console);
+        assert!(result.is_err(), "fallback must reach the download path");
+        assert_eq!(fetch.count(), 1, "fallback must fetch the private runtime");
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

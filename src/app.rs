@@ -49,6 +49,9 @@ pub struct App {
     scripts: Vec<Script>,
     /// Source URLs the user has already agreed to run; persisted in the settings.
     confirmed_sources: Vec<String>,
+    /// Always provision the private, downloaded runtime instead of reusing a
+    /// compatible system one; persisted in the settings, applied at next launch.
+    force_standalone: bool,
     /// Drives script runs; the real `Runner` in the app, a fake in tests.
     runner: Arc<dyn ScriptRunner>,
     /// Private directory where runtimes and project trees are cached.
@@ -69,6 +72,7 @@ trait ScriptRunner {
         ip: Ipv4Addr,
         data_dir: PathBuf,
         update: bool,
+        force_standalone: bool,
     ) -> Result<(), String>;
     fn stop(&self);
     fn status(&self) -> Status;
@@ -82,6 +86,7 @@ impl ScriptRunner for Runner {
         ip: Ipv4Addr,
         data_dir: PathBuf,
         update: bool,
+        force_standalone: bool,
     ) -> Result<(), String> {
         Runner::launch(
             self,
@@ -89,6 +94,7 @@ impl ScriptRunner for Runner {
             ip,
             data_dir,
             update,
+            force_standalone,
             runner::fetch::HttpClient::new(),
         )
     }
@@ -182,6 +188,7 @@ impl App {
             path,
             scripts,
             confirmed_sources: settings.confirmed_sources,
+            force_standalone: settings.force_standalone,
             runner: Arc::new(Runner::new()),
             data_dir: i18n::data_dir(),
             pending_run: None,
@@ -231,6 +238,7 @@ impl App {
             language: self.language_override,
             devices: self.devices.values().cloned().collect(),
             confirmed_sources: self.confirmed_sources.clone(),
+            force_standalone: self.force_standalone,
         })
         .map_err(|e| e.to_string())?;
         std::fs::write(path, data).map_err(|e| format!("Enregistrement des paramètres : {e}"))
@@ -439,7 +447,11 @@ impl App {
             self.error = Some("Répertoire de données introuvable.".into());
             return;
         };
-        if self.runner.launch(script, ip, data_dir, update).is_err() {
+        if self
+            .runner
+            .launch(script, ip, data_dir, update, self.force_standalone)
+            .is_err()
+        {
             self.error = Some("Un script est déjà en cours.".into());
         }
     }
@@ -832,6 +844,10 @@ impl eframe::App for App {
                     if ui.button(language.text("Enregistrer les paramètres", "Save settings")).clicked(){match self.parse_config(){Ok(cfg)=>{self.config=cfg;self.error=self.persist().err();},Err(e)=>self.error=Some(e)}}
                     ui.small(language.text("0.0.0.0 = toutes les interfaces. Annoncer l'IP locale accessible par la console.", "0.0.0.0 = all interfaces. Advertise the local IP reachable by the console."));
                 });
+                // Script runtimes: reuse a compatible system Node by default, or
+                // force the private downloaded one. Persisted immediately; it
+                // takes effect at the next script launch.
+                if ui.checkbox(&mut self.force_standalone, language.text("Toujours utiliser les runtimes privés (télécharger)", "Always use private runtimes (download)")).changed(){self.error=self.persist().err();}
             });
             ui.small(language.text("DNS et HTTP locaux uniquement. La configuration réseau du PC et du routeur reste manuelle.", "Local DNS and HTTP only. PC and router network settings are configured manually."));
             if let Some(error)=self.error.clone(){ui.horizontal_wrapped(|ui|{ui.colored_label(Color32::from_rgb(255,181,104),language.message(&error));if ui.small_button(language.text("Effacer le message", "Dismiss")).clicked(){self.error=None;}});}
@@ -1170,7 +1186,8 @@ mod tests {
     /// be driven without touching the network or spawning any process.
     #[derive(Default)]
     struct FakeRunner {
-        launches: std::sync::Mutex<Vec<(Script, Ipv4Addr, bool)>>,
+        // (script, ip, update, force_standalone) for each launch.
+        launches: std::sync::Mutex<Vec<(Script, Ipv4Addr, bool, bool)>>,
         stops: std::sync::Mutex<usize>,
         status: std::sync::Mutex<Option<Status>>,
         console: std::sync::Mutex<Vec<Line>>,
@@ -1183,7 +1200,7 @@ mod tests {
         fn set_console(&self, lines: Vec<Line>) {
             *self.console.lock().unwrap() = lines;
         }
-        fn launched(&self) -> Vec<(Script, Ipv4Addr, bool)> {
+        fn launched(&self) -> Vec<(Script, Ipv4Addr, bool, bool)> {
             self.launches.lock().unwrap().clone()
         }
         fn stop_count(&self) -> usize {
@@ -1200,8 +1217,12 @@ mod tests {
             ip: Ipv4Addr,
             _data_dir: PathBuf,
             update: bool,
+            force_standalone: bool,
         ) -> Result<(), String> {
-            self.launches.lock().unwrap().push((script, ip, update));
+            self.launches
+                .lock()
+                .unwrap()
+                .push((script, ip, update, force_standalone));
             if *self.refuse.lock().unwrap() {
                 Err("busy".into())
             } else {
@@ -1265,6 +1286,7 @@ mod tests {
                 path: None,
                 scripts: Vec::new(),
                 confirmed_sources: Vec::new(),
+                force_standalone: false,
                 runner,
                 // A real data dir so runs reach the fake runner; tests that need
                 // the "missing data dir" path clear it explicitly.
@@ -2119,6 +2141,45 @@ mod tests {
         assert_eq!(launched.len(), 1);
         assert_eq!(launched[0].0.name, "VisibleScript");
         assert!(launched[0].2, "Update and run must request an update");
+    }
+    #[test]
+    fn toggling_the_private_runtime_checkbox_persists_and_reaches_launch() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        let path = temp_settings("standalone");
+        app.path = Some(path.clone());
+        app.scripts = vec![mk_script("VisibleScript", "https://x/visible", true)];
+        // Trusted source, so the run launches without the confirmation dialog.
+        app.confirmed_sources = vec!["https://x/visible".into()];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let label = "Toujours utiliser les runtimes privés (télécharger)";
+
+        // The toggle starts off (reuse a compatible system runtime).
+        assert!(!app.force_standalone);
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, label).unwrap().center());
+        pointer_frame(&mut app, &ctx, vec![]);
+
+        // Toggling flips the flag and persists it immediately.
+        assert!(app.force_standalone, "the checkbox must flip the flag");
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(saved.force_standalone, "the flag must be persisted");
+
+        // A launch now carries the forced-standalone flag through to the runner.
+        let out = open_scripts_menu(&mut app, &ctx);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "VisibleScript").unwrap().center(),
+        );
+        pointer_frame(&mut app, &ctx, vec![]);
+        let launched = fake.launched();
+        assert_eq!(launched.len(), 1);
+        assert!(launched[0].3, "launch must receive force_standalone = true");
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn a_run_without_a_data_dir_is_refused_with_a_clear_error() {
