@@ -187,9 +187,9 @@ impl Drop for FinishGuard {
     }
 }
 
-/// Parse the major version out of a `vX.Y.Z` string. Only used by the Linux
-/// provisioning path, which is the only platform the runner supports.
-#[cfg(target_os = "linux")]
+/// Parse the major version out of a `vX.Y.Z` string. Only used by the Node
+/// provisioning path, on the platforms the runner supports.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn node_major(version: &str) -> Option<u32> {
     version
         .trim_start_matches('v')
@@ -199,7 +199,7 @@ fn node_major(version: &str) -> Option<u32> {
 }
 
 /// Which Node runtime a run should use.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NodeChoice {
     /// Reuse the system Node already on PATH; the value is its major version.
@@ -211,7 +211,7 @@ enum NodeChoice {
 
 /// A probe for a system Node/npm, behind a trait so tests never depend on a
 /// real Node being installed.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub trait SystemNode {
     /// The major version of the system `node`, or `None` when it is absent or
     /// its version cannot be parsed.
@@ -221,10 +221,10 @@ pub trait SystemNode {
 }
 
 /// The real probe: runs `node --version` and `npm --version` on the host.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 struct HostNode;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl SystemNode for HostNode {
     fn version(&self) -> Option<u32> {
         let output = std::process::Command::new("node")
@@ -250,7 +250,7 @@ impl SystemNode for HostNode {
 /// major (if present) and `npm` whether system npm is present. A system Node is
 /// reused only when `force_standalone` is off, the Node is present and new
 /// enough, and npm is present too; otherwise the private runtime is chosen.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn choose_node(
     min: Option<u32>,
     force_standalone: bool,
@@ -270,7 +270,7 @@ fn choose_node(
 /// bin dir to prepend to PATH when the private runtime is used, or `None` when
 /// a compatible system Node is reused (it is already on PATH). The chosen
 /// runtime is logged to the console. Only the private branch downloads.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn resolve_node(
     minimum: u32,
     force_standalone: bool,
@@ -327,9 +327,8 @@ fn stopped(stop: &Arc<AtomicBool>) -> bool {
 /// then run the `pre`, `exec` and `post` phases in order. Returns the final
 /// exit code on success, or an error message describing the failure.
 ///
-/// Stage 1 is Linux-only. On any other platform the runner refuses to download
-/// and execute third-party code (the Windows build runs elevated), running
-/// nothing.
+/// Supported on Linux and macOS. On any other platform the runner refuses to
+/// download and execute third-party code, running nothing.
 #[allow(clippy::too_many_arguments)]
 fn run_chain(
     script: &Script,
@@ -341,9 +340,9 @@ fn run_chain(
     update: bool,
     force_standalone: bool,
 ) -> Result<i32, String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        run_chain_linux(
+        run_chain_supported(
             script,
             ip,
             data_dir,
@@ -354,7 +353,7 @@ fn run_chain(
             force_standalone,
         )
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (
             script,
@@ -370,9 +369,9 @@ fn run_chain(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[allow(clippy::too_many_arguments)]
-fn run_chain_linux(
+fn run_chain_supported(
     script: &Script,
     ip: Ipv4Addr,
     data_dir: &Path,
@@ -444,8 +443,8 @@ fn run_chain_linux(
 }
 
 /// Pure-logic test, kept platform-neutral. `node_major` only exists on the
-/// Linux provisioning path, so its test is gated the same way.
-#[cfg(all(test, target_os = "linux"))]
+/// Node provisioning path (Linux/macOS), so its test is gated the same way.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod logic_tests {
     use super::{NodeChoice, choose_node, node_major};
 
@@ -515,11 +514,12 @@ mod logic_tests {
     }
 }
 
-// The runner tests drive `run_chain`, which is Linux-only in Stage 1, and they
-// spawn `/bin/sh` and `/bin/echo`; on a non-Linux Unix (macOS) `run_chain`
-// returns the "not supported" error, so these would fail there. Gate them to
-// Linux. Pure-logic tests live in `logic_tests` above.
-#[cfg(all(test, target_os = "linux"))]
+// The runner tests drive `run_chain` and spawn `/bin/sh` and `/bin/echo`, so
+// they run on the platforms where `run_chain` is implemented AND those shell
+// tools exist: Linux and macOS. On other platforms `run_chain` is the "not
+// supported" stub, so gate the tests to match. Pure-logic tests live in
+// `logic_tests` above.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
     use config::{Deps, Source};

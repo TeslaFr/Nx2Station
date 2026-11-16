@@ -53,12 +53,20 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Verify pinned Node checksums against nodejs.org
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' || runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          python3 -I - <<'PY'
-          import re, subprocess, sys
+          case "$RUNNER_OS" in
+            Linux) export NODE_PLATFORM=linux ;;
+            macOS) export NODE_PLATFORM=darwin ;;
+            Windows) export NODE_PLATFORM=win ;;
+            *) echo "unknown runner os $RUNNER_OS"; exit 1 ;;
+          esac
+          python -I - <<'PY'
+          import os, re, subprocess, sys
+          plat = os.environ["NODE_PLATFORM"]
+          ext = "zip" if plat == "win" else "tar.gz"
           src = open("src/runner/manifest.rs").read()
           pins = []
           for block in re.findall(r"NodeBuild \{(.*?)\}", src, re.S):
@@ -66,10 +74,15 @@ jobs:
               sha = re.search(r'sha256:\s*"([0-9a-f]{64})"', block)
               if url and sha:
                   pins.append((url.group(1), sha.group(1)))
-          if len(pins) != 2:
-              sys.exit(f"expected 2 pinned Node builds, found {len(pins)}")
-          for url, sha in pins:
-              m = re.fullmatch(r"https://nodejs\.org/dist/(v[0-9.]+)/(node-v[0-9.]+-linux-[a-z0-9]+\.tar\.gz)", url)
+          selected = [(u, s) for (u, s) in pins if f"-{plat}-" in u]
+          if len(selected) != 2:
+              sys.exit(f"expected 2 pinned {plat} Node builds, found {len(selected)}")
+          pat = re.compile(
+              r"https://nodejs\.org/dist/(v[0-9.]+)/(node-v[0-9.]+-"
+              + plat + r"-[a-z0-9]+\." + re.escape(ext) + r")"
+          )
+          for url, sha in selected:
+              m = pat.fullmatch(url)
               if not m:
                   sys.exit(f"unexpected pinned url: {url}")
               version, name = m.groups()

@@ -7,7 +7,7 @@
 #   Next to the executable: <dir of the NX2Station binary>/scripts.yaml
 #   Config dir (Linux):     ~/.config/nx2station/scripts.yaml
 #   Config dir (Windows):   %APPDATA%\NX2Station\NX2Station\config\scripts.yaml
-# Scripts are supported on Linux only for now.
+# Scripts are supported on Linux and macOS for now.
 #
 # WARNING: each script downloads and runs third-party code on this computer
 # with YOUR user privileges. Only add scripts from sources you trust, and
@@ -20,7 +20,8 @@
 # a time. Runtimes (currently only Node.js): by default a compatible system Node
 # is reused when present (its major is high enough and npm is available),
 # otherwise a private copy is downloaded on first use. A settings checkbox can
-# force the private runtime (settings.json: force_standalone). Linux-only for now.
+# force the private runtime (settings.json: force_standalone). Linux and macOS
+# for now.
 
 scripts:
   # Run a project straight from its Git repository (no local git needed; the

@@ -321,7 +321,9 @@ mod tests {
         assert!(console.snapshot().iter().any(|l| l.text == "started"));
     }
 
-    #[cfg(unix)]
+    // Liveness via /proc, so this helper and the test that uses it are Linux
+    // only (macOS has no /proc). The group-kill path itself is shared Unix code.
+    #[cfg(target_os = "linux")]
     fn alive(pid: u32) -> bool {
         match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
             // State is the field after the ")" closing the command name.
@@ -335,7 +337,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn stop_kills_the_whole_process_group() {
         let console = Console::default();

@@ -33,14 +33,33 @@ const NODE_LINUX_ARM64: NodeBuild = NodeBuild {
     bin_subdir: "node-v24.22.3-linux-arm64/bin",
 };
 
-/// The host target, or `None` where no Node build is pinned yet (Linux only for now).
+const NODE_MACOS_X64: NodeBuild = NodeBuild {
+    version: "v24.22.3",
+    url: "https://nodejs.org/dist/v24.22.3/node-v24.22.3-darwin-x64.tar.gz",
+    sha256: "977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7",
+    bin_subdir: "node-v24.22.3-darwin-x64/bin",
+};
+
+const NODE_MACOS_ARM64: NodeBuild = NodeBuild {
+    version: "v24.22.3",
+    url: "https://nodejs.org/dist/v24.22.3/node-v24.22.3-darwin-arm64.tar.gz",
+    sha256: "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd",
+    bin_subdir: "node-v24.22.3-darwin-arm64/bin",
+};
+
+/// The host target, or `None` where no Node build is pinned yet.
 pub fn current_target() -> Option<Target> {
     let arch = match std::env::consts::ARCH {
         "x86_64" => "x86_64",
         "aarch64" => "aarch64",
         _ => return None,
     };
-    (std::env::consts::OS == "linux").then_some(Target { os: "linux", arch })
+    let os = match std::env::consts::OS {
+        "linux" => "linux",
+        "macos" => "macos",
+        _ => return None,
+    };
+    Some(Target { os, arch })
 }
 
 /// The pinned Node build for `target`, if any.
@@ -48,6 +67,8 @@ pub fn node_build(target: Target) -> Option<&'static NodeBuild> {
     match (target.os, target.arch) {
         ("linux", "x86_64") => Some(&NODE_LINUX_X64),
         ("linux", "aarch64") => Some(&NODE_LINUX_ARM64),
+        ("macos", "x86_64") => Some(&NODE_MACOS_X64),
+        ("macos", "aarch64") => Some(&NODE_MACOS_ARM64),
         _ => None,
     }
 }
@@ -94,9 +115,25 @@ mod tests {
     }
 
     #[test]
-    fn the_host_target_has_a_pinned_build_on_linux() {
-        if cfg!(target_os = "linux") {
-            let target = current_target().expect("linux x86_64/aarch64 host");
+    fn a_macos_node_build_is_pinned_and_consistent() {
+        for arch in ["x86_64", "aarch64"] {
+            let build = node_build(Target { os: "macos", arch }).unwrap();
+            assert!(build.url.ends_with(".tar.gz"));
+            assert_eq!(build.sha256.len(), 64);
+            assert!(build.url.contains(build.version));
+            let node_arch = if arch == "x86_64" { "x64" } else { "arm64" };
+            assert_eq!(
+                build.bin_subdir,
+                format!("node-{}-darwin-{node_arch}/bin", build.version)
+            );
+            assert!(build.url.ends_with(&format!("-darwin-{node_arch}.tar.gz")));
+        }
+    }
+
+    #[test]
+    fn the_host_target_has_a_pinned_build_on_linux_or_macos() {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            let target = current_target().expect("x86_64/aarch64 host");
             assert!(node_build(target).is_some());
         }
     }
