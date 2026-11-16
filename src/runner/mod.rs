@@ -213,7 +213,7 @@ fn run_chain(
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (script, ip, data_dir, fetch, stop, console, update);
-        Err("Les scripts ne sont pas encore pris en charge sur ce systeme.".to_string())
+        Err("Les scripts ne sont pas encore pris en charge sur ce système.".to_string())
     }
 }
 

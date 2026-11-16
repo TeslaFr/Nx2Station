@@ -258,7 +258,7 @@ const ERROR_TEXT: &[(&str, &str)] = &[
         "Data directory not found.",
     ),
     (
-        "Les scripts ne sont pas encore pris en charge sur ce systeme.",
+        "Les scripts ne sont pas encore pris en charge sur ce système.",
         "Scripts are not supported on this platform yet.",
     ),
     ("Lecture de scripts.yaml", "Could not read scripts.yaml"),
