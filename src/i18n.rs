@@ -45,7 +45,11 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub language: Option<Language>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "read_devices",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub devices: Vec<SavedDevice>,
 }
 /// A device remembered across sessions because the user added or named it.
@@ -72,6 +76,19 @@ fn read_language<'de, D: serde::Deserializer<'de>>(
             _ => None,
         }),
     )
+}
+// A hand-edited device list must not make the whole file unreadable: the
+// fallback to default settings would then be saved over the network settings.
+fn read_devices<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<SavedDevice>, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(entries) => entries
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 pub fn system_language() -> Language {
     #[cfg(target_os = "windows")]
@@ -430,6 +447,25 @@ mod tests {
             Language::En.message("Adresse IPv4 de l'équipement invalide."),
             "Invalid device IPv4 address."
         );
+    }
+    #[test]
+    fn malformed_saved_devices_do_not_discard_the_other_settings() {
+        let entries = r#"[{"ip":"192.168.1.300"},{"name":"no ip"},{"ip":"192.168.1.5","name":5},{"ip":"192.168.1.6","added":"yes"},{"ip":"::1"},7,{"ip":"192.168.1.60","name":"Dock","added":true}]"#;
+        for (devices, kept) in [("null", 0), ("{}", 0), (r#""x""#, 0), (entries, 1)] {
+            let text = format!(
+                r#"{{"listen":"192.168.1.27","answer":"192.168.1.27","language":"fr","devices":{devices}}}"#
+            );
+            let settings: Settings =
+                serde_json::from_str(&text).unwrap_or_else(|e| panic!("{devices}: {e}"));
+            assert_eq!(settings.network.listen.to_string(), "192.168.1.27");
+            assert_eq!(settings.language, Some(Language::Fr));
+            assert_eq!(settings.devices.len(), kept, "{devices}");
+        }
+        let settings: Settings = serde_json::from_str(&format!(
+            r#"{{"answer":"192.168.1.27","devices":{entries}}}"#
+        ))
+        .unwrap();
+        assert_eq!(settings.devices[0].name.as_deref(), Some("Dock"));
     }
     #[test]
     fn existing_errors_can_change_language_without_losing_details() {
