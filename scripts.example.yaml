@@ -1,10 +1,13 @@
 # scripts.example.yaml - optional per-device scripts for NX2 Station.
 #
-# This file is NOT installed automatically. To enable scripts, copy it to the
-# configuration directory (next to settings.json) under the name scripts.yaml:
-#   Linux:   ~/.config/nx2station/scripts.yaml
-#   Windows: %APPDATA%\NX2Station\NX2Station\config\scripts.yaml
-# then edit it to keep only the scripts you trust.
+# This file is NOT installed automatically. To enable scripts, copy it under the
+# name scripts.yaml to EITHER of these, then edit it to keep only the scripts you
+# trust. A scripts.yaml next to the executable takes precedence over the one in
+# the configuration directory, so a portable install can ship its own:
+#   Next to the executable: <dir of the NX2Station binary>/scripts.yaml
+#   Config dir (Linux):     ~/.config/nx2station/scripts.yaml
+#   Config dir (Windows):   %APPDATA%\NX2Station\NX2Station\config\scripts.yaml
+# Scripts are supported on Linux only for now.
 #
 # WARNING: each script downloads and runs third-party code on this computer
 # with YOUR user privileges. Only add scripts from sources you trust, and

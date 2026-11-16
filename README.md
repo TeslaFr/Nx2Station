@@ -106,9 +106,9 @@ Settings are stored in `settings.json` under the user directory supplied by `dir
 
 ## Scripts
 
-Optional per-device scripts let you run a small third-party tool against a device straight from its row. They are declared in a `scripts.yaml` file placed next to `settings.json` in the configuration directory (for example `~/.config/nx2station/scripts.yaml` on Linux). The file is read at startup; if it is missing, no scripts are offered, and a parse error is shown in the application rather than stopping it.
+Optional per-device scripts let you run a small third-party tool against a device straight from its row. They are declared in a `scripts.yaml` file, looked up in two places: first next to the executable (`<dir of the binary>/scripts.yaml`, which lets a portable install ship its own), then in the configuration directory next to `settings.json` (for example `~/.config/nx2station/scripts.yaml` on Linux). A file next to the executable takes precedence. The file is read at startup; if it is missing in both places, no scripts are offered, and a parse error in the chosen file is shown in the application rather than stopping it.
 
-Each device row gains a **Scripts** button, before the **...** menu, listing the visible scripts. Selecting one runs it against that row's IPv4 address. The first time you run a script from a given **source**, a confirmation names the source and warns that it will **download and run third-party code on this computer with your privileges**; choose **Run** to proceed or **Cancel** to abort. A source you confirm is remembered in `settings.json` (`confirmed_sources`) and is not asked again. A **Console** panel appears under the device table while a script runs: it shows the script name, its live output, and a **Stop** button that terminates the whole process tree. Only one script runs at a time; the **Scripts** buttons are disabled while a run is active.
+Each device row gains a **Scripts** button, before the **...** menu, listing the visible scripts. Each script offers **Run** and **Update and run** (the latter refreshes the downloaded project via its stored ETag before running). The script runs against that row's IPv4 address. The first time you run a script from a given **source**, a confirmation names the source and warns that it will **download and run third-party code on this computer with your privileges**; choose **Run** to proceed or **Cancel** to abort. A source you confirm is remembered in `settings.json` (`confirmed_sources`) and is not asked again. A resizable **Console** panel appears under the device table while a script runs: it shows the script name, its live output, and a **Stop** button that terminates the whole process tree (a stopped run ends in a neutral **Stopped** state, not a failure). Quitting the application also stops an active run. Only one script runs at a time; the **Scripts** buttons are disabled while a run is active. Scripts are **Linux-only for now**; on other platforms a run is refused.
 
 Runtimes (currently only Node.js) are **private to the application**: they are downloaded on first use into the application's private data directory and never installed system-wide. Runtime provisioning is **Linux-only for now**; Windows, macOS, and Python support are planned.
 
@@ -126,7 +126,7 @@ A script needs a `name`, exactly one source (`repo` with an optional `ref`, or `
 - `pre-exec`, `exec`, `post-exec` - one command, or a list of commands run in order. A non-zero exit stops the chain.
 - `visible` - set to `false` to keep a script out of the menu (default `true`).
 
-A commented example is shipped at [`scripts.example.yaml`](scripts.example.yaml). It is **not** installed automatically: copy it to the configuration directory as `scripts.yaml` and edit it.
+A commented example is shipped at [`scripts.example.yaml`](scripts.example.yaml). It is **not** installed automatically: copy it as `scripts.yaml` either next to the executable (takes precedence) or into the configuration directory, then edit it.
 
 ```yaml
 scripts:
