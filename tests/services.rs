@@ -1,11 +1,11 @@
 use nx2_station::{
     config::Config,
-    history::{Entry, History},
+    history::{Category, Counters, Entry, History, MAX_DEVICES, MAX_ENTRIES, Row, Source},
     server::Server,
 };
 use std::{
     io::{Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     time::{Duration, Instant},
 };
 fn config() -> Config {
@@ -17,8 +17,11 @@ fn config() -> Config {
     }
 }
 fn query() -> Vec<u8> {
+    query_for("ctest.cdn.nintendo.net")
+}
+fn query_for(name: &str) -> Vec<u8> {
     let mut p = vec![0, 42, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-    for label in "ctest.cdn.nintendo.net".split('.') {
+    for label in name.split('.') {
         p.push(label.len() as u8);
         p.extend(label.as_bytes());
     }
@@ -37,6 +40,9 @@ fn actual_udp_tcp_http_and_restart() {
     let mut b = [0; 1024];
     let n = udp.recv(&mut b).unwrap();
     assert_eq!(&b[n - 4..n], &[192, 168, 50, 2]);
+    udp.send_to(&query_for("example.com"), dns).unwrap();
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(b[3] & 15, 5, "{:?}", &b[..n]);
     let mut tcp = TcpStream::connect(dns).unwrap();
     tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let q = query();
@@ -84,6 +90,15 @@ fn actual_udp_tcp_http_and_restart() {
     assert!(start.elapsed() < Duration::from_secs(1));
     assert!(!server.is_running());
     assert!(h.snapshot().len() >= 4);
+    let rows = h.devices();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].source,
+        Source::Device(IpAddr::from(Ipv4Addr::LOCALHOST))
+    );
+    assert_eq!(rows[0].counters.dns_refused, 1);
+    assert_eq!(rows[0].counters.dns_success, 2); // UDP + TCP
+    assert_eq!(rows[0].counters.http, 2); // GET + HEAD
     let mut cfg = config();
     cfg.dns_port = dns.port();
     cfg.http_port = http.port();
@@ -122,7 +137,14 @@ fn failed_start_releases_dns() {
 fn bounded_history_and_config() {
     let h = History::default();
     for i in 0..5002 {
-        h.push(Entry::new("client", "DNS", &i.to_string(), "A", "OK"));
+        h.push(Entry::device(
+            peer(1, 53),
+            Category::Other,
+            "DNS",
+            &i.to_string(),
+            "A",
+            "OK",
+        ));
     }
     let s = h.snapshot();
     assert_eq!(s.len(), 5000);
@@ -132,4 +154,118 @@ fn bounded_history_and_config() {
     let mut c = config();
     c.answer = Ipv4Addr::UNSPECIFIED;
     assert!(c.validate().is_err());
+}
+fn peer(last: u8, port: u16) -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::new(192, 168, 1, last), port))
+}
+fn device(last: u8) -> Source {
+    Source::Device(IpAddr::from([192, 168, 1, last]))
+}
+#[test]
+fn counters_group_by_ip_and_outlive_the_history_limit() {
+    let h = History::default();
+    for i in 0..5002u16 {
+        h.push(Entry::device(
+            peer(42, 1024 + i),
+            Category::DnsRefused,
+            "DNS UDP",
+            &i.to_string(),
+            "A",
+            "REFUSED",
+        ));
+    }
+    h.push(Entry::device(
+        peer(42, 80),
+        Category::DnsSuccess,
+        "DNS TCP",
+        "ctest.cdn.nintendo.net",
+        "A",
+        "A local",
+    ));
+    h.push(Entry::device(
+        peer(7, 5000),
+        Category::Http,
+        "HTTP",
+        "ctest.cdn.nintendo.net/",
+        "GET",
+        "HTTP/1.1 200 OK",
+    ));
+    h.push(Entry::server("DNS UDP", "socket closed"));
+    assert_eq!(h.snapshot().len(), MAX_ENTRIES);
+    let rows = h.devices();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[0],
+        Row {
+            source: device(7),
+            counters: Counters {
+                http: 1,
+                ..Counters::default()
+            }
+        }
+    );
+    assert_eq!(
+        rows[1],
+        Row {
+            source: device(42),
+            counters: Counters {
+                dns_refused: 5002,
+                dns_success: 1,
+                ..Counters::default()
+            }
+        }
+    );
+    assert_eq!(
+        rows[2],
+        Row {
+            source: Source::Server,
+            counters: Counters {
+                other: 1,
+                ..Counters::default()
+            }
+        }
+    );
+    assert_eq!(h.entries_of(device(7)).len(), 1);
+    assert_eq!(h.entries_of(Source::Server)[0].client, "serveur");
+    h.clear();
+    assert!(h.devices().is_empty());
+    assert!(h.snapshot().is_empty());
+}
+#[test]
+fn devices_beyond_the_cap_share_one_row() {
+    let h = History::default();
+    let ip = |i: u32| SocketAddr::from((Ipv4Addr::from(0x0a00_0000 + i), 53));
+    for i in 0..MAX_DEVICES as u32 + 3 {
+        h.push(Entry::device(
+            ip(i),
+            Category::Other,
+            "DNS UDP",
+            "",
+            "?",
+            "x",
+        ));
+    }
+    let rows = h.devices();
+    assert_eq!(rows.len(), MAX_DEVICES + 1);
+    assert_eq!(
+        rows[MAX_DEVICES],
+        Row {
+            source: Source::Overflow,
+            counters: Counters {
+                other: 3,
+                ..Counters::default()
+            }
+        }
+    );
+    assert_eq!(h.entries_of(Source::Overflow).len(), 3);
+    // A device already listed keeps its own row once the cap is reached.
+    h.push(Entry::device(
+        ip(0),
+        Category::Http,
+        "HTTP",
+        "/",
+        "GET",
+        "200",
+    ));
+    assert_eq!(h.devices()[0].counters.http, 1);
 }

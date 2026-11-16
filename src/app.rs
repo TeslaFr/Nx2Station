@@ -704,8 +704,9 @@ mod tests {
         let ctx = egui::Context::default();
         app.language = Language::En;
         app.filter = "Invalid packet".into();
-        app.history.push(nx2_station::history::Entry::new(
-            "127.0.0.1",
+        app.history.push(nx2_station::history::Entry::device(
+            std::net::SocketAddr::from(([127, 0, 0, 1], 5353)),
+            nx2_station::history::Category::Other,
             "DNS UDP",
             "Paquet invalide",
             "?",

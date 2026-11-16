@@ -1,7 +1,7 @@
 use crate::{
     config::Config,
     dns,
-    history::{Entry, History},
+    history::{Category, Entry, History},
     http,
 };
 use std::{
@@ -57,24 +57,22 @@ impl Server {
                             Ok((n, peer)) => {
                                 let packet = &buf[..n];
                                 let response = dns::respond(packet, config.answer);
-                                let result = match &response {
+                                // Only a reply that was actually sent counts as an answer.
+                                let (result, category) = match &response {
                                     Ok(r) => match udp.send_to(r, peer) {
-                                        Ok(_) => dns_result(r),
-                                        Err(e) => e.to_string(),
+                                        Ok(_) => {
+                                            let (result, category) = dns_result(r);
+                                            (result.to_owned(), category)
+                                        }
+                                        Err(e) => (e.to_string(), Category::Other),
                                     },
-                                    Err(e) => e.clone(),
+                                    Err(e) => (e.clone(), Category::Other),
                                 };
-                                log_dns(&history, peer, "DNS UDP", packet, &result);
+                                log_dns(&history, peer, "DNS UDP", packet, &result, category);
                             }
                             Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                             Err(e) => {
-                                history.push(Entry::new(
-                                    "serveur",
-                                    "DNS UDP",
-                                    "",
-                                    "ERREUR",
-                                    &e.to_string(),
-                                ));
+                                history.push(Entry::server("DNS UDP", &e.to_string()));
                                 break 'serve;
                             }
                         }
@@ -84,8 +82,9 @@ impl Server {
                             match listener.accept() {
                                 Ok((stream, peer)) => {
                                     if workers.len() >= MAX_CLIENTS {
-                                        history.push(Entry::new(
-                                            &peer.to_string(),
+                                        history.push(Entry::device(
+                                            peer,
+                                            Category::Other,
                                             "TCP",
                                             "",
                                             "REFUS",
@@ -105,8 +104,9 @@ impl Server {
                                             if let Err(e) =
                                                 handle(stream, peer, is_http, address, &stop, &h)
                                             {
-                                                h.push(Entry::new(
-                                                    &peer.to_string(),
+                                                h.push(Entry::device(
+                                                    peer,
+                                                    Category::Other,
                                                     if is_http { "HTTP" } else { "DNS TCP" },
                                                     "",
                                                     "ERREUR",
@@ -115,24 +115,14 @@ impl Server {
                                             }
                                         }) {
                                         Ok(t) => workers.push(t),
-                                        Err(e) => history.push(Entry::new(
-                                            "serveur",
-                                            "TCP",
-                                            "",
-                                            "ERREUR",
-                                            &e.to_string(),
-                                        )),
+                                        Err(e) => {
+                                            history.push(Entry::server("TCP", &e.to_string()))
+                                        }
                                     }
                                 }
                                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                                 Err(e) => {
-                                    history.push(Entry::new(
-                                        "serveur",
-                                        "TCP",
-                                        "",
-                                        "ERREUR",
-                                        &e.to_string(),
-                                    ));
+                                    history.push(Entry::server("TCP", &e.to_string()));
                                     break 'serve;
                                 }
                             }
@@ -188,16 +178,23 @@ impl Drop for Server {
         self.stop();
     }
 }
-fn dns_result(r: &[u8]) -> String {
+fn dns_result(r: &[u8]) -> (&'static str, Category) {
     if r[3] & 15 == 5 {
-        "REFUSED".into()
+        ("REFUSED", Category::DnsRefused)
     } else if r[7] == 0 {
-        "NODATA".into()
+        ("NODATA", Category::Other)
     } else {
-        "A local".into()
+        ("A local", Category::DnsSuccess)
     }
 }
-fn log_dns(h: &History, peer: SocketAddr, protocol: &str, p: &[u8], result: &str) {
+fn log_dns(
+    h: &History,
+    peer: SocketAddr,
+    protocol: &str,
+    p: &[u8],
+    result: &str,
+    category: Category,
+) {
     let (name, kind) = dns::question(p)
         .map(|(n, k, _)| {
             (
@@ -210,12 +207,8 @@ fn log_dns(h: &History, peer: SocketAddr, protocol: &str, p: &[u8], result: &str
             )
         })
         .unwrap_or(("Paquet invalide".into(), "?".into()));
-    h.push(Entry::new(
-        &peer.to_string(),
-        protocol,
-        &name,
-        &kind,
-        result,
+    h.push(Entry::device(
+        peer, category, protocol, &name, &kind, result,
     ));
 }
 fn interrupted(stop: &AtomicBool, until: Instant) -> io::Result<()> {
@@ -322,8 +315,9 @@ fn handle(
             .next()
             .unwrap_or("");
         write_all(&mut stream, &response, stop, until)?;
-        h.push(Entry::new(
-            &peer.to_string(),
+        h.push(Entry::device(
+            peer,
+            Category::Http,
             "HTTP",
             &format!("{}{}", hosts[0], parts[1]),
             parts[0],
@@ -349,7 +343,8 @@ fn handle(
                 until,
             )?;
             write_all(&mut stream, &response, stop, until)?;
-            log_dns(h, peer, "DNS TCP", &packet, &dns_result(&response));
+            let (result, category) = dns_result(&response);
+            log_dns(h, peer, "DNS TCP", &packet, result, category);
         }
     }
     Ok(())
