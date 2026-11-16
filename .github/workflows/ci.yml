@@ -52,16 +52,38 @@ jobs:
       - run: cargo test --locked --no-default-features
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Verify pinned Node archives
+      - name: Verify pinned Node checksums against nodejs.org
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          set -eu
-          for url in $(grep -o 'https://nodejs.org/dist/[^"]*\.tar\.gz' src/runner/manifest.rs); do
-            want=$(grep -A1 "$url" src/runner/manifest.rs | grep -o '[0-9a-f]\{64\}')
-            got=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)
-            [ "$want" = "$got" ] || { echo "SHA-256 mismatch for $url: manifest $want, actual $got"; exit 1; }
-          done
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import re, subprocess, sys
+          src = open("src/runner/manifest.rs").read()
+          pins = []
+          for block in re.findall(r"NodeBuild \{(.*?)\}", src, re.S):
+              url = re.search(r'url:\s*"([^"]+)"', block)
+              sha = re.search(r'sha256:\s*"([0-9a-f]{64})"', block)
+              if url and sha:
+                  pins.append((url.group(1), sha.group(1)))
+          if len(pins) != 2:
+              sys.exit(f"expected 2 pinned Node builds, found {len(pins)}")
+          for url, sha in pins:
+              m = re.fullmatch(r"https://nodejs\.org/dist/(v[0-9.]+)/(node-v[0-9.]+-linux-[a-z0-9]+\.tar\.gz)", url)
+              if not m:
+                  sys.exit(f"unexpected pinned url: {url}")
+              version, name = m.groups()
+              sums = subprocess.run(
+                  ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3", "--max-time", "60",
+                   f"https://nodejs.org/dist/{version}/SHASUMS256.txt"],
+                  check=True, capture_output=True, text=True).stdout
+              official = [l.split()[0] for l in sums.splitlines() if l.split()[1:] == [name]]
+              if len(official) != 1:
+                  sys.exit(f"{name} not listed exactly once in SHASUMS256.txt")
+              if official[0] != sha:
+                  sys.exit(f"SHA-256 mismatch for {name}: manifest {sha}, nodejs.org {official[0]}")
+              print(f"ok {name} {sha}")
+          PY
       - run: cargo build --locked --release
       - name: Verify Windows runtime and administrator manifest
         if: runner.os == 'Windows'

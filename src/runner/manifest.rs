@@ -88,6 +88,12 @@ mod tests {
             assert!(build.url.ends_with(".tar.gz"));
             assert_eq!(build.sha256.len(), 64);
             assert!(build.url.contains(build.version));
+            let node_arch = if arch == "x86_64" { "x64" } else { "arm64" };
+            assert_eq!(
+                build.bin_subdir,
+                format!("node-{}-linux-{node_arch}/bin", build.version)
+            );
+            assert!(build.url.ends_with(&format!("-linux-{node_arch}.tar.gz")));
         }
     }
 
