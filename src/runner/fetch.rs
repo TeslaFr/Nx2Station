@@ -28,9 +28,32 @@ pub fn up_to_date(stored: Option<&str>, result: &Fetched) -> bool {
 }
 
 const USER_AGENT: &str = "nx2-station";
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// Short bounds for the phases before data flows (DNS, TCP/TLS, headers).
+const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// Upper bound on a downloaded body (runtime archives are tens of MiB).
 const MAX_BODY: u64 = 512 * 1024 * 1024;
+const MAX_REDIRECTS: u32 = 5;
+
+/// Agent configuration. There is deliberately NO global or body timeout:
+/// a large archive on a slow link must be able to finish. Only connection
+/// setup and the response headers are bounded; the body size is capped by
+/// `MAX_BODY` at read time.
+fn client_config() -> ureq::config::Config {
+    ureq::Agent::config_builder()
+        .user_agent(USER_AGENT)
+        .timeout_global(None)
+        .timeout_resolve(Some(SETUP_TIMEOUT))
+        .timeout_connect(Some(SETUP_TIMEOUT))
+        .timeout_send_request(Some(SETUP_TIMEOUT))
+        .timeout_recv_response(Some(SETUP_TIMEOUT))
+        .timeout_recv_body(None)
+        // An https URL must not be redirected to plain http.
+        .https_only(true)
+        .max_redirects(MAX_REDIRECTS)
+        // Handle 304 and other statuses ourselves.
+        .http_status_as_error(false)
+        .build()
+}
 
 /// Real client: ureq with pure-Rust rustls TLS.
 #[cfg_attr(not(test), expect(dead_code))]
@@ -41,14 +64,9 @@ pub struct HttpClient {
 impl HttpClient {
     #[cfg_attr(not(test), expect(dead_code))]
     pub fn new() -> Self {
-        let agent = ureq::Agent::config_builder()
-            .user_agent(USER_AGENT)
-            .timeout_global(Some(TIMEOUT))
-            // Handle 304 and other statuses ourselves.
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        HttpClient { agent }
+        HttpClient {
+            agent: client_config().into(),
+        }
     }
 }
 
@@ -150,6 +168,17 @@ mod tests {
     fn fake_propagates_errors() {
         let f = FakeFetch::new(vec![Err("boom".into())]);
         assert_eq!(f.get("u", None).unwrap_err(), "boom");
+    }
+
+    #[test]
+    fn config_bounds_setup_but_not_the_body_transfer() {
+        let t = client_config();
+        let t = t.timeouts();
+        assert_eq!(t.global, None);
+        assert_eq!(t.recv_body, None);
+        assert_eq!(t.connect, Some(SETUP_TIMEOUT));
+        assert_eq!(t.resolve, Some(SETUP_TIMEOUT));
+        assert!(client_config().https_only());
     }
 
     /// Real network: run with `cargo test --locked -- --ignored http_client`.
