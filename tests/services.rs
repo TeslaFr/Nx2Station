@@ -202,7 +202,8 @@ fn counters_group_by_ip_and_outlive_the_history_limit() {
             counters: Counters {
                 http: 1,
                 ..Counters::default()
-            }
+            },
+            added: false,
         }
     );
     assert_eq!(
@@ -213,7 +214,8 @@ fn counters_group_by_ip_and_outlive_the_history_limit() {
                 dns_refused: 5002,
                 dns_success: 1,
                 ..Counters::default()
-            }
+            },
+            added: false,
         }
     );
     assert_eq!(
@@ -223,7 +225,8 @@ fn counters_group_by_ip_and_outlive_the_history_limit() {
             counters: Counters {
                 other: 1,
                 ..Counters::default()
-            }
+            },
+            added: false,
         }
     );
     assert_eq!(h.entries_of(device(7)).len(), 1);
@@ -255,7 +258,8 @@ fn devices_beyond_the_cap_share_one_row() {
             counters: Counters {
                 other: 3,
                 ..Counters::default()
-            }
+            },
+            added: false,
         }
     );
     assert_eq!(h.entries_of(Source::Overflow).len(), 3);
@@ -315,4 +319,52 @@ fn dns_tcp_connection_without_a_query_is_still_an_error() {
             ..Counters::default()
         }
     );
+}
+#[test]
+fn added_devices_are_listed_survive_clear_and_bypass_the_cap() {
+    let h = History::default();
+    let manual = IpAddr::from([192, 168, 1, 200]);
+    let from = |ip: IpAddr| {
+        Entry::device(
+            SocketAddr::new(ip, 53),
+            Category::Http,
+            "HTTP",
+            "/",
+            "GET",
+            "200",
+        )
+    };
+    assert!(h.add_device(manual));
+    assert!(!h.add_device(manual));
+    assert_eq!(
+        h.devices(),
+        [Row {
+            source: Source::Device(manual),
+            counters: Counters::default(),
+            added: true
+        }]
+    );
+    for i in 0..MAX_DEVICES as u32 {
+        h.push(from(IpAddr::from(Ipv4Addr::from(0x0a00_0000 + i))));
+    }
+    h.push(from(manual));
+    let rows = h.devices();
+    assert_eq!(rows.len(), MAX_DEVICES + 1);
+    assert!(rows.iter().all(|row| row.source != Source::Overflow));
+    assert_eq!(rows.iter().filter(|row| row.added).count(), 1);
+    // The cap still applies to detected devices.
+    h.push(from(IpAddr::from([10, 9, 9, 9])));
+    assert_eq!(h.devices().len(), MAX_DEVICES + 2);
+    assert_eq!(h.entries_of(Source::Overflow).len(), 1);
+    h.clear();
+    assert_eq!(h.devices().len(), 1);
+    h.push(from(manual));
+    h.remove_device(manual);
+    let rows = h.devices();
+    assert_eq!(
+        (rows.len(), rows[0].added, rows[0].counters.http),
+        (1, false, 1)
+    );
+    h.clear();
+    assert!(h.devices().is_empty());
 }

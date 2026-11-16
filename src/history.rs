@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, MutexGuard},
     time::SystemTime,
@@ -36,6 +36,8 @@ pub struct Counters {
 pub struct Row {
     pub source: Source,
     pub counters: Counters,
+    /// Added by the user rather than only detected from its traffic.
+    pub added: bool,
 }
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -88,6 +90,17 @@ struct State {
     entries: VecDeque<Entry>,
     // Not derived from `entries`: counters keep growing once old lines are dropped.
     counters: BTreeMap<Source, Counters>,
+    // Devices the user added: always listed, even before any traffic.
+    added: BTreeSet<IpAddr>,
+}
+impl State {
+    /// Counted devices that take a slot of the `MAX_DEVICES` cap.
+    fn detected(&self) -> usize {
+        self.counters
+            .keys()
+            .filter(|source| matches!(source, Source::Device(ip) if !self.added.contains(ip)))
+            .count()
+    }
 }
 #[derive(Clone, Default)]
 pub struct History(Arc<Mutex<State>>);
@@ -97,14 +110,10 @@ impl History {
     }
     pub fn push(&self, mut entry: Entry) {
         let mut state = self.state();
-        if matches!(entry.source, Source::Device(_))
+        if let Source::Device(ip) = entry.source
             && !state.counters.contains_key(&entry.source)
-            && state
-                .counters
-                .keys()
-                .filter(|source| matches!(source, Source::Device(_)))
-                .count()
-                >= MAX_DEVICES
+            && !state.added.contains(&ip)
+            && state.detected() >= MAX_DEVICES
         {
             entry.source = Source::Overflow;
         }
@@ -132,14 +141,32 @@ impl History {
             .cloned()
             .collect()
     }
-    /// One row per source, in display order.
+    /// One row per counted source or added device, in display order.
     pub fn devices(&self) -> Vec<Row> {
-        self.state()
-            .counters
+        let state = self.state();
+        let mut rows: BTreeMap<Source, Counters> = state
+            .added
             .iter()
-            .map(|(&source, &counters)| Row { source, counters })
+            .map(|&ip| (Source::Device(ip), Counters::default()))
+            .collect();
+        rows.extend(state.counters.iter().map(|(&source, &c)| (source, c)));
+        rows.into_iter()
+            .map(|(source, counters)| Row {
+                source,
+                counters,
+                added: matches!(source, Source::Device(ip) if state.added.contains(&ip)),
+            })
             .collect()
     }
+    /// Lists a device even without traffic. Returns false if it already was added.
+    pub fn add_device(&self, ip: IpAddr) -> bool {
+        self.state().added.insert(ip)
+    }
+    /// Back to a merely detected device: its row stays only if it has counters.
+    pub fn remove_device(&self, ip: IpAddr) {
+        self.state().added.remove(&ip);
+    }
+    /// Resets counters and lines; added devices stay listed.
     pub fn clear(&self) {
         let mut state = self.state();
         state.entries.clear();

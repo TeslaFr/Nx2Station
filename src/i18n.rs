@@ -45,6 +45,17 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub language: Option<Language>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<SavedDevice>,
+}
+/// A device remembered across sessions because the user added or named it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedDevice {
+    pub ip: std::net::Ipv4Addr,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub added: bool,
 }
 pub fn config_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("org", "NX2Station", "NX2Station")
@@ -180,6 +191,14 @@ impl Language {
     }
 }
 const ERROR_TEXT: &[(&str, &str)] = &[
+    (
+        "Adresse IPv4 de l'équipement invalide.",
+        "Invalid device IPv4 address.",
+    ),
+    (
+        "Cet équipement est déjà ajouté.",
+        "This device is already added.",
+    ),
     (
         "La zone de notification est indisponible. La fenêtre reste accessible ; utilisez le bouton de réduction du système ou Quitter.",
         "The system tray is unavailable. The window remains accessible; use the taskbar or Quit.",
@@ -366,6 +385,51 @@ mod tests {
         .unwrap();
         assert_eq!(settings.language, None);
         assert_eq!(settings.network.answer.to_string(), "192.168.1.27");
+    }
+    #[test]
+    fn saved_devices_are_optional_and_round_trip() {
+        use std::net::Ipv4Addr;
+        let old: Settings =
+            serde_json::from_str(r#"{"listen":"0.0.0.0","answer":"192.168.1.27"}"#).unwrap();
+        assert!(old.devices.is_empty());
+        assert!(serde_json::to_value(&old).unwrap().get("devices").is_none());
+        let saved: Settings = serde_json::from_str(
+            r#"{"answer":"192.168.1.27","devices":[{"ip":"192.168.1.60","name":"Switch","added":true},{"ip":"192.168.1.5","name":"Lite"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            saved.devices,
+            [
+                SavedDevice {
+                    ip: Ipv4Addr::new(192, 168, 1, 60),
+                    name: Some("Switch".into()),
+                    added: true
+                },
+                SavedDevice {
+                    ip: Ipv4Addr::new(192, 168, 1, 5),
+                    name: Some("Lite".into()),
+                    added: false
+                }
+            ]
+        );
+        assert_eq!(saved.network.answer.to_string(), "192.168.1.27");
+        let unnamed = SavedDevice {
+            ip: Ipv4Addr::new(192, 168, 1, 60),
+            name: None,
+            added: true,
+        };
+        assert_eq!(
+            serde_json::to_string(&unnamed).unwrap(),
+            r#"{"ip":"192.168.1.60","added":true}"#
+        );
+        assert_eq!(
+            Language::En.message("Cet équipement est déjà ajouté."),
+            "This device is already added."
+        );
+        assert_eq!(
+            Language::En.message("Adresse IPv4 de l'équipement invalide."),
+            "Invalid device IPv4 address."
+        );
     }
     #[test]
     fn existing_errors_can_change_language_without_losing_details() {

@@ -1,5 +1,5 @@
 use crate::{
-    i18n::{self, Language, Settings},
+    i18n::{self, Language, SavedDevice, Settings},
     tray::{Action, Tray},
 };
 use eframe::egui::{self, Color32, RichText};
@@ -10,7 +10,7 @@ use nx2_station::{
 };
 use std::{
     collections::BTreeMap,
-    net::Ipv4Addr,
+    net::{IpAddr, Ipv4Addr},
     path::PathBuf,
     sync::mpsc::{self, Receiver},
     time::{Duration, UNIX_EPOCH},
@@ -29,8 +29,21 @@ pub struct App {
     error: Option<String>,
     /// Open traffic windows, each with its own filter text.
     traffic: BTreeMap<Source, String>,
+    /// Devices saved in the settings because they were added or named.
+    devices: BTreeMap<Ipv4Addr, SavedDevice>,
+    new_device: String,
+    new_name: String,
+    /// Device being named in the dialog, with the text typed so far.
+    naming: Option<(Ipv4Addr, String)>,
     quitting: bool,
     path: Option<PathBuf>,
+}
+/// Longest device name kept, in characters.
+const MAX_NAME: usize = 40;
+enum RowAction {
+    Traffic(Source),
+    Name(Ipv4Addr),
+    Remove(Ipv4Addr),
 }
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -50,13 +63,18 @@ impl App {
                 None
             }
         };
+        let history = History::default();
         Self {
             listen: config.listen.to_string(),
             answer: config.answer.to_string(),
             config,
             language,
             language_override: settings.language,
-            history: History::default(),
+            devices: restore_devices(&history, settings.devices),
+            new_device: String::new(),
+            new_name: String::new(),
+            naming: None,
+            history,
             server: None,
             tray,
             actions,
@@ -108,6 +126,7 @@ impl App {
         let data = serde_json::to_string_pretty(&Settings {
             network: self.config.clone(),
             language: self.language_override,
+            devices: self.devices.values().cloned().collect(),
         })
         .map_err(|e| e.to_string())?;
         std::fs::write(path, data).map_err(|e| format!("Enregistrement des paramètres : {e}"))
@@ -158,6 +177,102 @@ impl App {
             }
         }
     }
+    fn add_device(&mut self) {
+        let ip = match self.new_device.trim().parse::<Ipv4Addr>() {
+            Ok(ip) if !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast()) => ip,
+            _ => {
+                self.error = Some("Adresse IPv4 de l'équipement invalide.".into());
+                return;
+            }
+        };
+        if self.devices.get(&ip).is_some_and(|device| device.added) {
+            self.error = Some("Cet équipement est déjà ajouté.".into());
+            return;
+        }
+        // A detected or merely named device becomes an added one and keeps
+        // its name unless a new one was typed.
+        let device = self.devices.entry(ip).or_insert(SavedDevice {
+            ip,
+            name: None,
+            added: false,
+        });
+        device.added = true;
+        if let Some(name) = clean_name(&self.new_name) {
+            device.name = Some(name);
+        }
+        self.history.add_device(ip.into());
+        self.new_device.clear();
+        self.new_name.clear();
+        self.error = self.persist().err();
+    }
+    /// Forgets a saved device, name included. Its row stays, as detected,
+    /// only if it has traffic in this session.
+    fn remove_device(&mut self, ip: Ipv4Addr) {
+        self.devices.remove(&ip);
+        self.history.remove_device(ip.into());
+        self.traffic.remove(&Source::Device(ip.into()));
+        self.error = self.persist().err();
+    }
+    /// Names a device, or removes its name when `name` is blank.
+    fn set_name(&mut self, ip: Ipv4Addr, name: &str) {
+        match clean_name(name) {
+            Some(name) => {
+                self.devices
+                    .entry(ip)
+                    .or_insert(SavedDevice {
+                        ip,
+                        name: None,
+                        added: false,
+                    })
+                    .name = Some(name);
+            }
+            None => {
+                // Only added or named devices are worth saving.
+                if self.devices.get(&ip).is_some_and(|device| !device.added) {
+                    self.devices.remove(&ip);
+                } else if let Some(device) = self.devices.get_mut(&ip) {
+                    device.name = None;
+                }
+            }
+        }
+        self.error = self.persist().err();
+    }
+    fn name_of(&self, source: Source) -> Option<&str> {
+        self.devices.get(&device_ip(source)?)?.name.as_deref()
+    }
+    fn name_dialog(&mut self, ctx: &egui::Context) {
+        let language = self.language;
+        let Some((ip, text)) = &mut self.naming else {
+            return;
+        };
+        let (mut save, mut cancel) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("device_name")).show(ctx, |ui| {
+            ui.heading(format!("{} {ip}", language.text("Nom de", "Name of")));
+            let field = ui.add(
+                egui::TextEdit::singleline(text)
+                    .char_limit(MAX_NAME)
+                    .desired_width(240.0),
+            );
+            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                save = true;
+            }
+            // Ready to type as soon as the dialog opens.
+            if ui.memory(|memory| memory.focused().is_none()) {
+                field.request_focus();
+            }
+            ui.horizontal(|ui| {
+                save |= ui.button(language.text("Enregistrer", "Save")).clicked();
+                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+            });
+        });
+        if save {
+            if let Some((ip, text)) = self.naming.take() {
+                self.set_name(ip, &text);
+            }
+        } else if cancel || modal.should_close() {
+            self.naming = None;
+        }
+    }
     fn devices_ui(&mut self, ui: &mut egui::Ui) {
         let language = self.language;
         let rows = self.history.devices();
@@ -168,11 +283,28 @@ impl App {
                 self.history.clear();
             }
         });
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_device)
+                    .hint_text(language.text("Adresse IPv4", "IPv4 address"))
+                    .desired_width(140.0),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_name)
+                    .hint_text(language.text("Nom (facultatif)", "Name (optional)"))
+                    .char_limit(MAX_NAME)
+                    .desired_width(160.0),
+            );
+            let add = language.text("Ajouter un équipement", "Add a device");
+            if ui.button(add).clicked() {
+                self.add_device();
+            }
+        });
         ui.small(language.text(
             "Compteurs et historique conservés en mémoire pendant cette session",
             "Counters and history are kept in memory for this session",
         ));
-        let mut opened = None;
+        let mut action = None;
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -182,6 +314,8 @@ impl App {
                     .show(ui, |ui| {
                         for title in [
                             "IP",
+                            language.text("Nom", "Name"),
+                            language.text("Origine", "Origin"),
                             language.text("Refus DNS", "DNS refusals"),
                             language.text("Succès DNS", "DNS successes"),
                             "HTTP",
@@ -193,6 +327,12 @@ impl App {
                         ui.end_row();
                         for row in &rows {
                             ui.label(source_label(language, row.source));
+                            ui.label(self.name_of(row.source).unwrap_or_default());
+                            ui.label(match row.source {
+                                Source::Device(_) if row.added => language.text("Ajouté", "Added"),
+                                Source::Device(_) => language.text("Détecté", "Detected"),
+                                Source::Overflow | Source::Server => "",
+                            });
                             let counters = row.counters;
                             for count in [
                                 counters.dns_refused,
@@ -209,7 +349,20 @@ impl App {
                                     let view = language
                                         .text("Voir le trafic DNS/HTTP", "View DNS/HTTP traffic");
                                     if ui.button(view).clicked() {
-                                        opened = Some(row.source);
+                                        action = Some(RowAction::Traffic(row.source));
+                                        ui.close();
+                                    }
+                                    let Some(ip) = device_ip(row.source) else {
+                                        return;
+                                    };
+                                    if ui.button(language.text("Nommer", "Name")).clicked() {
+                                        action = Some(RowAction::Name(ip));
+                                        ui.close();
+                                    }
+                                    if row.added
+                                        && ui.button(language.text("Retirer", "Remove")).clicked()
+                                    {
+                                        action = Some(RowAction::Remove(ip));
                                         ui.close();
                                     }
                                 })
@@ -220,18 +373,28 @@ impl App {
                         }
                     });
             });
-        if let Some(source) = opened {
-            self.open_traffic(ui.ctx(), source);
+        match action {
+            Some(RowAction::Traffic(source)) => self.open_traffic(ui.ctx(), source),
+            Some(RowAction::Name(ip)) => {
+                let name = self.devices.get(&ip).and_then(|device| device.name.clone());
+                self.naming = Some((ip, name.unwrap_or_default()));
+            }
+            Some(RowAction::Remove(ip)) => self.remove_device(ip),
+            None => {}
         }
     }
     fn traffic_windows(&mut self, ctx: &egui::Context) {
         let language = self.language;
         let mut closed = Vec::new();
         for (&source, filter) in &mut self.traffic {
+            let label = source_label(language, source);
+            let name = device_ip(source)
+                .and_then(|ip| self.devices.get(&ip))
+                .and_then(|device| device.name.as_deref());
             let title = format!(
                 "{} {}",
                 language.text("Trafic de", "Traffic of"),
-                source_label(language, source)
+                name.map_or(label.clone(), |name| format!("{name} ({label})"))
             );
             let entries = self.history.entries_of(source);
             let builder = egui::ViewportBuilder::default()
@@ -379,6 +542,7 @@ impl eframe::App for App {
             ui.separator();
             self.devices_ui(ui);
         });
+        self.name_dialog(&ctx);
         // Shown last so that a Hide or Clear handled above already applies.
         self.traffic_windows(&ctx);
     }
@@ -389,6 +553,36 @@ fn source_label(language: Language, source: Source) -> String {
         Source::Overflow => language.text("autres équipements", "other devices").into(),
         Source::Server => language.message("serveur"),
     }
+}
+/// Devices that can be saved: the listeners only accept IPv4 peers.
+fn device_ip(source: Source) -> Option<Ipv4Addr> {
+    match source {
+        Source::Device(IpAddr::V4(ip)) => Some(ip),
+        _ => None,
+    }
+}
+/// Trimmed name cut to `MAX_NAME` characters; `None` when nothing is left.
+fn clean_name(name: &str) -> Option<String> {
+    let name: String = name.trim().chars().take(MAX_NAME).collect();
+    let name = name.trim_end();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+/// Rebuilds the saved devices from the settings file, which may have been
+/// edited by hand: the first entry wins for a repeated address, names are
+/// normalized, and entries that are neither added nor named are dropped.
+fn restore_devices(history: &History, saved: Vec<SavedDevice>) -> BTreeMap<Ipv4Addr, SavedDevice> {
+    let mut devices = BTreeMap::new();
+    for mut device in saved {
+        device.name = device.name.as_deref().and_then(clean_name);
+        if devices.contains_key(&device.ip) || !(device.added || device.name.is_some()) {
+            continue;
+        }
+        if device.added {
+            history.add_device(device.ip.into());
+        }
+        devices.insert(device.ip, device);
+    }
+    devices
 }
 fn traffic_viewport(source: Source) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("traffic", source))
@@ -568,7 +762,7 @@ mod tests {
     use super::*;
     use eframe::App as _;
     use nx2_station::history::{Category, Entry};
-    use std::net::{IpAddr, SocketAddr};
+    use std::net::SocketAddr;
 
     /// Bounding box of the first painted text that is exactly `text`.
     fn find(out: &egui::FullOutput, text: &str) -> Option<egui::Rect> {
@@ -670,6 +864,10 @@ mod tests {
                 language: Language::Fr,
                 language_override: None,
                 history: History::default(),
+                devices: BTreeMap::new(),
+                new_device: String::new(),
+                new_name: String::new(),
+                naming: None,
                 server: None,
                 tray: None,
                 actions,
@@ -1128,6 +1326,213 @@ mod tests {
         app.history.clear();
         pointer_frame(&mut app, &ctx, vec![]);
         assert_eq!(app.traffic.len(), 1, "Clear must not close the window");
+    }
+    fn temp_settings(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "nx2station-{tag}-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+    fn saved_devices(path: &PathBuf) -> Vec<SavedDevice> {
+        serde_json::from_str::<Settings>(&std::fs::read_to_string(path).unwrap())
+            .unwrap()
+            .devices
+    }
+    const D42: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 42);
+    const D60: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 60);
+    #[test]
+    fn adding_and_removing_a_device_updates_the_table_and_the_saved_file() {
+        let (mut app, _) = app();
+        let path = temp_settings("devices");
+        app.path = Some(path.clone());
+        app.new_device = " 192.168.1.60 ".into();
+        app.new_name = " Switch salon ".into();
+        app.add_device();
+        assert_eq!(app.error, None);
+        assert_eq!((app.new_device.as_str(), app.new_name.as_str()), ("", ""));
+        assert_eq!(
+            saved_devices(&path),
+            [SavedDevice {
+                ip: D60,
+                name: Some("Switch salon".into()),
+                added: true
+            }]
+        );
+        for bad in [
+            "192.168.1.60",
+            "not an ip",
+            "0.0.0.0",
+            "224.0.0.1",
+            "255.255.255.255",
+            "",
+        ] {
+            app.error = None;
+            app.new_device = bad.into();
+            app.add_device();
+            assert!(app.error.is_some(), "Accepted: {bad:?}");
+            assert_eq!(app.devices.len(), 1);
+        }
+        app.error = None;
+        app.new_device.clear();
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        for text in [
+            "Nom",
+            "Origine",
+            "Détecté",
+            "Ajouté",
+            "Switch salon",
+            "192.168.1.60",
+            "Ajouter un équipement",
+        ] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        // Rows are sorted by IP: .42 (detected) then .60 (added).
+        let buttons = dots(&out);
+        assert_eq!(buttons.len(), 2);
+        click(&mut app, &ctx, buttons[0]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Voir le trafic DNS/HTTP").is_some());
+        assert!(find(&out, "Retirer").is_none());
+        click(&mut app, &ctx, buttons[0]);
+        click(&mut app, &ctx, buttons[1]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Retirer").unwrap().center());
+        assert!(app.devices.is_empty());
+        assert!(saved_devices(&path).is_empty());
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "192.168.1.60").is_none());
+        assert!(find(&out, "192.168.1.42").is_some());
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn naming_a_detected_device_is_saved_and_keeps_it_detected() {
+        let (mut app, _) = app();
+        let path = temp_settings("names");
+        app.path = Some(path.clone());
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        app.set_name(D42, "  Switch Lite  ");
+        assert_eq!(app.error, None);
+        assert_eq!(
+            saved_devices(&path),
+            [SavedDevice {
+                ip: D42,
+                name: Some("Switch Lite".into()),
+                added: false
+            }]
+        );
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("added"));
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Switch Lite").is_some());
+        assert!(find(&out, "Détecté").is_some());
+        assert!(find(&out, "Ajouté").is_none());
+        app.set_name(D42, &"é".repeat(60));
+        assert_eq!(app.devices[&D42].name, Some("é".repeat(40)));
+        app.set_name(D42, " ");
+        assert!(app.devices.is_empty());
+        assert!(saved_devices(&path).is_empty());
+        // Clearing the name of an added device keeps the device.
+        app.new_device = "192.168.1.60".into();
+        app.new_name = "Dock".into();
+        app.add_device();
+        app.set_name(D60, "");
+        assert_eq!(
+            saved_devices(&path),
+            [SavedDevice {
+                ip: D60,
+                name: None,
+                added: true
+            }]
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn name_dialog_is_opened_from_the_menu_and_saves_on_confirm() {
+        let (mut app, _) = app();
+        let path = temp_settings("dialog");
+        app.path = Some(path.clone());
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let open_dialog = |app: &mut App| {
+            pointer_frame(app, &ctx, vec![]);
+            let out = pointer_frame(app, &ctx, vec![]);
+            click(app, &ctx, dots(&out)[0]);
+            let out = pointer_frame(app, &ctx, vec![]);
+            click(app, &ctx, find(&out, "Nommer").unwrap().center());
+            pointer_frame(app, &ctx, vec![]);
+            pointer_frame(app, &ctx, vec![])
+        };
+        let out = open_dialog(&mut app);
+        assert_eq!(app.naming, Some((D42, String::new())));
+        for text in ["Nom de 192.168.1.42", "Enregistrer", "Annuler"] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        app.naming.as_mut().unwrap().1 = "Dock".into();
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        assert_eq!(app.naming, None);
+        assert_eq!(app.devices[&D42].name.as_deref(), Some("Dock"));
+        assert_eq!(saved_devices(&path)[0].name.as_deref(), Some("Dock"));
+        let out = open_dialog(&mut app);
+        assert_eq!(app.naming, Some((D42, "Dock".into())));
+        app.naming.as_mut().unwrap().1 = "Other".into();
+        click(&mut app, &ctx, find(&out, "Annuler").unwrap().center());
+        assert_eq!(app.naming, None);
+        assert_eq!(app.devices[&D42].name.as_deref(), Some("Dock"));
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn named_device_title_is_used_by_its_traffic_window() {
+        let (mut app, _) = app();
+        app.devices.insert(
+            D42,
+            SavedDevice {
+                ip: D42,
+                name: Some("Dock".into()),
+                added: false,
+            },
+        );
+        let ctx = egui::Context::default();
+        app.open_traffic(&ctx, Source::Device(IpAddr::from(D42)));
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Trafic de Dock (192.168.1.42)").is_some());
+    }
+    #[test]
+    fn saved_devices_are_restored_once_each() {
+        let history = History::default();
+        let saved = |last: u8, name: Option<&str>, added: bool| SavedDevice {
+            ip: Ipv4Addr::new(192, 168, 1, last),
+            name: name.map(Into::into),
+            added,
+        };
+        let restored = restore_devices(
+            &history,
+            vec![
+                saved(60, None, true),
+                saved(60, Some("duplicate"), true),
+                saved(5, Some("  Lite  "), false),
+                saved(9, None, false),
+                saved(8, Some("   "), false),
+            ],
+        );
+        assert_eq!(
+            restored.values().cloned().collect::<Vec<_>>(),
+            [saved(5, Some("Lite"), false), saved(60, None, true)]
+        );
+        let rows = history.devices();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].added);
+        assert_eq!(rows[0].source, Source::Device(IpAddr::from(D60)));
     }
     #[test]
     fn a_missing_tray_keeps_traffic_windows_open() {
