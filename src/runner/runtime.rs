@@ -167,11 +167,24 @@ fn install_node(
     })
 }
 
+/// Apply `CREATE_NO_WINDOW` on Windows so spawning the console `node.exe` from
+/// this GUI process (`windows_subsystem = "windows"`) does not flash a console
+/// window. A no-op on other platforms. Mirrors `exec::build_command`.
+#[cfg(windows)]
+fn no_window(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+}
+#[cfg(not(windows))]
+fn no_window(_cmd: &mut Command) {}
+
 /// Validate a freshly extracted runtime by running its `node --version`.
 fn validate_node(bin_dir: &Path) -> Result<(), String> {
     let node = bin_dir.join(NODE_EXE);
-    let output = Command::new(&node)
-        .arg("--version")
+    let mut cmd = Command::new(&node);
+    cmd.arg("--version");
+    no_window(&mut cmd);
+    let output = cmd
         .output()
         .map_err(|e| format!("cannot run {}: {e}", node.display()))?;
     if !output.status.success() {

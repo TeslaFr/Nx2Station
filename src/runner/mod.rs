@@ -343,8 +343,8 @@ fn stopped(stop: &Arc<AtomicBool>) -> bool {
 /// then run the `pre`, `exec` and `post` phases in order. Returns the final
 /// exit code on success, or an error message describing the failure.
 ///
-/// Supported on Linux and macOS. On any other platform the runner refuses to
-/// download and execute third-party code, running nothing.
+/// Supported on Linux, macOS and Windows. On any other platform the runner
+/// refuses to download and execute third-party code, running nothing.
 #[allow(clippy::too_many_arguments)]
 fn run_chain(
     script: &Script,
@@ -381,6 +381,10 @@ fn run_chain(
             update,
             force_standalone,
         );
+        // Internal strings stay French; the UI translates them at display time
+        // via i18n `ERROR_TEXT`. This literal must stay byte-identical to that
+        // key so the English counterpart ("Scripts are not supported on this
+        // platform yet.") fires.
         Err("Les scripts ne sont pas encore pris en charge sur ce système.".to_string())
     }
 }

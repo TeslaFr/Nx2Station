@@ -286,8 +286,13 @@ pub fn run_phase(
         .map_err(|e| format!("cannot start {program}: {e}"))?;
 
     // Place the child (and thus every process it spawns) under the job at once.
+    // If assignment fails the child is spawned but not in the job, so the job's
+    // KILL_ON_JOB_CLOSE cannot reap it: kill it directly before bailing out.
     #[cfg(windows)]
-    job.assign(&child)?;
+    if let Err(e) = job.assign(&child) {
+        let _ = child.kill();
+        return Err(e);
+    }
 
     let out = child.stdout.take().map(|r| {
         let c = console.clone();
