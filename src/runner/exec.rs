@@ -83,9 +83,10 @@ fn prepend_path(extra: &Path) -> Result<std::ffi::OsString, String> {
 }
 
 #[cfg(unix)]
-fn signal_tree(child: &mut Child, signal: i32) {
+fn signal_tree(child: &Child, signal: i32) {
     // The child leads its own group (process_group(0)), so pgid == pid.
     // Errors (e.g. the group is already gone) are expected and ignored.
+    // Callers must not have reaped the leader yet, so the pid cannot be reused.
     let _ = unsafe { libc::killpg(child.id() as libc::pid_t, signal) };
 }
 
@@ -103,17 +104,37 @@ const SIGTERM: i32 = 15;
 #[cfg(not(unix))]
 const SIGKILL: i32 = 9;
 
-fn stop_tree(child: &mut Child) {
+/// True once the leader has exited. On Unix it is left as an unreaped zombie
+/// (WNOWAIT) so its pid/pgid stays reserved until the final `wait()`.
+#[cfg(unix)]
+fn leader_exited(child: &mut Child) -> bool {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            child.id() as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    rc != 0 || unsafe { info.si_pid() } != 0
+}
+
+#[cfg(not(unix))]
+fn leader_exited(child: &mut Child) -> bool {
+    !matches!(child.try_wait(), Ok(None))
+}
+
+/// SIGTERM the group, give `done` up to TERM_GRACE to become true, then
+/// SIGKILL the group. The leader must not have been reaped.
+fn stop_tree(child: &mut Child, done: impl Fn(&mut Child) -> bool) {
     signal_tree(child, SIGTERM);
     let deadline = Instant::now() + TERM_GRACE;
-    while Instant::now() < deadline {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            break;
-        }
+    while Instant::now() < deadline && !done(child) {
         thread::sleep(Duration::from_millis(20));
     }
-    // Always follow up: the leader may be gone while a descendant that
-    // ignores SIGTERM still holds the group (and our output pipes) open.
+    // Always follow up: a descendant that ignores SIGTERM may still hold the
+    // group (and our output pipes) open.
     signal_tree(child, SIGKILL);
 }
 
@@ -168,21 +189,32 @@ pub fn run_phase(
         thread::spawn(move || pump(r, Stream::Err, c))
     });
 
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) => {}
-            Err(e) => break Err(format!("cannot wait for {program}: {e}")),
+    let handles: Vec<_> = [out, err].into_iter().flatten().collect();
+    let pumps_done = |hs: &[thread::JoinHandle<()>]| hs.iter().all(|h| h.is_finished());
+    loop {
+        if leader_exited(&mut child) {
+            // Let the pumps drain normally; if a background process kept the
+            // pipes open, tear the group down so they reach EOF.
+            let deadline = Instant::now() + TERM_GRACE;
+            while Instant::now() < deadline && !pumps_done(&handles) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if !pumps_done(&handles) {
+                stop_tree(&mut child, |_| pumps_done(&handles));
+            }
+            break;
         }
         if stop.load(Ordering::SeqCst) {
-            stop_tree(&mut child);
-            break child
-                .wait()
-                .map_err(|e| format!("cannot wait for {program}: {e}"));
+            stop_tree(&mut child, leader_exited);
+            break;
         }
         thread::sleep(POLL);
-    };
-    for handle in [out, err].into_iter().flatten() {
+    }
+    // Single reap, after every signal that targets the group.
+    let status = child
+        .wait()
+        .map_err(|e| format!("cannot wait for {program}: {e}"));
+    for handle in handles {
         let _ = handle.join();
     }
     status.map(exit_code)
@@ -266,6 +298,26 @@ mod tests {
         assert!(run_phase(&phase, &tmp, &tmp, &stop, &console).is_err());
         let empty = Phase { argv: vec![] };
         assert!(run_phase(&empty, &tmp, &tmp, &stop, &console).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lingering_background_process_does_not_hang_a_normal_run() {
+        let console = Console::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let tmp = std::env::temp_dir();
+        let started = Instant::now();
+        let code = run_phase(
+            &sh("sleep 30 & echo started; exit 0"),
+            &tmp,
+            &tmp,
+            &stop,
+            &console,
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        assert!(started.elapsed() < Duration::from_secs(6), "run_phase hung");
+        assert!(console.snapshot().iter().any(|l| l.text == "started"));
     }
 
     #[cfg(unix)]
