@@ -325,9 +325,23 @@ fn handle(
         ));
     } else {
         // Support multiple framed queries on one DNS TCP connection.
+        let mut answered = false;
         loop {
             let mut size = [0; 2];
-            read_exact(&mut stream, &mut size, stop, until)?;
+            match read_exact(&mut stream, &mut size, stop, until) {
+                // The client is done: closing or idling after an answer is the
+                // normal end of a DNS TCP exchange, not a failure to report.
+                Err(e)
+                    if answered
+                        && matches!(
+                            e.kind(),
+                            io::ErrorKind::UnexpectedEof | io::ErrorKind::TimedOut
+                        ) =>
+                {
+                    return Ok(());
+                }
+                result => result?,
+            }
             let len = u16::from_be_bytes(size) as usize;
             if !(12..=4096).contains(&len) {
                 return Err(io::ErrorKind::InvalidData.into());
@@ -345,6 +359,7 @@ fn handle(
             write_all(&mut stream, &response, stop, until)?;
             let (result, category) = dns_result(&response);
             log_dns(h, peer, "DNS TCP", &packet, result, category);
+            answered = true;
         }
     }
     Ok(())

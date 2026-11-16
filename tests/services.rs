@@ -99,6 +99,7 @@ fn actual_udp_tcp_http_and_restart() {
     assert_eq!(rows[0].counters.dns_refused, 1);
     assert_eq!(rows[0].counters.dns_success, 2); // UDP + TCP
     assert_eq!(rows[0].counters.http, 2); // GET + HEAD
+    assert_eq!(rows[0].counters.other, 1); // only the unfinished HTTP request
     let mut cfg = config();
     cfg.dns_port = dns.port();
     cfg.http_port = http.port();
@@ -268,4 +269,50 @@ fn devices_beyond_the_cap_share_one_row() {
         "200",
     ));
     assert_eq!(h.devices()[0].counters.http, 1);
+}
+fn wait_for_entries(h: &History, count: usize) {
+    let until = Instant::now() + Duration::from_secs(2);
+    while h.snapshot().len() < count && Instant::now() < until {
+        std::thread::yield_now();
+    }
+}
+#[test]
+fn answered_dns_tcp_connection_closing_is_not_an_error() {
+    let h = History::default();
+    let mut server = Server::start(config(), h.clone()).unwrap();
+    let mut tcp = TcpStream::connect(server.dns_addr()).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let q = query();
+    tcp.write_all(&(q.len() as u16).to_be_bytes()).unwrap();
+    tcp.write_all(&q).unwrap();
+    let mut size = [0; 2];
+    tcp.read_exact(&mut size).unwrap();
+    let mut reply = vec![0; u16::from_be_bytes(size) as usize];
+    tcp.read_exact(&mut reply).unwrap();
+    drop(tcp);
+    wait_for_entries(&h, 1);
+    server.stop();
+    assert_eq!(h.snapshot().len(), 1);
+    assert_eq!(
+        h.devices()[0].counters,
+        Counters {
+            dns_success: 1,
+            ..Counters::default()
+        }
+    );
+}
+#[test]
+fn dns_tcp_connection_without_a_query_is_still_an_error() {
+    let h = History::default();
+    let mut server = Server::start(config(), h.clone()).unwrap();
+    drop(TcpStream::connect(server.dns_addr()).unwrap());
+    wait_for_entries(&h, 1);
+    server.stop();
+    assert_eq!(
+        h.devices()[0].counters,
+        Counters {
+            other: 1,
+            ..Counters::default()
+        }
+    );
 }
