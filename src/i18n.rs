@@ -189,8 +189,8 @@ const ERROR_TEXT: &[(&str, &str)] = &[
         "System tray unavailable: enable AppIndicator/StatusNotifier on your desktop and install gdbus.",
     ),
     (
-        "Les services se sont arrêtés. Consulter l'historique avant de redémarrer.",
-        "The services have stopped. Check the history before restarting.",
+        "Les services se sont arrêtés. Consulter la ligne « serveur » avant de redémarrer.",
+        "The services have stopped. Check the \"server\" row before restarting.",
     ),
     (
         "L'IP annoncée doit être une adresse IPv4 unicast du PC accessible depuis la console.",

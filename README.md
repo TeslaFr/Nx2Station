@@ -2,7 +2,7 @@
 
 **English** | [Français](README-FR.md)
 
-Native Rust application for Windows, Linux, and macOS that runs local DNS and HTTP responders for Nintendo connection checks. It provides shared service controls, a searchable request history, and a notification area icon.
+Native Rust application for Windows, Linux, and macOS that runs local DNS and HTTP responders for Nintendo connection checks. It provides shared service controls, a per-device request overview with searchable traffic details, and a notification area icon.
 
 The application emulates local connection checks. It does not configure IP addresses, DHCP, routing, connection sharing, or firewall rules. A successful local connection test does not prove access to Nintendo services or guarantee that update prompts will disappear. Switch and Switch 2 behavior must be checked on your own hardware.
 
@@ -65,7 +65,7 @@ Set **DNS Settings** to **Manual**:
 | **Primary DNS** | The PC's local IPv4 address, for example `192.168.1.27`. |
 | **Secondary DNS** | `000.000.000.000`. |
 
-Do not add a public secondary DNS server: it would offer another resolution path. Save the connection and run its connection test. Check that the console's DNS and HTTP requests appear in the application's **History**.
+Do not add a public secondary DNS server: it would offer another resolution path. Save the connection and run its connection test. Check that the console's DNS and HTTP requests are counted on its row in the application's **Devices** table.
 
 Nintendo's official instructions cover [manual Wi-Fi setup](https://www.nintendo.com/fr-fr/Assistance/Depannage/Comment-configurer-une-connexion-Internet-sans-fil-manuellement-sur-Nintendo-Switch-1494762.html) and [manual DNS settings](https://www.nintendo.com/fr-fr/Assistance/Depannage/Comment-saisir-les-parametres-du-DNS-manuellement-sur-la-Nintendo-Switch-2-ou-la-Nintendo-Switch-1496747.html). Use the values described above for this setup.
 
@@ -81,9 +81,18 @@ For an offline network, use a dedicated network with no Internet access, or bloc
 
 Yes: **Automatic / DHCP** can assign the console's address while DNS remains manually set to the PC. However, DHCP usually also supplies the router's **real gateway**. If that gateway has Internet access, DNS filtering cannot guarantee isolation. For the offline setup above, keep the manual IP settings or enforce isolation on the network itself.
 
-## Window, history, and settings
+## Window, devices, and settings
 
-**Stop** stops both services. **History** displays UTC timestamps, client addresses, service, domain/path, request type, and result. **Filter** searches these fields; **Clear** clears the history. Up to **5,000 entries** are retained in memory and disappear when the application quits.
+**Stop** stops both services. **Devices** lists one row per device that contacted the application, identified by its IP address, with four counters:
+
+- **DNS refusals:** queries for other domains, answered `REFUSED`.
+- **DNS successes:** queries answered with the advertised IP.
+- **HTTP:** requests that received a response, whatever its status.
+- **Others:** everything else, such as `NODATA` answers, invalid packets, errors, timeouts, and refused connections.
+
+Errors that no device caused are counted on a **server** row. At most 256 devices are listed; later ones share an **other devices** row. Counters are not capped. **Clear** resets the counters and the history; both disappear when the application quits.
+
+The **...** button of a row opens a menu. **View DNS/HTTP traffic** opens that device's requests in a separate window: UTC timestamps, client address and port, service, domain/path, request type, and result. **Filter** searches these fields. Only the last **5,000 entries**, all devices combined, are retained in memory, so a busy device can push out the lines of a quiet one while its counters stay intact. Several traffic windows can be open at once. Like the main window, they have no system title bar: drag the top strip to move one and use **Close** to close it. **Hide** closes them together with the main window.
 
 The window has no system title bar. Drag anywhere on the top strip except the three **language**, **Hide**, and **Quit** buttons to move it. **Hide** keeps services running in the notification area; the tray menu can open the window, start/stop the services, or quit completely. **Quit** stops services and exits.
 
@@ -125,7 +134,7 @@ nslookup ctest.cdn.nintendo.net 192.168.1.27
 curl --noproxy '*' --resolve ctest.cdn.nintendo.net:80:192.168.1.27 -i http://ctest.cdn.nintendo.net/
 ```
 
-Expect the advertised IP from DNS, then HTTP status 200, the Nintendo header, and `ok`. In PowerShell, use `curl.exe` to avoid the `curl` alias. If the console's requests are absent from History, check the selected network interface, firewall, console DNS settings, and client isolation on the access point.
+Expect the advertised IP from DNS, then HTTP status 200, the Nintendo header, and `ok`. In PowerShell, use `curl.exe` to avoid the `curl` alias. If the console is absent from the Devices table, check the selected network interface, firewall, console DNS settings, and client isolation on the access point.
 
 ## Build and test
 

@@ -5,10 +5,11 @@ use crate::{
 use eframe::egui::{self, Color32, RichText};
 use nx2_station::{
     config::{Config, DNS_PORT, HTTP_PORT},
-    history::History,
+    history::{Entry, History, Source},
     server::Server,
 };
 use std::{
+    collections::BTreeMap,
     net::Ipv4Addr,
     path::PathBuf,
     sync::mpsc::{self, Receiver},
@@ -26,7 +27,8 @@ pub struct App {
     tray: Option<Tray>,
     actions: Receiver<Action>,
     error: Option<String>,
-    filter: String,
+    /// Open traffic windows, each with its own filter text.
+    traffic: BTreeMap<Source, String>,
     quitting: bool,
     path: Option<PathBuf>,
 }
@@ -59,7 +61,7 @@ impl App {
             tray,
             actions,
             error,
-            filter: String::new(),
+            traffic: BTreeMap::new(),
             quitting: false,
             path,
         }
@@ -144,8 +146,116 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
+    fn open_traffic(&mut self, ctx: &egui::Context, source: Source) {
+        use std::collections::btree_map::Entry as Slot;
+        match self.traffic.entry(source) {
+            // Already open: bring it forward and keep its filter.
+            Slot::Occupied(_) => {
+                ctx.send_viewport_cmd_to(traffic_viewport(source), egui::ViewportCommand::Focus);
+            }
+            Slot::Vacant(slot) => {
+                slot.insert(String::new());
+            }
+        }
+    }
+    fn devices_ui(&mut self, ui: &mut egui::Ui) {
+        let language = self.language;
+        let rows = self.history.devices();
+        ui.horizontal(|ui| {
+            ui.heading(language.text("Équipements", "Devices"));
+            ui.label(rows.len().to_string());
+            if ui.button(language.text("Effacer", "Clear")).clicked() {
+                self.history.clear();
+            }
+        });
+        ui.small(language.text(
+            "Compteurs et historique conservés en mémoire pendant cette session",
+            "Counters and history are kept in memory for this session",
+        ));
+        let mut opened = None;
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                egui::Grid::new("devices")
+                    .striped(true)
+                    .spacing([14.0, 6.0])
+                    .show(ui, |ui| {
+                        for title in [
+                            "IP",
+                            language.text("Refus DNS", "DNS refusals"),
+                            language.text("Succès DNS", "DNS successes"),
+                            "HTTP",
+                            language.text("Autres", "Others"),
+                            "",
+                        ] {
+                            ui.strong(title);
+                        }
+                        ui.end_row();
+                        for row in &rows {
+                            ui.label(source_label(language, row.source));
+                            let counters = row.counters;
+                            for count in [
+                                counters.dns_refused,
+                                counters.dns_success,
+                                counters.http,
+                                counters.other,
+                            ] {
+                                ui.label(count.to_string());
+                            }
+                            // Keyed by device so an open menu follows its row
+                            // when new devices are inserted above it.
+                            ui.push_id(row.source, |ui| {
+                                ui.menu_button("...", |ui| {
+                                    let view = language
+                                        .text("Voir le trafic DNS/HTTP", "View DNS/HTTP traffic");
+                                    if ui.button(view).clicked() {
+                                        opened = Some(row.source);
+                                        ui.close();
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Actions");
+                            });
+                            ui.end_row();
+                        }
+                    });
+            });
+        if let Some(source) = opened {
+            self.open_traffic(ui.ctx(), source);
+        }
+    }
+    fn traffic_windows(&mut self, ctx: &egui::Context) {
+        let language = self.language;
+        let mut closed = Vec::new();
+        for (&source, filter) in &mut self.traffic {
+            let title = format!(
+                "{} {}",
+                language.text("Trafic de", "Traffic of"),
+                source_label(language, source)
+            );
+            let entries = self.history.entries_of(source);
+            let builder = egui::ViewportBuilder::default()
+                .with_title(&title)
+                .with_decorations(false)
+                .with_inner_size([820.0, 420.0])
+                .with_min_inner_size([480.0, 240.0]);
+            let close =
+                ctx.show_viewport_immediate(traffic_viewport(source), builder, |ui, class| {
+                    traffic_ui(ui, class, language, &title, &entries, filter)
+                });
+            if close {
+                closed.push(source);
+            }
+        }
+        for source in closed {
+            self.traffic.remove(&source);
+        }
+    }
     fn hide(&mut self, ctx: &egui::Context) {
         if self.tray.as_ref().is_some_and(Tray::can_hide) {
+            // No egui pass runs while hidden, so child windows could not be
+            // kept alive: close them together with the main window.
+            self.traffic.clear();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
             self.error=Some("La zone de notification est indisponible. La fenêtre reste accessible ; utilisez le bouton de réduction du système ou Quitter.".into());
@@ -179,7 +289,8 @@ impl eframe::App for App {
         if self.server.as_ref().is_some_and(|s| !s.is_running()) {
             self.server.take();
             self.error = Some(
-                "Les services se sont arrêtés. Consulter l'historique avant de redémarrer.".into(),
+                "Les services se sont arrêtés. Consulter la ligne « serveur » avant de redémarrer."
+                    .into(),
             );
             Self::show(ctx);
         }
@@ -266,20 +377,135 @@ impl eframe::App for App {
             ui.small(language.text("DNS et HTTP locaux uniquement. La configuration réseau du PC et du routeur reste manuelle.", "Local DNS and HTTP only. PC and router network settings are configured manually."));
             if let Some(error)=self.error.clone(){ui.horizontal_wrapped(|ui|{ui.colored_label(Color32::from_rgb(255,181,104),language.message(&error));if ui.small_button(language.text("Effacer le message", "Dismiss")).clicked(){self.error=None;}});}
             ui.separator();
-            let entries=self.history.snapshot();
-            ui.horizontal(|ui|{ui.heading(language.text("Historique", "History"));ui.label(format!("{} / 5 000",entries.len()));ui.label(language.text("Filtrer", "Filter"));ui.text_edit_singleline(&mut self.filter);if ui.button(language.text("Effacer", "Clear")).clicked(){self.history.clear();}});
-            ui.small(language.text("Heures en UTC • historique conservé en mémoire pendant cette session", "UTC timestamps • history is kept in memory for this session"));
-            let filter=self.filter.to_lowercase();
-            egui::ScrollArea::both().auto_shrink([false,false]).show(ui,|ui|{
-                egui::Grid::new("requests").striped(true).spacing([14.0,6.0]).show(ui,|ui|{
-                    for title in [language.text("Date / heure UTC", "Date / time UTC"),language.text("Client", "Client"),language.text("Service", "Service"),language.text("Domaine / chemin", "Domain / path"),language.text("Type", "Type"),language.text("Résultat", "Result")]{ui.strong(title);}ui.end_row();
-                    for entry in entries.iter().rev().filter(|e|format!("{} {} {} {} {} {} {} {} {}",e.client,e.protocol,e.target,e.kind,e.result,language.message(&e.kind),language.message(&e.result),language.message(&e.client),language.history_target(&e.target)).to_lowercase().contains(&filter)){
-                        ui.monospace(timestamp(entry.time));ui.label(language.message(&entry.client));ui.label(&entry.protocol);ui.label(language.history_target(&entry.target));ui.label(language.message(&entry.kind));ui.label(language.message(&entry.result));ui.end_row();
-                    }
-                });
-            });
+            self.devices_ui(ui);
         });
+        // Shown last so that a Hide or Clear handled above already applies.
+        self.traffic_windows(&ctx);
     }
+}
+fn source_label(language: Language, source: Source) -> String {
+    match source {
+        Source::Device(ip) => ip.to_string(),
+        Source::Overflow => language.text("autres équipements", "other devices").into(),
+        Source::Server => language.message("serveur"),
+    }
+}
+fn traffic_viewport(source: Source) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("traffic", source))
+}
+/// Case-insensitive search over what a line shows, in either language.
+fn matches(entry: &Entry, language: Language, lowercase_filter: &str) -> bool {
+    format!(
+        "{} {} {} {} {} {} {} {} {}",
+        entry.client,
+        entry.protocol,
+        entry.target,
+        entry.kind,
+        entry.result,
+        language.message(&entry.kind),
+        language.message(&entry.result),
+        language.message(&entry.client),
+        language.history_target(&entry.target)
+    )
+    .to_lowercase()
+    .contains(lowercase_filter)
+}
+/// Content of one traffic window. Returns true when it must be closed.
+fn traffic_ui(
+    ui: &mut egui::Ui,
+    class: egui::ViewportClass,
+    language: Language,
+    title: &str,
+    entries: &[Entry],
+    filter: &mut String,
+) -> bool {
+    // Without native multi-window support egui embeds the viewport in a
+    // regular egui window of the main one, which brings its own frame.
+    let embedded = class == egui::ViewportClass::EmbeddedWindow;
+    let mut close = !embedded && ui.input(|i| i.viewport().close_requested());
+    let mut content = |ui: &mut egui::Ui| {
+        let strip = ui.horizontal(|ui| {
+            ui.heading(title);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.button(language.text("Fermer", "Close"))
+            })
+            .inner
+        });
+        let button = strip.inner;
+        close |= button.clicked();
+        if !embedded {
+            // The window has no system title bar, like the main one.
+            for (index, rect) in header_drag_regions(strip.response.rect, [button.rect])
+                .into_iter()
+                .enumerate()
+            {
+                let drag = ui
+                    .interact(
+                        rect,
+                        ui.scope_id().with(("window_drag", index)),
+                        egui::Sense::drag(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::Grab);
+                if drag.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.label(language.text("Filtrer", "Filter"));
+            ui.text_edit_singleline(filter);
+        });
+        let lowercase = filter.to_lowercase();
+        let shown: Vec<_> = entries
+            .iter()
+            .rev()
+            .filter(|entry| matches(entry, language, &lowercase))
+            .collect();
+        ui.label(format!(
+            "{} {}",
+            shown.len(),
+            language.text("ligne(s)", "line(s)")
+        ));
+        ui.small(language.text(
+            "Heures en UTC • seules les 5 000 dernières lignes, tous équipements confondus, sont conservées",
+            "UTC timestamps • only the last 5,000 lines, all devices combined, are kept",
+        ));
+        egui::ScrollArea::both()
+            .auto_shrink([false, !embedded])
+            .show(ui, |ui| {
+                egui::Grid::new("requests")
+                    .striped(true)
+                    .spacing([14.0, 6.0])
+                    .show(ui, |ui| {
+                        for title in [
+                            language.text("Date / heure UTC", "Date / time UTC"),
+                            "Client",
+                            "Service",
+                            language.text("Domaine / chemin", "Domain / path"),
+                            "Type",
+                            language.text("Résultat", "Result"),
+                        ] {
+                            ui.strong(title);
+                        }
+                        ui.end_row();
+                        for entry in shown {
+                            ui.monospace(timestamp(entry.time));
+                            ui.label(language.message(&entry.client));
+                            ui.label(&entry.protocol);
+                            ui.label(language.history_target(&entry.target));
+                            ui.label(language.message(&entry.kind));
+                            ui.label(language.message(&entry.result));
+                            ui.end_row();
+                        }
+                    });
+            });
+    };
+    if embedded {
+        content(ui);
+    } else {
+        egui::CentralPanel::default().show(ui, content);
+    }
+    close
 }
 /// Subtract button rectangles from the header to avoid intercepting clicks.
 fn header_drag_regions<const N: usize>(
@@ -341,6 +567,97 @@ fn timestamp(time: std::time::SystemTime) -> String {
 mod tests {
     use super::*;
     use eframe::App as _;
+    use nx2_station::history::{Category, Entry};
+    use std::net::{IpAddr, SocketAddr};
+
+    /// Bounding box of the first painted text that is exactly `text`.
+    fn find(out: &egui::FullOutput, text: &str) -> Option<egui::Rect> {
+        find_all(out, text).into_iter().next()
+    }
+    fn find_all(out: &egui::FullOutput, text: &str) -> Vec<egui::Rect> {
+        fn visit(shape: &egui::epaint::Shape, text: &str, found: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::epaint::Shape::Text(t) if t.galley.job.text == text => {
+                    found.push(egui::Rect::from_min_size(t.pos, t.galley.size()));
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| visit(shape, text, found));
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for shape in &out.shapes {
+            visit(&shape.shape, text, &mut found);
+        }
+        found
+    }
+    /// Centre of every row menu button, top to bottom.
+    fn dots(out: &egui::FullOutput) -> Vec<egui::Pos2> {
+        let mut centres: Vec<_> = find_all(out, "...")
+            .into_iter()
+            .map(|rect| rect.center())
+            .collect();
+        centres.sort_by(|a, b| a.y.total_cmp(&b.y));
+        centres
+    }
+    fn click(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
+        pointer_frame(
+            app,
+            ctx,
+            vec![egui::Event::PointerMoved(pos), pointer_button(pos, true)],
+        );
+        pointer_frame(app, ctx, vec![pointer_button(pos, false)]);
+    }
+    fn push(app: &App, last: u8, port: u16, category: Category, target: &str, result: &str) {
+        app.history.push(Entry::device(
+            SocketAddr::from(([192, 168, 1, last], port)),
+            category,
+            "DNS UDP",
+            target,
+            "A",
+            result,
+        ));
+    }
+    #[test]
+    fn main_window_lists_one_row_per_device_with_its_counters() {
+        let (mut app, _) = app();
+        for (category, count) in [
+            (Category::DnsRefused, 12),
+            (Category::DnsSuccess, 4),
+            (Category::Http, 3),
+            (Category::Other, 5),
+        ] {
+            for port in 0..count {
+                push(&app, 42, 1000 + port, category, "x", "y");
+            }
+        }
+        app.history.push(Entry::server("DNS UDP", "boom"));
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        for (header, value) in [
+            ("Refus DNS", "12"),
+            ("Succès DNS", "4"),
+            ("HTTP", "3"),
+            ("Autres", "5"),
+        ] {
+            let header = find(&out, header).unwrap_or_else(|| panic!("Missing: {header}"));
+            let value = find(&out, value).unwrap_or_else(|| panic!("Missing: {value}"));
+            assert!(
+                (header.left() - value.left()).abs() < 1.0,
+                "counter not under its column"
+            );
+        }
+        for text in ["Équipements", "IP", "192.168.1.42", "serveur"] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        assert!(find(&out, "192.168.1.42").unwrap().top() < find(&out, "serveur").unwrap().top());
+        for gone in ["Historique", "Filtrer", "192.168.1.42:1000"] {
+            assert!(find(&out, gone).is_none(), "Still shown: {gone}");
+        }
+        assert_eq!(dots(&out).len(), 2);
+    }
 
     fn app() -> (App, mpsc::Sender<Action>) {
         let (tx, actions) = mpsc::channel();
@@ -357,7 +674,7 @@ mod tests {
                 tray: None,
                 actions,
                 error: None,
-                filter: String::new(),
+                traffic: BTreeMap::new(),
                 quitting: false,
                 path: None,
             },
@@ -662,7 +979,7 @@ mod tests {
         for label in [
             "Hide",
             "Quit",
-            "History",
+            "Devices",
             "Listen address",
             "Advertised PC IP",
             "Save settings",
@@ -692,34 +1009,132 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
-    fn english_history_filter_matches_the_displayed_invalid_packet() {
-        fn contains(shape: &egui::epaint::Shape) -> bool {
-            match shape {
-                egui::epaint::Shape::Text(t) => t.galley.job.text == "Invalid packet",
-                egui::epaint::Shape::Vec(shapes) => shapes.iter().any(contains),
-                _ => false,
-            }
-        }
+    fn english_traffic_filter_matches_the_displayed_invalid_packet() {
         let (mut app, _) = app();
         let ctx = egui::Context::default();
         app.language = Language::En;
-        app.filter = "Invalid packet".into();
-        app.history.push(nx2_station::history::Entry::device(
-            std::net::SocketAddr::from(([127, 0, 0, 1], 5353)),
-            nx2_station::history::Category::Other,
+        app.history.push(Entry::device(
+            SocketAddr::from(([127, 0, 0, 1], 5353)),
+            Category::Other,
             "DNS UDP",
             "Paquet invalide",
             "?",
             "En-tête DNS invalide",
         ));
+        app.traffic.insert(
+            Source::Device(IpAddr::from([127, 0, 0, 1])),
+            "Invalid packet".into(),
+        );
         pointer_frame(&mut app, &ctx, vec![]);
         let output = pointer_frame(&mut app, &ctx, vec![]);
         // The search field itself also contains the query; the matching table
         // target must produce a second copy for the filtered request row.
-        let count = output.shapes.iter().filter(|s| contains(&s.shape)).count();
         assert!(
-            count >= 2,
-            "The visible English target must match the history filter"
+            find_all(&output, "Invalid packet").len() >= 2,
+            "The visible English target must match the traffic filter"
         );
+    }
+    #[test]
+    fn dots_menu_opens_a_traffic_window_for_that_device_only() {
+        let (mut app, _) = app();
+        push(
+            &app,
+            42,
+            51234,
+            Category::DnsSuccess,
+            "ctest.cdn.nintendo.net",
+            "A local",
+        );
+        push(
+            &app,
+            57,
+            40000,
+            Category::DnsRefused,
+            "example.com",
+            "REFUSED",
+        );
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, dots(&out)[0]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Voir le trafic DNS/HTTP").unwrap().center(),
+        );
+        let device = Source::Device(IpAddr::from([192, 168, 1, 42]));
+        assert_eq!(app.traffic.keys().copied().collect::<Vec<_>>(), [device]);
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        for text in [
+            "Trafic de 192.168.1.42",
+            "1 ligne(s)",
+            "192.168.1.42:51234",
+            "ctest.cdn.nintendo.net",
+            "A local",
+        ] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        assert!(find(&out, "example.com").is_none());
+        click(&mut app, &ctx, find(&out, "Fermer").unwrap().center());
+        assert!(app.traffic.is_empty());
+    }
+    #[test]
+    fn reopening_a_traffic_window_keeps_its_filter() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        app.open_traffic(&ctx, Source::Server);
+        app.traffic.insert(Source::Server, "dns".into());
+        app.open_traffic(&ctx, Source::Server);
+        assert_eq!(app.traffic.len(), 1);
+        assert_eq!(app.traffic[&Source::Server], "dns");
+    }
+    #[test]
+    fn traffic_window_stays_readable_when_its_lines_were_pushed_out() {
+        let (mut app, _) = app();
+        push(
+            &app,
+            42,
+            1,
+            Category::DnsSuccess,
+            "ctest.cdn.nintendo.net",
+            "A local",
+        );
+        for port in 0..5000 {
+            push(
+                &app,
+                57,
+                port,
+                Category::DnsRefused,
+                "example.com",
+                "REFUSED",
+            );
+        }
+        let ctx = egui::Context::default();
+        app.open_traffic(&ctx, Source::Device(IpAddr::from([192, 168, 1, 42])));
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "0 ligne(s)").is_some());
+        assert!(
+            find(
+                &out,
+                "Heures en UTC • seules les 5 000 dernières lignes, tous équipements confondus, sont conservées"
+            )
+            .is_some()
+        );
+        // The neighbour's counter is not capped by what the history retains.
+        assert!(find(&out, "5000").is_some());
+        app.history.clear();
+        pointer_frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.traffic.len(), 1, "Clear must not close the window");
+    }
+    #[test]
+    fn a_missing_tray_keeps_traffic_windows_open() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        app.open_traffic(&ctx, Source::Server);
+        let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| app.hide(ctx));
+        assert_eq!(app.traffic.len(), 1);
     }
 }

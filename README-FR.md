@@ -2,7 +2,7 @@
 
 [English](README.md) | **Français**
 
-Application Rust native pour Windows, Linux et macOS : répondeurs DNS et HTTP locaux pour les tests de connexion Nintendo. Elle propose un démarrage/arrêt commun des services, un historique filtrable et une icône dans la zone de notification.
+Application Rust native pour Windows, Linux et macOS : répondeurs DNS et HTTP locaux pour les tests de connexion Nintendo. Elle propose un démarrage/arrêt commun des services, une vue des requêtes par équipement avec un détail du trafic filtrable, et une icône dans la zone de notification.
 
 L'application reproduit des tests de connexion locaux. Elle ne configure ni adresses IP, DHCP, routage, partage de connexion ou pare-feu. Un test local réussi ne prouve pas l'accès aux services Nintendo et ne garantit pas l'absence de demandes de mise à jour. Le comportement Switch et Switch 2 doit être vérifié sur votre matériel.
 
@@ -65,7 +65,7 @@ Réglez **Paramétrage du DNS** sur **Manuel** :
 | **DNS primaire** | L'adresse IPv4 locale du PC, par exemple `192.168.1.27`. |
 | **DNS secondaire** | `000.000.000.000`. |
 
-N'ajoutez pas de DNS public secondaire : il fournirait une autre possibilité de résolution. Enregistrez la connexion, puis lancez son test de connexion. Vérifiez que les requêtes DNS et HTTP de la console apparaissent dans l'**Historique** de l'application.
+N'ajoutez pas de DNS public secondaire : il fournirait une autre possibilité de résolution. Enregistrez la connexion, puis lancez son test de connexion. Vérifiez que les requêtes DNS et HTTP de la console sont comptées sur sa ligne dans le tableau **Équipements** de l'application.
 
 Les instructions officielles Nintendo expliquent la [connexion Wi-Fi manuelle](https://www.nintendo.com/fr-fr/Assistance/Depannage/Comment-configurer-une-connexion-Internet-sans-fil-manuellement-sur-Nintendo-Switch-1494762.html) et le [paramétrage manuel du DNS](https://www.nintendo.com/fr-fr/Assistance/Depannage/Comment-saisir-les-parametres-du-DNS-manuellement-sur-la-Nintendo-Switch-2-ou-la-Nintendo-Switch-1496747.html). Utilisez les valeurs ci-dessus pour cette configuration.
 
@@ -81,9 +81,18 @@ Pour un réseau hors ligne, utilisez un réseau dédié sans accès Internet, ou
 
 Oui : **Automatique / DHCP** peut attribuer l'adresse de la console tout en conservant le DNS manuel vers le PC. Cependant, DHCP fournit généralement aussi la **vraie passerelle du routeur**. Si celle-ci donne accès à Internet, le filtrage DNS ne garantit pas l'isolation. Pour la configuration hors ligne décrite ci-dessus, conservez les paramètres IP manuels ou imposez l'isolation directement sur le réseau.
 
-## Fenêtre, historique et paramètres
+## Fenêtre, équipements et paramètres
 
-**Arrêter** arrête les deux services. L'**Historique** affiche date/heure UTC, client, service, domaine/chemin, type de requête et résultat. Le **Filtre** recherche dans ces champs ; **Effacer** vide l'historique. Les **5 000 dernières entrées** sont conservées en mémoire et disparaissent à la fermeture de l'application.
+**Arrêter** arrête les deux services. **Équipements** affiche une ligne par équipement ayant contacté l'application, identifié par son adresse IP, avec quatre compteurs :
+
+- **Refus DNS :** requêtes vers d'autres domaines, auxquelles l'application répond `REFUSED`.
+- **Succès DNS :** requêtes auxquelles l'application répond avec l'IP annoncée.
+- **HTTP :** requêtes ayant reçu une réponse, quel que soit son statut.
+- **Autres :** tout le reste, par exemple les réponses `NODATA`, les paquets invalides, les erreurs, les délais dépassés et les connexions refusées.
+
+Les erreurs qui ne viennent d'aucun équipement sont comptées sur une ligne **serveur**. Le tableau liste au plus 256 équipements ; les suivants partagent une ligne **autres équipements**. Les compteurs ne sont pas plafonnés. **Effacer** remet à zéro les compteurs et l'historique ; les deux disparaissent à la fermeture de l'application.
+
+Le bouton **...** d'une ligne ouvre un menu. **Voir le trafic DNS/HTTP** ouvre les requêtes de cet équipement dans une fenêtre séparée : date/heure UTC, adresse et port du client, service, domaine/chemin, type de requête et résultat. Le **Filtre** recherche dans ces champs. Seules les **5 000 dernières entrées**, tous équipements confondus, sont conservées en mémoire : un équipement bavard peut donc chasser les lignes d'un équipement discret, sans toucher à ses compteurs. Plusieurs fenêtres de trafic peuvent être ouvertes en même temps. Comme la fenêtre principale, elles n'ont pas de barre de titre système : faites glisser la bande supérieure pour en déplacer une et utilisez **Fermer** pour la fermer. **Masquer** les ferme avec la fenêtre principale.
 
 La fenêtre n'a pas de barre de titre système. Déplacez-la en faisant glisser toute zone de la bande supérieure sauf les trois boutons **langue**, **Masquer** et **Quitter**. **Masquer** conserve les services actifs dans la zone de notification ; le menu de l'icône permet d'ouvrir la fenêtre, de démarrer/arrêter les services ou de quitter complètement. **Quitter** arrête les services et termine l'application.
 
@@ -125,7 +134,7 @@ nslookup ctest.cdn.nintendo.net 192.168.1.27
 curl --noproxy '*' --resolve ctest.cdn.nintendo.net:80:192.168.1.27 -i http://ctest.cdn.nintendo.net/
 ```
 
-Le DNS doit renvoyer l'IP annoncée, puis HTTP le statut 200, l'en-tête Nintendo et `ok`. Dans PowerShell, utilisez `curl.exe` pour éviter l'alias `curl`. Si les requêtes de la console n'apparaissent pas dans l'historique, vérifiez l'interface réseau, le pare-feu, son DNS et l'isolation des clients sur le point d'accès.
+Le DNS doit renvoyer l'IP annoncée, puis HTTP le statut 200, l'en-tête Nintendo et `ok`. Dans PowerShell, utilisez `curl.exe` pour éviter l'alias `curl`. Si la console n'apparaît pas dans le tableau Équipements, vérifiez l'interface réseau, le pare-feu, son DNS et l'isolation des clients sur le point d'accès.
 
 ## Compiler et tester
 
