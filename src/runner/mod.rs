@@ -100,6 +100,16 @@ impl Runner {
         let status = Arc::clone(&self.status);
         let active = Arc::clone(&self.active);
         thread::spawn(move || {
+            // The guard makes the lifecycle panic-safe: if `run_chain` (or
+            // anything it calls) panics, the thread unwinds without setting a
+            // terminal status, and the guard's drop records `Failed` and clears
+            // `active` so `status()` never stays `Running` and later launches
+            // are not refused forever.
+            let mut guard = FinishGuard {
+                status,
+                active,
+                finished: false,
+            };
             let outcome = run_chain(&script, ip, &data_dir, &fetch, &stop, &console);
             let next = match outcome {
                 Ok(code) => Status::Done { code },
@@ -108,14 +118,34 @@ impl Runner {
                     Status::Failed { message }
                 }
             };
-            *status.lock().unwrap_or_else(|e| e.into_inner()) = next;
-            active.store(false, Ordering::SeqCst);
+            *guard.status.lock().unwrap_or_else(|e| e.into_inner()) = next;
+            guard.finished = true;
         });
         Ok(())
     }
 
     fn set_status(&self, status: Status) {
         *self.status.lock().unwrap_or_else(|e| e.into_inner()) = status;
+    }
+}
+
+/// Ensures a run always leaves the `Running` state. On drop it clears `active`,
+/// and if no terminal status was recorded (the worker panicked) it records a
+/// `Failed` status so the Runner stays usable.
+struct FinishGuard {
+    status: Arc<Mutex<Status>>,
+    active: Arc<AtomicBool>,
+    finished: bool,
+}
+
+impl Drop for FinishGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            *self.status.lock().unwrap_or_else(|e| e.into_inner()) = Status::Failed {
+                message: "internal error".to_string(),
+            };
+        }
+        self.active.store(false, Ordering::SeqCst);
     }
 }
 
@@ -433,6 +463,64 @@ mod tests {
                 .any(|l| l.stream == Stream::Out && l.text == "POST"),
             "post must not run after stop"
         );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// A fetcher that panics, to prove the worker lifecycle is panic-safe.
+    #[derive(Clone)]
+    struct PanicFetch;
+
+    impl Fetch for PanicFetch {
+        fn get(&self, _url: &str, _etag: Option<&str>) -> Result<Fetched, String> {
+            panic!("boom in fetch");
+        }
+    }
+
+    #[test]
+    fn a_panic_in_the_chain_leaves_failed_not_running_forever() {
+        let data = scratch("panic");
+        let runner = Runner::new();
+        // Silence the expected panic backtrace from the worker thread.
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+
+        runner
+            .launch(
+                script(&[], &["/bin/echo hi"], &[]),
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                PanicFetch,
+            )
+            .unwrap();
+
+        let status = wait_until(
+            &runner,
+            |s| matches!(s, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert!(
+            matches!(status, Status::Failed { .. }),
+            "a panicking run must reach Failed, got {status:?}"
+        );
+
+        std::panic::set_hook(previous);
+
+        // The Runner must be usable again: a fresh launch is accepted, not
+        // refused forever by a stuck `active` flag.
+        runner
+            .launch(
+                script(&[], &["/bin/echo again"], &[]),
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                fetch(),
+            )
+            .unwrap();
+        let done = wait_until(
+            &runner,
+            |s| matches!(s, Status::Done { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(done, Status::Done { code: 0 });
         let _ = std::fs::remove_dir_all(&data);
     }
 

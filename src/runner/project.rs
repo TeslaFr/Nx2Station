@@ -48,7 +48,10 @@ pub fn ensure(
         return Ok(dir);
     }
 
-    let stored = if update {
+    // Only a present install may be conditionally refreshed. A missing project
+    // dir must be (re)fetched unconditionally, even with `update`, so a stale
+    // ETag sidecar can never yield a `NotModified` for files that are not there.
+    let stored = if update && installed {
         std::fs::read_to_string(etag_path(data_dir, id))
             .ok()
             .map(|s| s.trim().to_string())
@@ -60,8 +63,16 @@ pub fn ensure(
     let url = archive_url(source);
     match fetch.get(&url, stored.as_deref())? {
         Fetched::NotModified => {
-            // The server confirmed the stored copy is current; keep the files.
-            Ok(dir)
+            // The server confirmed the stored copy is current; keep the files,
+            // but only if they are actually present.
+            if dir.is_dir() {
+                Ok(dir)
+            } else {
+                Err(format!(
+                    "server reported {} unchanged, but the project is missing",
+                    dir.display()
+                ))
+            }
         }
         Fetched::Body { bytes, etag } => {
             install_zip(data_dir, id, &bytes)?;
@@ -217,6 +228,31 @@ mod tests {
         assert_eq!(fetch.call_count(), 1);
         ensure(&data, "sid", &source, &fetch, false).unwrap();
         assert_eq!(fetch.call_count(), 1, "update:false must not refetch");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn update_true_with_missing_dir_refetches_unconditionally() {
+        let data = scratch("missingdir");
+        let source = Source::Zip {
+            url: "test://proj.zip".into(),
+        };
+        let mut routes = HashMap::new();
+        routes.insert("test://proj.zip".to_string(), fake_zip("proj-main"));
+        let fetch = FakeFetch::new(routes);
+
+        // A stale ETag sidecar exists but the project dir does not: the request
+        // must go out unconditionally, so the fake returns a body (not a 304).
+        std::fs::create_dir_all(data.join("projects")).unwrap();
+        std::fs::write(etag_path(&data, "sid"), "\"stale\"").unwrap();
+        assert!(!project_dir(&data, "sid").exists());
+
+        let dir = ensure(&data, "sid", &source, &fetch, true).unwrap();
+        assert!(
+            dir.join("package.json").is_file(),
+            "a missing dir must be refetched even with a stale ETag"
+        );
+        assert_eq!(fetch.call_count(), 1);
         let _ = std::fs::remove_dir_all(&data);
     }
 
