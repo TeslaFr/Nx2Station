@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+// Remove when a later stage consumes the script model.
+#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
     pub id: String,
@@ -44,7 +46,7 @@ impl Steps {
     }
 }
 
-/// A version written either as a string ("3.11") or a bare number (3.11).
+/// A version written as a string ("3.11"); a bare number is rejected with a hint.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Version {
@@ -53,6 +55,7 @@ enum Version {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawScript {
     name: String,
     repo: Option<String>,
@@ -77,6 +80,8 @@ struct RawDocument {
 /// Reference used when a repo entry does not name one.
 const DEFAULT_REF: &str = "HEAD";
 
+// Remove when consumed.
+#[cfg_attr(not(test), expect(dead_code))]
 pub fn load_scripts(yaml: &str) -> Result<Vec<Script>, String> {
     let document: RawDocument =
         serde_norway::from_str(yaml).map_err(|error| format!("Invalid scripts.yaml: {error}"))?;
@@ -102,6 +107,13 @@ fn convert(raw: RawScript) -> Result<Script, String> {
     if exec.is_empty() {
         return Err(format!("Script '{name}': missing 'exec'"));
     }
+    let pre = raw.pre.map(Steps::into_vec).unwrap_or_default();
+    let post = raw.post.map(Steps::into_vec).unwrap_or_default();
+    for (phase, steps) in [("pre-exec", &pre), ("exec", &exec), ("post-exec", &post)] {
+        if steps.iter().any(|step| step.trim().is_empty()) {
+            return Err(format!("Script '{name}': blank command in '{phase}'"));
+        }
+    }
     let python = match raw.python {
         None => None,
         Some(version) => Some(parse_python(&name, version)?),
@@ -114,9 +126,9 @@ fn convert(raw: RawScript) -> Result<Script, String> {
             node: raw.node,
             python,
         },
-        pre: raw.pre.map(Steps::into_vec).unwrap_or_default(),
+        pre,
         exec,
-        post: raw.post.map(Steps::into_vec).unwrap_or_default(),
+        post,
         visible: raw.visible.unwrap_or(true),
     })
 }
@@ -124,7 +136,11 @@ fn convert(raw: RawScript) -> Result<Script, String> {
 fn parse_python(name: &str, version: Version) -> Result<(u32, u32), String> {
     let text = match version {
         Version::Text(text) => text,
-        Version::Number(number) => number.to_string(),
+        Version::Number(number) => {
+            return Err(format!(
+                "Script '{name}': python version {number} must be quoted, e.g. python: \"{number}\" (an unquoted 3.10 would read as 3.1)"
+            ));
+        }
     };
     let invalid = || format!("Script '{name}': invalid python version '{text}'");
     let (major, minor) = text.split_once('.').unwrap_or((text.as_str(), "0"));
@@ -164,6 +180,8 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
+// Remove when consumed.
+#[cfg_attr(not(test), expect(dead_code))]
 pub fn visible(scripts: &[Script]) -> impl Iterator<Item = &Script> {
     scripts.iter().filter(|script| script.visible)
 }
@@ -226,5 +244,78 @@ scripts:
         assert!(load_scripts("scripts: [ : : :").is_err());
         assert!(load_scripts("not a mapping").is_err());
         assert_eq!(load_scripts("scripts: []").unwrap().len(), 0);
+    }
+
+    fn one(body: &str) -> Result<Script, String> {
+        load_scripts(&format!("scripts:\n  - name: T\n{body}")).map(|mut v| v.remove(0))
+    }
+
+    fn repo(url: &str, reference: &str) -> Script {
+        one(&format!(
+            "    repo: {url}\n    ref: {reference}\n    exec: x\n"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn ids_are_filesystem_safe_and_distinguish_sources() {
+        let hostile = repo("'https://Ex.com/\u{fc}/../a b?x=1'", "main");
+        assert!(!hostile.id.is_empty());
+        assert!(
+            hostile
+                .id
+                .chars()
+                .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-'))
+        );
+        assert_ne!(
+            repo("https://x/a", "main").id,
+            repo("https://x/a", "dev").id
+        );
+        let zip = one("    zip: https://x/a\n    exec: x\n").unwrap();
+        assert_ne!(zip.id, repo("https://x/a", "main").id);
+        let repo_only = one("    repo: https://x/a\n    exec: x\n").unwrap();
+        assert!(matches!(&repo_only.source, Source::Repo { reference, .. } if reference == "HEAD"));
+    }
+
+    #[test]
+    fn steps_may_be_lists() {
+        let s = one("    repo: https://x\n    pre-exec: [a, b]\n    exec:\n      - c\n      - d\n")
+            .unwrap();
+        assert_eq!(s.pre, ["a", "b"]);
+        assert_eq!(s.exec, ["c", "d"]);
+    }
+
+    #[test]
+    fn python_must_be_a_quoted_string() {
+        let ok = one("    repo: https://x\n    python: \"3.10\"\n    exec: x\n").unwrap();
+        assert_eq!(ok.deps.python, Some((3, 10)));
+        let err = one("    repo: https://x\n    python: 3.10\n    exec: x\n").unwrap_err();
+        assert!(err.contains("quoted"));
+    }
+
+    #[test]
+    fn source_must_be_exactly_one_of_repo_or_zip() {
+        let both = one("    repo: https://x\n    zip: https://y\n    exec: x\n").unwrap_err();
+        assert!(both.contains("not both"));
+        let neither = one("    exec: x\n").unwrap_err();
+        assert!(neither.contains("missing 'repo' or 'zip'"));
+    }
+
+    #[test]
+    fn blank_commands_are_rejected() {
+        for body in [
+            "    repo: https://x\n    exec: \"\"\n",
+            "    repo: https://x\n    exec: [\"\"]\n",
+            "    repo: https://x\n    exec: x\n    pre-exec: \"  \"\n",
+            "    repo: https://x\n    exec: x\n    post-exec: [a, \"\"]\n",
+        ] {
+            assert!(one(body).unwrap_err().contains("blank"), "{body}");
+        }
+    }
+
+    #[test]
+    fn unknown_keys_are_reported() {
+        let err = one("    repo: https://x\n    exec: x\n    pre_exec: y\n").unwrap_err();
+        assert!(err.contains("pre_exec"));
     }
 }
