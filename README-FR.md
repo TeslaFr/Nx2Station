@@ -104,6 +104,51 @@ Linux utilise AppIndicator/StatusNotifier avec une boucle GTK dédiée. GNOME pe
 
 Les paramètres sont enregistrés dans `settings.json`, sous le répertoire utilisateur fourni par `directories::ProjectDirs`, habituellement `%APPDATA%\NX2Station\NX2Station\config` sur Windows et `~/.config/nx2station` sur Linux. Les ports sont fixes ; les anciennes valeurs enregistrées sont ignorées.
 
+## Scripts
+
+Des scripts facultatifs, propres à chaque équipement, permettent de lancer un petit outil tiers contre un équipement directement depuis sa ligne. Ils sont déclarés dans un fichier `scripts.yaml` placé à côté de `settings.json`, dans le répertoire de configuration (par exemple `~/.config/nx2station/scripts.yaml` sous Linux). Le fichier est lu au démarrage ; s'il est absent, aucun script n'est proposé, et une erreur d'analyse est affichée dans l'application au lieu de l'interrompre.
+
+Chaque ligne d'équipement reçoit un bouton **Scripts**, avant le menu **...**, qui liste les scripts visibles. En sélectionner un le lance contre l'adresse IPv4 de cette ligne. Au premier lancement d'un script issu d'une **source** donnée, une confirmation nomme la source et avertit qu'il va **télécharger et exécuter du code tiers sur cet ordinateur, avec vos droits** ; choisissez **Lancer** pour continuer ou **Annuler** pour abandonner. Une source confirmée est mémorisée dans `settings.json` (`confirmed_sources`) et n'est plus redemandée. Un panneau **Console** apparaît sous le tableau des équipements pendant l'exécution : il affiche le nom du script, sa sortie en direct et un bouton **Arrêter** qui termine tout l'arbre de processus. Un seul script s'exécute à la fois ; les boutons **Scripts** sont désactivés tant qu'une exécution est en cours.
+
+Les environnements d'exécution (actuellement Node.js uniquement) sont **privés à l'application** : ils sont téléchargés à la première utilisation dans le répertoire de données privé de l'application et ne sont jamais installés au niveau du système. Le provisionnement des environnements est **réservé à Linux pour l'instant** ; la prise en charge de Windows, macOS et Python est prévue.
+
+> **Sécurité :** un script exécute du code tiers arbitraire avec vos droits d'utilisateur. N'ajoutez que des scripts provenant de sources de confiance, et vérifiez ce que fait chaque commande `exec`.
+
+### Format de `scripts.yaml`
+
+Un script nécessite un `name`, exactement une source (`repo` avec un `ref` facultatif, ou `zip`) et au moins une commande `exec`. Dans toute commande, `{IP}` est remplacé par l'adresse IPv4 de l'équipement cible. Champs :
+
+- `name` - libellé affiché dans le menu Scripts.
+- `repo` - URL Git/GitHub du projet ; `ref` choisit une branche, une étiquette ou un commit (par défaut `HEAD`). Le projet est téléchargé sous forme d'archive ; aucun `git` n'est requis.
+- `zip` - alternative à `repo` : URL directe d'un `.zip` du projet. Utilisez `repo` ou `zip`, pas les deux.
+- `node` - version majeure minimale de Node.js requise (l'environnement embarqué doit la satisfaire).
+- `python` - version de Python requise, entre guillemets (par ex. `"3.11"`) ; prévu, pas encore exécuté.
+- `pre-exec`, `exec`, `post-exec` - une commande, ou une liste de commandes exécutées dans l'ordre. Un code de sortie non nul interrompt la chaîne.
+- `visible` - mettre `false` pour garder un script hors du menu (par défaut `true`).
+
+Un exemple commenté est fourni dans [`scripts.example.yaml`](scripts.example.yaml). Il n'est **pas** installé automatiquement : copiez-le dans le répertoire de configuration sous le nom `scripts.yaml`, puis modifiez-le.
+
+```yaml
+scripts:
+  # Lance un projet directement depuis son depot Git.
+  - name: CivSwitchFS
+    repo: https://github.com/ItsNerisma/CivSwitchFS
+    ref: main                   # branche, etiquette ou commit ; HEAD par defaut
+    node: 20                    # version majeure minimale de Node.js requise
+    pre-exec: npm install       # avant exec ; une liste est aussi acceptee
+    exec: npm run send -- {IP}  # {IP} devient l'adresse IPv4 de l'equipement
+
+  # Variante masquee : gardee hors du menu Scripts (visible: false).
+  - name: kaiHEN
+    repo: https://github.com/s8n/CivSwitchFS-kaiHEN
+    ref: slop
+    node: 20
+    pre-exec: npm install
+    exec: npm run send -- {IP}
+    post-exec: node tools/kaihen.mjs {IP}   # apres exec
+    visible: false
+```
+
 ## Comportement des protocoles
 
 Le DNS utilise UDP et TCP. Les requêtes A pour les domaines suivants et leurs sous-domaines reçoivent l'IPv4 annoncée ; AAAA et les types non disponibles reçoivent une réponse vide. Les autres domaines sont refusés et aucune requête n'est transmise à Internet.

@@ -18,7 +18,6 @@ use exec::{Console, Phase, Stream};
 use fetch::Fetch;
 
 /// Lifecycle of a single run, observable from the UI thread.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     Idle,
@@ -29,7 +28,6 @@ pub enum Status {
 
 /// Drives one script run at a time on a background thread, exposing its live
 /// console and status. The background holds no state the UI cannot re-read.
-#[cfg_attr(not(test), expect(dead_code))]
 pub struct Runner {
     console: Console,
     stop: Arc<AtomicBool>,
@@ -48,7 +46,6 @@ impl Default for Runner {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl Runner {
     pub fn new() -> Self {
         Self::default()
@@ -70,6 +67,11 @@ impl Runner {
     /// Request the active run (if any) to stop at the next phase boundary.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// True while a run is in progress; a fresh launch would be refused.
+    pub fn active(&self) -> bool {
+        self.active.load(Ordering::SeqCst)
     }
 
     /// Start running `script` against `ip` on a background thread. Refuses a

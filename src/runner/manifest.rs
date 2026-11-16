@@ -34,7 +34,6 @@ const NODE_LINUX_ARM64: NodeBuild = NodeBuild {
 };
 
 /// The host target, or `None` where no Node build is pinned yet (Linux only for now).
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn current_target() -> Option<Target> {
     let arch = match std::env::consts::ARCH {
         "x86_64" => "x86_64",
@@ -45,7 +44,6 @@ pub fn current_target() -> Option<Target> {
 }
 
 /// The pinned Node build for `target`, if any.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn node_build(target: Target) -> Option<&'static NodeBuild> {
     match (target.os, target.arch) {
         ("linux", "x86_64") => Some(&NODE_LINUX_X64),
@@ -55,7 +53,6 @@ pub fn node_build(target: Target) -> Option<&'static NodeBuild> {
 }
 
 /// Lowercase hex SHA-256 of `bytes`.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -64,7 +61,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Whether an installed Node major version meets an optional minimum.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn satisfies(installed_major: u32, minimum: Option<u32>) -> bool {
     minimum.is_none_or(|min| installed_major >= min)
 }

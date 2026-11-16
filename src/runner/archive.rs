@@ -133,7 +133,6 @@ fn write_file(path: &Path, data: &[u8], mode: Option<u32>) -> Result<(), String>
 /// All entry paths and symlink targets are validated before any file is
 /// written. Contained relative symlinks are allowed; hardlinks and other
 /// special entries are rejected.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn extract_tar_gz(bytes: &[u8], dest: &Path) -> Result<(), String> {
     use std::io::Read;
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
@@ -199,7 +198,6 @@ pub fn extract_tar_gz(bytes: &[u8], dest: &Path) -> Result<(), String> {
 ///
 /// All entry paths and symlink targets are validated before any file is
 /// written. Contained relative symlinks are allowed.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn extract_zip(bytes: &[u8], dest: &Path) -> Result<(), String> {
     use std::io::Read;
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;

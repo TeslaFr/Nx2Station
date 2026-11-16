@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 /// Outcome of a (possibly conditional) GET.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fetched {
     /// The server answered 304: the stored copy is still current.
@@ -16,7 +15,6 @@ pub enum Fetched {
 }
 
 /// Abstraction over HTTP GET so callers can be tested without the network.
-#[cfg_attr(not(test), expect(dead_code))]
 pub trait Fetch {
     fn get(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String>;
 }
@@ -56,13 +54,11 @@ fn client_config() -> ureq::config::Config {
 }
 
 /// Real client: ureq with pure-Rust rustls TLS.
-#[cfg_attr(not(test), expect(dead_code))]
 pub struct HttpClient {
     agent: ureq::Agent,
 }
 
 impl HttpClient {
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn new() -> Self {
         HttpClient {
             agent: client_config().into(),

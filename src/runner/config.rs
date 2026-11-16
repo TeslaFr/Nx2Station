@@ -2,8 +2,6 @@
 
 use serde::Deserialize;
 
-// Remove when a later stage consumes the script model.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
     pub id: String,
@@ -80,8 +78,6 @@ struct RawDocument {
 /// Reference used when a repo entry does not name one.
 const DEFAULT_REF: &str = "HEAD";
 
-// Remove when consumed.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn load_scripts(yaml: &str) -> Result<Vec<Script>, String> {
     let document: RawDocument =
         serde_norway::from_str(yaml).map_err(|error| format!("Invalid scripts.yaml: {error}"))?;
@@ -180,8 +176,6 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-// Remove when consumed.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn visible(scripts: &[Script]) -> impl Iterator<Item = &Script> {
     scripts.iter().filter(|script| script.visible)
 }
@@ -311,6 +305,15 @@ scripts:
         ] {
             assert!(one(body).unwrap_err().contains("blank"), "{body}");
         }
+    }
+
+    #[test]
+    fn shipped_example_scripts_yaml_parses() {
+        // The documented example must stay valid as the format evolves.
+        let yaml = include_str!("../../scripts.example.yaml");
+        let scripts = load_scripts(yaml).unwrap();
+        assert_eq!(scripts.len(), 2);
+        assert_eq!(visible(&scripts).count(), 1);
     }
 
     #[test]

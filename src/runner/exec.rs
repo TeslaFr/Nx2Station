@@ -12,7 +12,6 @@ const POLL: Duration = Duration::from_millis(50);
 const TERM_GRACE: Duration = Duration::from_secs(2);
 
 /// Which stream a console line came from.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
     Out,
@@ -21,7 +20,6 @@ pub enum Stream {
 }
 
 /// One line shown in the console.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub stream: Stream,
@@ -29,11 +27,9 @@ pub struct Line {
 }
 
 /// Shared, append-only console buffer.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, Default)]
 pub struct Console(Arc<Mutex<Vec<Line>>>);
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl Console {
     pub fn push(&self, stream: Stream, text: impl Into<String>) {
         let mut lines = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -53,7 +49,6 @@ impl Console {
 }
 
 /// An already-rendered command line.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phase {
     pub argv: Vec<String>,
@@ -155,7 +150,6 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// Runs `phase` in `cwd` with `extra_path` prepended to `PATH`, streaming
 /// output into `console`. When `stop` becomes true the whole process group
 /// is terminated. Returns the exit code (128+signal when signalled).
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn run_phase(
     phase: &Phase,
     cwd: &Path,

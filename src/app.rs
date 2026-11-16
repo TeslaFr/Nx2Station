@@ -1,6 +1,11 @@
 use crate::{
     i18n::{self, Language, SavedDevice, Settings},
     neighbors::Neighbors,
+    runner::{
+        self, Runner, Status,
+        config::{Script, Source as ScriptSource},
+        exec::{Line, Stream},
+    },
     tray::{Action, Tray},
 };
 use eframe::egui::{self, Color32, RichText};
@@ -13,6 +18,7 @@ use std::{
     collections::BTreeMap,
     net::{IpAddr, Ipv4Addr},
     path::PathBuf,
+    sync::Arc,
     sync::mpsc::{self, Receiver},
     time::{Duration, UNIX_EPOCH},
 };
@@ -39,6 +45,44 @@ pub struct App {
     neighbors: Neighbors,
     quitting: bool,
     path: Option<PathBuf>,
+    /// Scripts loaded from `scripts.yaml` in the config dir, if any.
+    scripts: Vec<Script>,
+    /// Source URLs the user has already agreed to run; persisted in the settings.
+    confirmed_sources: Vec<String>,
+    /// Drives script runs; the real `Runner` in the app, a fake in tests.
+    runner: Arc<dyn ScriptRunner>,
+    /// Private directory where runtimes and project trees are cached.
+    data_dir: Option<PathBuf>,
+    /// A run waiting on the confirmation dialog for its not-yet-trusted source.
+    pending_run: Option<(Script, Ipv4Addr)>,
+}
+/// The slice of the script runner the UI needs, behind a trait so tests can
+/// inject a fake that neither touches the network nor spawns processes.
+trait ScriptRunner {
+    /// Start `script` against `ip`, caching downloads under `data_dir`. Fails
+    /// when a run is already in progress.
+    fn launch(&self, script: Script, ip: Ipv4Addr, data_dir: PathBuf) -> Result<(), String>;
+    fn stop(&self);
+    fn status(&self) -> Status;
+    fn console_lines(&self) -> Vec<Line>;
+    fn active(&self) -> bool;
+}
+impl ScriptRunner for Runner {
+    fn launch(&self, script: Script, ip: Ipv4Addr, data_dir: PathBuf) -> Result<(), String> {
+        Runner::launch(self, script, ip, data_dir, runner::fetch::HttpClient::new())
+    }
+    fn stop(&self) {
+        Runner::stop(self);
+    }
+    fn status(&self) -> Status {
+        Runner::status(self)
+    }
+    fn console_lines(&self) -> Vec<Line> {
+        self.console().snapshot()
+    }
+    fn active(&self) -> bool {
+        Runner::active(self)
+    }
 }
 /// Outline of every window: they have no system decorations and share one
 /// background colour, so overlapping ones would otherwise blend together.
@@ -52,6 +96,7 @@ enum RowAction {
     Traffic(Source),
     Name(Ipv4Addr),
     Remove(Ipv4Addr),
+    Run(Script, Ipv4Addr),
 }
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -72,6 +117,28 @@ impl App {
             }
         };
         let history = History::default();
+        let scripts = match i18n::scripts_path() {
+            Some(script_path) => match std::fs::read_to_string(&script_path) {
+                Ok(text) => match runner::config::load_scripts(&text) {
+                    Ok(scripts) => scripts,
+                    Err(e) => {
+                        if error.is_none() {
+                            error = Some(format!("scripts.yaml illisible : {e}"));
+                        }
+                        Vec::new()
+                    }
+                },
+                // A missing file simply means no scripts are configured.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => {
+                    if error.is_none() {
+                        error = Some(format!("Lecture de scripts.yaml : {e}"));
+                    }
+                    Vec::new()
+                }
+            },
+            None => Vec::new(),
+        };
         Self {
             listen: config.listen.to_string(),
             answer: config.answer.to_string(),
@@ -91,6 +158,11 @@ impl App {
             traffic: BTreeMap::new(),
             quitting: false,
             path,
+            scripts,
+            confirmed_sources: settings.confirmed_sources,
+            runner: Arc::new(Runner::new()),
+            data_dir: i18n::data_dir(),
+            pending_run: None,
         }
     }
     fn change_language(&mut self, language: Language) {
@@ -136,6 +208,7 @@ impl App {
             network: self.config.clone(),
             language: self.language_override,
             devices: self.devices.values().cloned().collect(),
+            confirmed_sources: self.confirmed_sources.clone(),
         })
         .map_err(|e| e.to_string())?;
         std::fs::write(path, data).map_err(|e| format!("Enregistrement des paramètres : {e}"))
@@ -282,6 +355,128 @@ impl App {
             self.naming = None;
         }
     }
+    /// The per-row Scripts menu, listing only the visible scripts. Disabled
+    /// while a run is active. Returns the chosen run, if any.
+    fn scripts_menu(&self, ui: &mut egui::Ui, ip: Ipv4Addr) -> Option<RowAction> {
+        let language = self.language;
+        let mut action = None;
+        ui.add_enabled_ui(!self.runner.active(), |ui| {
+            ui.menu_button(language.text("Scripts", "Scripts"), |ui| {
+                let mut any = false;
+                for script in runner::config::visible(&self.scripts) {
+                    any = true;
+                    if ui.button(script.name.as_str()).clicked() {
+                        action = Some(RowAction::Run(script.clone(), ip));
+                        ui.close();
+                    }
+                }
+                if !any {
+                    ui.label(language.text("Aucun script", "No scripts"));
+                }
+            });
+        });
+        action
+    }
+    /// Begin a run: launch at once if the source is already trusted, otherwise
+    /// ask for confirmation first.
+    fn request_run(&mut self, script: Script, ip: Ipv4Addr) {
+        let url = source_url(&script.source).to_owned();
+        if self.confirmed_sources.contains(&url) {
+            self.start_run(script, ip);
+        } else {
+            self.pending_run = Some((script, ip));
+        }
+    }
+    /// Hand the run to the runner; a refusal means a run is already active.
+    fn start_run(&mut self, script: Script, ip: Ipv4Addr) {
+        let data_dir = self.data_dir.clone().unwrap_or_default();
+        if self.runner.launch(script, ip, data_dir).is_err() {
+            self.error = Some("Un script est déjà en cours.".into());
+        }
+    }
+    /// Confirmation shown before the first run of a given source: it will
+    /// download and run third-party code with the user's privileges.
+    fn run_dialog(&mut self, ctx: &egui::Context) {
+        let language = self.language;
+        let Some((script, ip)) = &self.pending_run else {
+            return;
+        };
+        let (script, ip) = (script.clone(), *ip);
+        let url = source_url(&script.source).to_owned();
+        let (mut run, mut cancel) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("run_confirm")).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.heading(language.text("Exécuter du code tiers ?", "Run third-party code?"));
+            ui.add_space(4.0);
+            ui.label(language.text(
+                "Ce script va télécharger et exécuter du code tiers sur cet ordinateur, avec vos droits. Source :",
+                "This script will download and run third-party code on this computer, with your privileges. Source:",
+            ));
+            ui.monospace(&url);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                run |= ui.button(language.text("Lancer", "Run")).clicked();
+                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+            });
+        });
+        if run {
+            self.pending_run = None;
+            if !self.confirmed_sources.contains(&url) {
+                self.confirmed_sources.push(url);
+                self.error = self.persist().err();
+            }
+            self.start_run(script, ip);
+        } else if cancel || modal.should_close() {
+            self.pending_run = None;
+        }
+    }
+    /// Console panel under the device table: the running script, its live
+    /// output and a Stop button.
+    fn console_panel(&self, ui: &mut egui::Ui) {
+        let language = self.language;
+        let status = self.runner.status();
+        let active = self.runner.active();
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.heading(language.text("Console", "Console"));
+            let detail = match &status {
+                Status::Running { script, ip } => format!("{script} ({ip})"),
+                Status::Done { code } => {
+                    format!(
+                        "{} {code}",
+                        language.text("Terminé, code", "Finished, exit")
+                    )
+                }
+                Status::Failed { message } => language.message(message),
+                Status::Idle => String::new(),
+            };
+            if !detail.is_empty() {
+                ui.label(detail);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(active, egui::Button::new(language.text("Arrêter", "Stop")))
+                    .clicked()
+                {
+                    self.runner.stop();
+                }
+            });
+        });
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .max_height(170.0)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                for line in self.runner.console_lines() {
+                    let text = RichText::new(&line.text).monospace();
+                    match line.stream {
+                        Stream::Err => ui.label(text.color(Color32::from_rgb(255, 181, 104))),
+                        Stream::Status => ui.label(text.color(Color32::GRAY)),
+                        Stream::Out => ui.label(text),
+                    };
+                }
+            });
+    }
     fn devices_ui(&mut self, ui: &mut egui::Ui) {
         let language = self.language;
         let rows = self.history.devices();
@@ -367,29 +562,40 @@ impl App {
                             // Keyed by device so an open menu follows its row
                             // when new devices are inserted above it.
                             ui.push_id(row.source, |ui| {
-                                ui.menu_button("...", |ui| {
-                                    let view = language
-                                        .text("Voir le trafic DNS/HTTP", "View DNS/HTTP traffic");
-                                    if ui.button(view).clicked() {
-                                        action = Some(RowAction::Traffic(row.source));
-                                        ui.close();
-                                    }
-                                    let Some(ip) = device_ip(row.source) else {
-                                        return;
-                                    };
-                                    if ui.button(language.text("Nommer", "Name")).clicked() {
-                                        action = Some(RowAction::Name(ip));
-                                        ui.close();
-                                    }
-                                    if row.added
-                                        && ui.button(language.text("Retirer", "Remove")).clicked()
+                                ui.horizontal(|ui| {
+                                    if let Some(ip) = device_ip(row.source)
+                                        && let Some(run) = self.scripts_menu(ui, ip)
                                     {
-                                        action = Some(RowAction::Remove(ip));
-                                        ui.close();
+                                        action = Some(run);
                                     }
-                                })
-                                .response
-                                .on_hover_text("Actions");
+                                    ui.menu_button("...", |ui| {
+                                        let view = language.text(
+                                            "Voir le trafic DNS/HTTP",
+                                            "View DNS/HTTP traffic",
+                                        );
+                                        if ui.button(view).clicked() {
+                                            action = Some(RowAction::Traffic(row.source));
+                                            ui.close();
+                                        }
+                                        let Some(ip) = device_ip(row.source) else {
+                                            return;
+                                        };
+                                        if ui.button(language.text("Nommer", "Name")).clicked() {
+                                            action = Some(RowAction::Name(ip));
+                                            ui.close();
+                                        }
+                                        if row.added
+                                            && ui
+                                                .button(language.text("Retirer", "Remove"))
+                                                .clicked()
+                                        {
+                                            action = Some(RowAction::Remove(ip));
+                                            ui.close();
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text("Actions");
+                                });
                             });
                             ui.end_row();
                         }
@@ -402,6 +608,7 @@ impl App {
                 self.naming = Some((ip, name.unwrap_or_default()));
             }
             Some(RowAction::Remove(ip)) => self.remove_device(ip),
+            Some(RowAction::Run(script, ip)) => self.request_run(script, ip),
             None => {}
         }
     }
@@ -539,6 +746,17 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
         }
+        // A live run (or a finished one that still has output) gets a console
+        // docked at the bottom; the device table keeps the space above it.
+        if !matches!(self.runner.status(), Status::Idle) || !self.runner.console_lines().is_empty()
+        {
+            egui::Panel::bottom("console")
+                .resizable(false)
+                .show(root, |ui| self.console_panel(ui));
+            if self.runner.active() {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+        }
         egui::CentralPanel::default().show(root,|ui|{
             let active=self.active();
             ui.horizontal(|ui|{
@@ -567,6 +785,7 @@ impl eframe::App for App {
         });
         paint_window_border(root, window);
         self.name_dialog(&ctx);
+        self.run_dialog(&ctx);
         // Shown last so that a Hide or Clear handled above already applies.
         self.traffic_windows(&ctx);
     }
@@ -582,6 +801,14 @@ fn source_label(language: Language, source: Source) -> String {
 fn paint_window_border(ui: &egui::Ui, window: egui::Rect) {
     ui.painter()
         .rect_stroke(window, 0, WINDOW_BORDER, egui::StrokeKind::Inside);
+}
+/// The URL identifying a script source, used both to name it in the run
+/// confirmation and as the key remembered in `confirmed_sources`.
+fn source_url(source: &ScriptSource) -> &str {
+    match source {
+        ScriptSource::Repo { url, .. } => url,
+        ScriptSource::Zip { url } => url,
+    }
 }
 /// Devices that can be saved: the listeners only accept IPv4 peers.
 fn device_ip(source: Source) -> Option<Ipv4Addr> {
@@ -884,7 +1111,71 @@ mod tests {
         assert_eq!(dots(&out).len(), 2);
     }
 
-    fn app() -> (App, mpsc::Sender<Action>) {
+    /// Records launches and serves a scripted status and console, so the UI can
+    /// be driven without touching the network or spawning any process.
+    #[derive(Default)]
+    struct FakeRunner {
+        launches: std::sync::Mutex<Vec<(Script, Ipv4Addr)>>,
+        stops: std::sync::Mutex<usize>,
+        status: std::sync::Mutex<Option<Status>>,
+        console: std::sync::Mutex<Vec<Line>>,
+        refuse: std::sync::Mutex<bool>,
+    }
+    impl FakeRunner {
+        fn set_status(&self, status: Status) {
+            *self.status.lock().unwrap() = Some(status);
+        }
+        fn set_console(&self, lines: Vec<Line>) {
+            *self.console.lock().unwrap() = lines;
+        }
+        fn launched(&self) -> Vec<(Script, Ipv4Addr)> {
+            self.launches.lock().unwrap().clone()
+        }
+        fn stop_count(&self) -> usize {
+            *self.stops.lock().unwrap()
+        }
+        fn current(&self) -> Status {
+            self.status.lock().unwrap().clone().unwrap_or(Status::Idle)
+        }
+    }
+    impl ScriptRunner for FakeRunner {
+        fn launch(&self, script: Script, ip: Ipv4Addr, _data_dir: PathBuf) -> Result<(), String> {
+            self.launches.lock().unwrap().push((script, ip));
+            if *self.refuse.lock().unwrap() {
+                Err("busy".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn stop(&self) {
+            *self.stops.lock().unwrap() += 1;
+        }
+        fn status(&self) -> Status {
+            self.current()
+        }
+        fn console_lines(&self) -> Vec<Line> {
+            self.console.lock().unwrap().clone()
+        }
+        fn active(&self) -> bool {
+            matches!(self.current(), Status::Running { .. })
+        }
+    }
+    fn mk_script(name: &str, url: &str, visible: bool) -> Script {
+        Script {
+            id: format!("id-{name}"),
+            name: name.into(),
+            source: ScriptSource::Repo {
+                url: url.into(),
+                reference: "main".into(),
+            },
+            deps: runner::config::Deps::default(),
+            pre: Vec::new(),
+            exec: vec!["true".into()],
+            post: Vec::new(),
+            visible,
+        }
+    }
+    fn fake_app(runner: Arc<FakeRunner>) -> (App, mpsc::Sender<Action>) {
         let (tx, actions) = mpsc::channel();
         let config = Config::default();
         (
@@ -908,9 +1199,17 @@ mod tests {
                 traffic: BTreeMap::new(),
                 quitting: false,
                 path: None,
+                scripts: Vec::new(),
+                confirmed_sources: Vec::new(),
+                runner,
+                data_dir: None,
+                pending_run: None,
             },
             tx,
         )
+    }
+    fn app() -> (App, mpsc::Sender<Action>) {
+        fake_app(Arc::new(FakeRunner::default()))
     }
 
     #[test]
@@ -1653,5 +1952,120 @@ mod tests {
         app.open_traffic(&ctx, Source::Server);
         let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| app.hide(ctx));
         assert_eq!(app.traffic.len(), 1);
+    }
+    /// Opens the Scripts menu on the single device row and returns the frame.
+    fn open_scripts_menu(app: &mut App, ctx: &egui::Context) -> egui::FullOutput {
+        pointer_frame(app, ctx, vec![]);
+        let out = pointer_frame(app, ctx, vec![]);
+        click(app, ctx, find(&out, "Scripts").unwrap().center());
+        pointer_frame(app, ctx, vec![])
+    }
+    #[test]
+    fn scripts_menu_lists_only_the_visible_scripts() {
+        let (mut app, _) = fake_app(Arc::new(FakeRunner::default()));
+        app.scripts = vec![
+            mk_script("VisibleScript", "https://x/visible", true),
+            mk_script("HiddenScript", "https://x/hidden", false),
+        ];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let out = open_scripts_menu(&mut app, &ctx);
+        assert!(find(&out, "VisibleScript").is_some());
+        assert!(find(&out, "HiddenScript").is_none());
+    }
+    #[test]
+    fn selecting_a_script_confirms_then_launches_and_remembers_the_source() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        let path = temp_settings("scripts");
+        app.path = Some(path.clone());
+        app.scripts = vec![mk_script("VisibleScript", "https://x/visible", true)];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let out = open_scripts_menu(&mut app, &ctx);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "VisibleScript").unwrap().center(),
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The confirmation names the source and warns about third-party code.
+        assert!(find(&out, "Exécuter du code tiers ?").is_some());
+        assert!(find(&out, "https://x/visible").is_some());
+        assert!(app.pending_run.is_some());
+        assert!(fake.launched().is_empty(), "nothing launches before Run");
+        click(&mut app, &ctx, find(&out, "Lancer").unwrap().center());
+        let launched = fake.launched();
+        assert_eq!(launched.len(), 1);
+        assert_eq!(launched[0].0.name, "VisibleScript");
+        assert_eq!(launched[0].1, D42);
+        assert!(app.pending_run.is_none());
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.confirmed_sources, ["https://x/visible"]);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn an_already_confirmed_source_launches_without_the_dialog() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        app.scripts = vec![mk_script("VisibleScript", "https://x/visible", true)];
+        app.confirmed_sources = vec!["https://x/visible".into()];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let out = open_scripts_menu(&mut app, &ctx);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "VisibleScript").unwrap().center(),
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(
+            find(&out, "Exécuter du code tiers ?").is_none(),
+            "a trusted source skips the confirmation"
+        );
+        assert!(app.pending_run.is_none());
+        assert_eq!(fake.launched().len(), 1);
+        assert_eq!(fake.launched()[0].1, D42);
+    }
+    #[test]
+    fn a_running_script_shows_its_console_and_disables_the_scripts_menu() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        app.scripts = vec![mk_script("VisibleScript", "https://x/visible", true)];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        fake.set_status(Status::Running {
+            script: "VisibleScript".into(),
+            ip: D42,
+        });
+        fake.set_console(vec![
+            Line {
+                stream: Stream::Out,
+                text: "hello world".into(),
+            },
+            Line {
+                stream: Stream::Err,
+                text: "a warning".into(),
+            },
+        ]);
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Console").is_some());
+        assert!(find(&out, "VisibleScript (192.168.1.42)").is_some());
+        assert!(find(&out, "hello world").is_some());
+        assert!(find(&out, "a warning").is_some());
+        assert!(find(&out, "Arrêter").is_some());
+        // The console detail is not the bare script name, so an open menu would
+        // be the only source of exactly "VisibleScript".
+        assert!(find(&out, "VisibleScript").is_none());
+        click(&mut app, &ctx, find(&out, "Scripts").unwrap().center());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(
+            find(&out, "VisibleScript").is_none(),
+            "a disabled Scripts menu must not open while a run is active"
+        );
+        click(&mut app, &ctx, find(&out, "Arrêter").unwrap().center());
+        assert_eq!(fake.stop_count(), 1);
     }
 }

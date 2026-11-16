@@ -7,7 +7,6 @@ use std::net::Ipv4Addr;
 /// Single and double quotes group words (and may be glued to adjacent text);
 /// inside either kind the content is literal. A backslash is always literal so
 /// Windows paths survive. An unterminated quote or an empty command is an error.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn render(template: &str, ip: Ipv4Addr) -> Result<Vec<String>, String> {
     let text = template.replace("{IP}", &ip.to_string());
     let mut args = Vec::new();

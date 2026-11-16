@@ -1,0 +1,45 @@
+# scripts.example.yaml - optional per-device scripts for NX2 Station.
+#
+# This file is NOT installed automatically. To enable scripts, copy it to the
+# configuration directory (next to settings.json) under the name scripts.yaml:
+#   Linux:   ~/.config/nx2station/scripts.yaml
+#   Windows: %APPDATA%\NX2Station\NX2Station\config\scripts.yaml
+# then edit it to keep only the scripts you trust.
+#
+# WARNING: each script downloads and runs third-party code on this computer
+# with YOUR user privileges. Only add scripts from sources you trust, and
+# review what each exec command does. The application asks for confirmation
+# once per source, then remembers it in settings.json (confirmed_sources).
+#
+# A device row shows a "Scripts" button listing the visible scripts; selecting
+# one runs it against that row's IPv4 address, with {IP} substituted into the
+# commands. Output streams into a console panel with a Stop button. One run at
+# a time. Runtimes (currently only Node.js) are private to the application and
+# downloaded on first use; this is Linux-only for now.
+
+scripts:
+  # Run a project straight from its Git repository (no local git needed; the
+  # project is fetched as an archive for the given ref).
+  - name: CivSwitchFS
+    repo: https://github.com/ItsNerisma/CivSwitchFS
+    ref: main                   # branch, tag, or commit; defaults to HEAD
+    node: 20                    # minimum Node.js major version required
+    pre-exec: npm install       # runs before exec; a list is allowed too
+    exec: npm run send -- {IP}  # {IP} becomes the device's IPv4 address
+
+  # A hidden variant: parsed but kept out of the Scripts menu (visible: false).
+  # Shows post-exec and a multi-step chain.
+  - name: kaiHEN
+    repo: https://github.com/s8n/CivSwitchFS-kaiHEN
+    ref: slop
+    node: 20
+    pre-exec:
+      - npm install
+    exec: npm run send -- {IP}
+    post-exec: node tools/kaihen.mjs {IP}   # runs after exec
+    visible: false
+
+  # A source given as a direct .zip URL instead of a repo. Use repo OR zip.
+  # - name: Example Zip
+  #   zip: https://example.com/project.zip
+  #   exec: node run.js {IP}

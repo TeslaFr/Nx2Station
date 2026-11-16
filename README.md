@@ -104,6 +104,51 @@ Linux uses AppIndicator/StatusNotifier with a dedicated GTK loop. GNOME may requ
 
 Settings are stored in `settings.json` under the user directory supplied by `directories::ProjectDirs`, usually `%APPDATA%\NX2Station\NX2Station\config` on Windows and `~/.config/nx2station` on Linux. Ports are fixed and old saved port values are ignored.
 
+## Scripts
+
+Optional per-device scripts let you run a small third-party tool against a device straight from its row. They are declared in a `scripts.yaml` file placed next to `settings.json` in the configuration directory (for example `~/.config/nx2station/scripts.yaml` on Linux). The file is read at startup; if it is missing, no scripts are offered, and a parse error is shown in the application rather than stopping it.
+
+Each device row gains a **Scripts** button, before the **...** menu, listing the visible scripts. Selecting one runs it against that row's IPv4 address. The first time you run a script from a given **source**, a confirmation names the source and warns that it will **download and run third-party code on this computer with your privileges**; choose **Run** to proceed or **Cancel** to abort. A source you confirm is remembered in `settings.json` (`confirmed_sources`) and is not asked again. A **Console** panel appears under the device table while a script runs: it shows the script name, its live output, and a **Stop** button that terminates the whole process tree. Only one script runs at a time; the **Scripts** buttons are disabled while a run is active.
+
+Runtimes (currently only Node.js) are **private to the application**: they are downloaded on first use into the application's private data directory and never installed system-wide. Runtime provisioning is **Linux-only for now**; Windows, macOS, and Python support are planned.
+
+> **Security:** a script runs arbitrary third-party code with your user privileges. Only add scripts from sources you trust, and review what each `exec` command does.
+
+### `scripts.yaml` format
+
+A script needs a `name`, exactly one source (`repo` with an optional `ref`, or `zip`), and at least one `exec` command. `{IP}` in any command is replaced by the target device's IPv4 address. Fields:
+
+- `name` - label shown in the Scripts menu.
+- `repo` - Git/GitHub URL of the project; `ref` selects a branch, tag, or commit (default `HEAD`). The project is downloaded as an archive; no `git` is required.
+- `zip` - alternative to `repo`: a direct URL to a `.zip` of the project. Use either `repo` or `zip`, not both.
+- `node` - minimum Node.js major version the script needs (the bundled runtime must satisfy it).
+- `python` - required Python version as a quoted string (e.g. `"3.11"`); planned, not yet run.
+- `pre-exec`, `exec`, `post-exec` - one command, or a list of commands run in order. A non-zero exit stops the chain.
+- `visible` - set to `false` to keep a script out of the menu (default `true`).
+
+A commented example is shipped at [`scripts.example.yaml`](scripts.example.yaml). It is **not** installed automatically: copy it to the configuration directory as `scripts.yaml` and edit it.
+
+```yaml
+scripts:
+  # Run a project straight from its Git repository.
+  - name: CivSwitchFS
+    repo: https://github.com/ItsNerisma/CivSwitchFS
+    ref: main                   # branch, tag, or commit; defaults to HEAD
+    node: 20                    # minimum Node.js major version required
+    pre-exec: npm install       # runs before exec; a list is allowed too
+    exec: npm run send -- {IP}  # {IP} becomes the device's IPv4 address
+
+  # A hidden variant: kept out of the Scripts menu (visible: false).
+  - name: kaiHEN
+    repo: https://github.com/s8n/CivSwitchFS-kaiHEN
+    ref: slop
+    node: 20
+    pre-exec: npm install
+    exec: npm run send -- {IP}
+    post-exec: node tools/kaihen.mjs {IP}   # runs after exec
+    visible: false
+```
+
 ## Protocol behavior
 
 DNS supports UDP and TCP. A queries for these domains and their subdomains return the advertised IPv4 address; AAAA and unsupported record types receive an empty answer. Other domains are refused, and nothing is forwarded to the Internet.

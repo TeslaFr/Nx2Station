@@ -51,6 +51,10 @@ pub struct Settings {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub devices: Vec<SavedDevice>,
+    /// Script source URLs the user has confirmed, so the run warning for a
+    /// source is shown once and not on every launch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confirmed_sources: Vec<String>,
 }
 /// A device remembered across sessions because the user added or named it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +68,16 @@ pub struct SavedDevice {
 pub fn config_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("org", "NX2Station", "NX2Station")
         .map(|d| d.config_dir().join("settings.json"))
+}
+/// Optional `scripts.yaml`, kept next to `settings.json` in the config dir.
+pub fn scripts_path() -> Option<PathBuf> {
+    directories::ProjectDirs::from("org", "NX2Station", "NX2Station")
+        .map(|d| d.config_dir().join("scripts.yaml"))
+}
+/// Private per-user data directory where runtimes and project trees are cached.
+pub fn data_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("org", "NX2Station", "NX2Station")
+        .map(|d| d.data_dir().to_path_buf())
 }
 
 fn read_language<'de, D: serde::Deserializer<'de>>(
@@ -208,6 +222,12 @@ impl Language {
     }
 }
 const ERROR_TEXT: &[(&str, &str)] = &[
+    (
+        "Un script est déjà en cours.",
+        "A script is already running.",
+    ),
+    ("Lecture de scripts.yaml", "Could not read scripts.yaml"),
+    ("scripts.yaml illisible", "Invalid scripts.yaml"),
     (
         "Adresse IPv4 de l'équipement invalide.",
         "Invalid device IPv4 address.",
