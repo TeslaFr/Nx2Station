@@ -221,6 +221,9 @@ mod tests {
                 calls: Arc::new(Mutex::new(Vec::new())),
             }
         }
+        // Only the unix-gated install/reuse test reads this; on Windows the
+        // fake node cannot run, so that test (and this helper) is unix-only.
+        #[cfg(unix)]
         fn call_count(&self) -> usize {
             self.calls.lock().unwrap().len()
         }
