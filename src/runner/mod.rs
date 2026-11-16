@@ -306,10 +306,11 @@ mod logic_tests {
     }
 }
 
-// The runner tests spawn `/bin/sh` and `/bin/echo` and rely on Unix process
-// behavior, so they are Unix-only; the Windows CI job would otherwise fail to
-// run them. Pure-logic tests live in `logic_tests` above.
-#[cfg(all(test, unix))]
+// The runner tests drive `run_chain`, which is Linux-only in Stage 1, and they
+// spawn `/bin/sh` and `/bin/echo`; on a non-Linux Unix (macOS) `run_chain`
+// returns the "not supported" error, so these would fail there. Gate them to
+// Linux. Pure-logic tests live in `logic_tests` above.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use config::{Deps, Source};
