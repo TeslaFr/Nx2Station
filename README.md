@@ -96,7 +96,7 @@ Each device row also shows a **Name** and an **Origin**, either **Detected** or 
 
 The **...** button of a row opens a menu. **View DNS/HTTP traffic** opens that device's requests in a separate window: UTC timestamps, client address and port, service, domain/path, request type, and result. **Filter** searches these fields. Only the last **5,000 entries**, all devices combined, are retained in memory, so a busy device can push out the lines of a quiet one while its counters stay intact. Several traffic windows can be open at once. Like the main window, they have no system title bar: drag the top strip to move one and use **Close** to close it. **Hide** closes them together with the main window.
 
-The window has no system title bar. Drag anywhere on the top strip except the three **language**, **Hide**, and **Quit** buttons to move it. **Hide** keeps services running in the notification area; the tray menu can open the window, start/stop the services, or quit completely. **Quit** stops services and exits.
+The window has no system title bar; a thin border outlines it, and each traffic window, so overlapping windows can be told apart. Drag anywhere on the top strip except the three **language**, **Hide**, and **Quit** buttons to move it. **Hide** keeps services running in the notification area; the tray menu can open the window, start/stop the services, or quit completely. **Quit** stops services and exits.
 
 Linux uses AppIndicator/StatusNotifier with a dedicated GTK loop. GNOME may require an AppIndicator extension; KDE Plasma normally supports it. If a working tray is unavailable, the application keeps the window visible and explains the problem. `gdbus` must be in `PATH`.
 

@@ -38,6 +38,12 @@ pub struct App {
     quitting: bool,
     path: Option<PathBuf>,
 }
+/// Outline of every window: they have no system decorations and share one
+/// background colour, so overlapping ones would otherwise blend together.
+const WINDOW_BORDER: egui::Stroke = egui::Stroke {
+    width: 1.0,
+    color: Color32::from_gray(120),
+};
 /// Longest device name kept, in characters.
 const MAX_NAME: usize = 40;
 enum RowAction {
@@ -465,6 +471,7 @@ impl eframe::App for App {
         }
         let ctx = root.ctx().clone();
         let language = self.language;
+        let window = root.max_rect();
         let header = egui::Panel::top("header").show(root, |ui| {
             ui.add_space(12.0);
             let buttons = ui
@@ -542,6 +549,7 @@ impl eframe::App for App {
             ui.separator();
             self.devices_ui(ui);
         });
+        paint_window_border(root, window);
         self.name_dialog(&ctx);
         // Shown last so that a Hide or Clear handled above already applies.
         self.traffic_windows(&ctx);
@@ -553,6 +561,11 @@ fn source_label(language: Language, source: Source) -> String {
         Source::Overflow => language.text("autres équipements", "other devices").into(),
         Source::Server => language.message("serveur"),
     }
+}
+/// Strokes the inside edge of a window, over the content painted so far.
+fn paint_window_border(ui: &egui::Ui, window: egui::Rect) {
+    ui.painter()
+        .rect_stroke(window, 0, WINDOW_BORDER, egui::StrokeKind::Inside);
 }
 /// Devices that can be saved: the listeners only accept IPv4 peers.
 fn device_ip(source: Source) -> Option<Ipv4Addr> {
@@ -697,7 +710,9 @@ fn traffic_ui(
     if embedded {
         content(ui);
     } else {
+        let window = ui.max_rect();
         egui::CentralPanel::default().show(ui, content);
+        paint_window_border(ui, window);
     }
     close
 }
@@ -1533,6 +1548,54 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].added);
         assert_eq!(rows[0].source, Source::Device(IpAddr::from(D60)));
+    }
+    /// Rectangles outlined with the window border stroke.
+    fn borders(out: &egui::FullOutput) -> Vec<egui::Rect> {
+        fn visit(shape: &egui::epaint::Shape, found: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::epaint::Shape::Rect(rect) if rect.stroke == WINDOW_BORDER => {
+                    found.push(rect.rect);
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| visit(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for shape in &out.shapes {
+            visit(&shape.shape, &mut found);
+        }
+        found
+    }
+    #[test]
+    fn main_window_has_a_visible_border() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 650.0));
+        assert_eq!(borders(&out), [screen]);
+    }
+    #[test]
+    fn native_traffic_window_has_a_visible_border() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 420.0));
+        let frame = |class: egui::ViewportClass| {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut filter = String::new();
+            let mut out = ctx.run_ui(input, |ui| {
+                traffic_ui(ui, class, Language::Fr, "Trafic", &[], &mut filter);
+            });
+            out.textures_delta.clear();
+            out
+        };
+        assert_eq!(borders(&frame(egui::ViewportClass::Immediate)), [screen]);
+        // Embedded in the main window, egui's own window frame outlines it.
+        assert!(borders(&frame(egui::ViewportClass::EmbeddedWindow)).is_empty());
     }
     #[test]
     fn a_missing_tray_keeps_traffic_windows_open() {
