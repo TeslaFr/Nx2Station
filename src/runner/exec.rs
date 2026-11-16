@@ -147,13 +147,15 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
     -1
 }
 
-/// Runs `phase` in `cwd` with `extra_path` prepended to `PATH`, streaming
-/// output into `console`. When `stop` becomes true the whole process group
+/// Runs `phase` in `cwd`, streaming output into `console`. When `extra_path` is
+/// `Some`, it is prepended to `PATH` (the provisioned runtime's bin dir); when
+/// `None`, `PATH` is left untouched, so a script that declares no runtime is not
+/// handed any provisioned one. When `stop` becomes true the whole process group
 /// is terminated. Returns the exit code (128+signal when signalled).
 pub fn run_phase(
     phase: &Phase,
     cwd: &Path,
-    extra_path: &Path,
+    extra_path: Option<&Path>,
     stop: &Arc<AtomicBool>,
     console: &Console,
 ) -> Result<i32, String> {
@@ -161,10 +163,12 @@ pub fn run_phase(
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
-        .env("PATH", prepend_path(extra_path)?)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(dir) = extra_path {
+        cmd.env("PATH", prepend_path(dir)?);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -218,12 +222,14 @@ pub fn run_phase(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn sh(script: &str) -> Phase {
         Phase {
             argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn captures_output_and_returns_the_exit_code() {
         let console = Console::default();
@@ -232,7 +238,7 @@ mod tests {
         let code = run_phase(
             &sh("echo hi; echo oops 1>&2; exit 3"),
             &tmp,
-            &tmp,
+            None,
             &stop,
             &console,
         )
@@ -266,13 +272,14 @@ mod tests {
         assert!(console.snapshot().is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn extra_path_is_prepended_for_the_child() {
         let console = Console::default();
         let stop = Arc::new(AtomicBool::new(false));
         let tmp = std::env::temp_dir();
         let extra = Path::new("/nonexistent-extra-bin");
-        run_phase(&sh("echo \"$PATH\""), &tmp, extra, &stop, &console).unwrap();
+        run_phase(&sh("echo \"$PATH\""), &tmp, Some(extra), &stop, &console).unwrap();
         let lines = console.snapshot();
         assert!(
             lines
@@ -289,9 +296,9 @@ mod tests {
         let phase = Phase {
             argv: vec!["/definitely/not/a/binary".into()],
         };
-        assert!(run_phase(&phase, &tmp, &tmp, &stop, &console).is_err());
+        assert!(run_phase(&phase, &tmp, None, &stop, &console).is_err());
         let empty = Phase { argv: vec![] };
-        assert!(run_phase(&empty, &tmp, &tmp, &stop, &console).is_err());
+        assert!(run_phase(&empty, &tmp, None, &stop, &console).is_err());
     }
 
     #[cfg(unix)]
@@ -304,7 +311,7 @@ mod tests {
         let code = run_phase(
             &sh("sleep 30 & echo started; exit 0"),
             &tmp,
-            &tmp,
+            None,
             &stop,
             &console,
         )
@@ -352,7 +359,7 @@ mod tests {
         };
 
         let started = Instant::now();
-        let code = run_phase(&sh("sleep 30 & echo $!; wait"), &tmp, &tmp, &stop, &console).unwrap();
+        let code = run_phase(&sh("sleep 30 & echo $!; wait"), &tmp, None, &stop, &console).unwrap();
         assert!(started.elapsed() < Duration::from_secs(10), "stop was slow");
         assert_ne!(code, 0);
         let pid = watcher.join().unwrap().expect("grandchild pid was printed");

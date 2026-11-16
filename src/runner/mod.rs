@@ -14,16 +14,26 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use config::Script;
-use exec::{Console, Phase, Stream};
+use exec::{Console, Stream};
 use fetch::Fetch;
 
 /// Lifecycle of a single run, observable from the UI thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     Idle,
-    Running { script: String, ip: Ipv4Addr },
-    Done { code: i32 },
-    Failed { message: String },
+    Running {
+        script: String,
+        ip: Ipv4Addr,
+    },
+    Done {
+        code: i32,
+    },
+    /// The run was cancelled by the user (Stop); a neutral terminal state,
+    /// distinct from a genuine failure.
+    Stopped,
+    Failed {
+        message: String,
+    },
 }
 
 /// Drives one script run at a time on a background thread, exposing its live
@@ -64,8 +74,12 @@ impl Runner {
             .clone()
     }
 
-    /// Request the active run (if any) to stop at the next phase boundary.
+    /// Request the active run (if any) to stop at the next phase boundary, and
+    /// to cancel an in-flight download promptly.
     pub fn stop(&self) {
+        if self.active() {
+            self.console.push(Stream::Status, "stopping...");
+        }
         self.stop.store(true, Ordering::SeqCst);
     }
 
@@ -75,12 +89,14 @@ impl Runner {
     }
 
     /// Start running `script` against `ip` on a background thread. Refuses a
-    /// second run while one is already active.
+    /// second run while one is already active. With `update` true the project
+    /// tree is conditionally refreshed (ETag) before the phases run.
     pub fn launch<F: Fetch + Send + 'static>(
         &self,
         script: Script,
         ip: Ipv4Addr,
         data_dir: PathBuf,
+        update: bool,
         fetch: F,
     ) -> Result<(), String> {
         if self
@@ -112,12 +128,20 @@ impl Runner {
                 active,
                 finished: false,
             };
-            let outcome = run_chain(&script, ip, &data_dir, &fetch, &stop, &console);
-            let next = match outcome {
-                Ok(code) => Status::Done { code },
-                Err(message) => {
-                    console.push(Stream::Status, format!("error: {message}"));
-                    Status::Failed { message }
+            let outcome = run_chain(&script, ip, &data_dir, &fetch, &stop, &console, update);
+            // A user Stop takes precedence over however the chain happened to
+            // end (a killed phase looks like exit 143, a cancelled download
+            // returns an error): report a neutral stopped state, not a failure.
+            let next = if stopped(&stop) {
+                console.push(Stream::Status, "stopped");
+                Status::Stopped
+            } else {
+                match outcome {
+                    Ok(code) => Status::Done { code },
+                    Err(message) => {
+                        console.push(Stream::Status, format!("error: {message}"));
+                        Status::Failed { message }
+                    }
                 }
             };
             *guard.status.lock().unwrap_or_else(|e| e.into_inner()) = next;
@@ -151,7 +175,9 @@ impl Drop for FinishGuard {
     }
 }
 
-/// Parse the major version out of a `vX.Y.Z` string.
+/// Parse the major version out of a `vX.Y.Z` string. Only used by the Linux
+/// provisioning path, which is the only platform the runner supports.
+#[cfg(target_os = "linux")]
 fn node_major(version: &str) -> Option<u32> {
     version
         .trim_start_matches('v')
@@ -167,6 +193,10 @@ fn stopped(stop: &Arc<AtomicBool>) -> bool {
 /// Run the whole chain: provision Node (if needed), provision the project,
 /// then run the `pre`, `exec` and `post` phases in order. Returns the final
 /// exit code on success, or an error message describing the failure.
+///
+/// Stage 1 is Linux-only. On any other platform the runner refuses to download
+/// and execute third-party code (the Windows build runs elevated), running
+/// nothing.
 fn run_chain(
     script: &Script,
     ip: Ipv4Addr,
@@ -174,6 +204,28 @@ fn run_chain(
     fetch: &dyn Fetch,
     stop: &Arc<AtomicBool>,
     console: &Console,
+    update: bool,
+) -> Result<i32, String> {
+    #[cfg(target_os = "linux")]
+    {
+        run_chain_linux(script, ip, data_dir, fetch, stop, console, update)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (script, ip, data_dir, fetch, stop, console, update);
+        Err("Les scripts ne sont pas encore pris en charge sur ce systeme.".to_string())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_chain_linux(
+    script: &Script,
+    ip: Ipv4Addr,
+    data_dir: &Path,
+    fetch: &dyn Fetch,
+    stop: &Arc<AtomicBool>,
+    console: &Console,
+    update: bool,
 ) -> Result<i32, String> {
     // 1. Node runtime, only when the script asks for it.
     let node_bin = if let Some(minimum) = script.deps.node {
@@ -191,7 +243,7 @@ fn run_chain(
             return Err("stopped".to_string());
         }
         console.push(Stream::Status, "provisioning Node runtime");
-        Some(runtime::ensure_node(data_dir, target, fetch)?)
+        Some(runtime::ensure_node(data_dir, target, fetch, stop)?)
     } else {
         None
     };
@@ -201,13 +253,15 @@ fn run_chain(
 
     // 2. Project tree.
     console.push(Stream::Status, "provisioning project");
-    let project_dir = project::ensure(data_dir, &script.id, &script.source, fetch, false)?;
+    let project_dir = project::ensure(data_dir, &script.id, &script.source, fetch, stop, update)?;
     if stopped(stop) {
         return Err("stopped".to_string());
     }
 
-    // 3. Phases. `extra_path` prepends the Node bin dir when present.
-    let extra_path = node_bin.clone().unwrap_or_else(|| project_dir.clone());
+    // 3. Phases. The provisioned Node bin dir is prepended to PATH when the
+    // script declared `node:`; a runtime-less script gets NO provisioned
+    // runtime and no PATH changes, only the project dir as its working dir.
+    let extra_path = node_bin.as_deref();
     let mut last = 0;
     for (label, steps) in [
         ("pre", &script.pre),
@@ -220,8 +274,13 @@ fn run_chain(
             }
             let argv = command::render(command_line, ip)?;
             console.push(Stream::Status, format!("$ {command_line}"));
-            let phase = Phase { argv };
-            let code = exec::run_phase(&phase, &project_dir, &extra_path, stop, console)?;
+            let phase = exec::Phase { argv };
+            let code = exec::run_phase(&phase, &project_dir, extra_path, stop, console)?;
+            // A user Stop mid-phase kills the child (looks like exit 143): treat
+            // it as a stop, not a command failure.
+            if stopped(stop) {
+                return Err("stopped".to_string());
+            }
             if code != 0 {
                 return Err(format!(
                     "{label} command failed (exit {code}): {command_line}"
@@ -233,7 +292,24 @@ fn run_chain(
     Ok(last)
 }
 
-#[cfg(test)]
+/// Pure-logic test, kept platform-neutral. `node_major` only exists on the
+/// Linux provisioning path, so its test is gated the same way.
+#[cfg(all(test, target_os = "linux"))]
+mod logic_tests {
+    use super::node_major;
+
+    #[test]
+    fn node_major_is_parsed() {
+        assert_eq!(node_major("v24.22.3"), Some(24));
+        assert_eq!(node_major("20.1.0"), Some(20));
+        assert_eq!(node_major("junk"), None);
+    }
+}
+
+// The runner tests spawn `/bin/sh` and `/bin/echo` and rely on Unix process
+// behavior, so they are Unix-only; the Windows CI job would otherwise fail to
+// run them. Pure-logic tests live in `logic_tests` above.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use config::{Deps, Source};
@@ -257,7 +333,12 @@ mod tests {
     }
 
     impl Fetch for FakeFetch {
-        fn get(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String> {
+        fn get(
+            &self,
+            url: &str,
+            etag: Option<&str>,
+            _stop: &Arc<AtomicBool>,
+        ) -> Result<Fetched, String> {
             if etag.is_some() {
                 return Ok(Fetched::NotModified);
             }
@@ -268,6 +349,27 @@ mod tests {
                 }),
                 None => Err(format!("no route for {url}")),
             }
+        }
+    }
+
+    /// A fetcher whose body never arrives until the run is stopped: it blocks
+    /// inside `get`, polling the same stop flag the runner threads in, then
+    /// returns a stop error. Simulates a stalled download that only the Stop
+    /// button can cancel.
+    #[derive(Clone)]
+    struct BlockingFetch;
+
+    impl Fetch for BlockingFetch {
+        fn get(
+            &self,
+            _url: &str,
+            _etag: Option<&str>,
+            stop: &Arc<AtomicBool>,
+        ) -> Result<Fetched, String> {
+            while !stop.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err("stopped".to_string())
         }
     }
 
@@ -331,7 +433,7 @@ mod tests {
         let runner = Runner::new();
         let s = script(&["/bin/echo PRE"], &["/bin/echo EXEC"], &["/bin/echo POST"]);
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), fetch())
+            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, fetch())
             .unwrap();
 
         let done = wait_until(
@@ -358,13 +460,14 @@ mod tests {
         let runner = Runner::new();
         let slow = script(&[], &["/bin/sh -c 'sleep 0.4'"], &[]);
         runner
-            .launch(slow, Ipv4Addr::LOCALHOST, data.clone(), fetch())
+            .launch(slow, Ipv4Addr::LOCALHOST, data.clone(), false, fetch())
             .unwrap();
 
         let second = runner.launch(
             script(&[], &["/bin/echo hi"], &[]),
             Ipv4Addr::LOCALHOST,
             data.clone(),
+            false,
             fetch(),
         );
         assert!(second.is_err(), "second launch must be refused");
@@ -380,6 +483,7 @@ mod tests {
                 script(&[], &["/bin/echo again"], &[]),
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
+                false,
                 fetch(),
             )
             .unwrap();
@@ -401,7 +505,7 @@ mod tests {
             &["/bin/echo POST"],
         );
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), fetch())
+            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, fetch())
             .unwrap();
 
         let status = wait_until(
@@ -434,7 +538,7 @@ mod tests {
             &["/bin/echo POST"],
         );
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), fetch())
+            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, fetch())
             .unwrap();
 
         // Wait until the exec phase has actually started (PRE is on the console).
@@ -453,10 +557,11 @@ mod tests {
 
         let status = wait_until(
             &runner,
-            |s| matches!(s, Status::Done { .. } | Status::Failed { .. }),
+            |s| !matches!(s, Status::Running { .. } | Status::Idle),
             Duration::from_secs(10),
         );
-        assert!(matches!(status, Status::Failed { .. }), "{status:?}");
+        // A user Stop is a neutral terminal state, not a failure.
+        assert_eq!(status, Status::Stopped, "{status:?}");
         assert!(
             !runner
                 .console()
@@ -468,12 +573,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    #[test]
+    fn stopping_a_stalled_download_frees_the_run_and_reports_stopped() {
+        let data = scratch("cancel");
+        let runner = Runner::new();
+        // The exec phase is never reached: the project download blocks until
+        // Stop is pressed, so this proves stop is threaded into the fetch.
+        let s = script(&[], &["/bin/echo never"], &[]);
+        runner
+            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, BlockingFetch)
+            .unwrap();
+
+        // Wait until provisioning has started (the fetch is now blocking).
+        wait_until(
+            &runner,
+            |_| {
+                runner
+                    .console()
+                    .snapshot()
+                    .iter()
+                    .any(|l| l.text == "provisioning project")
+            },
+            Duration::from_secs(10),
+        );
+        assert!(runner.active(), "the run must still hold the slot");
+        runner.stop();
+
+        let status = wait_until(
+            &runner,
+            |s| !matches!(s, Status::Running { .. } | Status::Idle),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Stopped, "{status:?}");
+        assert!(!runner.active(), "a cancelled download must free the slot");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     /// A fetcher that panics, to prove the worker lifecycle is panic-safe.
     #[derive(Clone)]
     struct PanicFetch;
 
     impl Fetch for PanicFetch {
-        fn get(&self, _url: &str, _etag: Option<&str>) -> Result<Fetched, String> {
+        fn get(
+            &self,
+            _url: &str,
+            _etag: Option<&str>,
+            _stop: &Arc<AtomicBool>,
+        ) -> Result<Fetched, String> {
             panic!("boom in fetch");
         }
     }
@@ -491,6 +637,7 @@ mod tests {
                 script(&[], &["/bin/echo hi"], &[]),
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
+                false,
                 PanicFetch,
             )
             .unwrap();
@@ -514,6 +661,7 @@ mod tests {
                 script(&[], &["/bin/echo again"], &[]),
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
+                false,
                 fetch(),
             )
             .unwrap();
@@ -524,13 +672,6 @@ mod tests {
         );
         assert_eq!(done, Status::Done { code: 0 });
         let _ = std::fs::remove_dir_all(&data);
-    }
-
-    #[test]
-    fn node_major_is_parsed() {
-        assert_eq!(node_major("v24.22.3"), Some(24));
-        assert_eq!(node_major("20.1.0"), Some(20));
-        assert_eq!(node_major("junk"), None);
     }
 
     /// Real end-to-end run against the network (no Node needed): fetches a tiny
@@ -557,7 +698,13 @@ mod tests {
             visible: true,
         };
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), HttpClient::new())
+            .launch(
+                s,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                HttpClient::new(),
+            )
             .unwrap();
         let status = wait_until(
             &runner,
@@ -595,7 +742,8 @@ mod tests {
         let target = manifest::current_target().expect("linux host");
         let build = manifest::node_build(target).expect("pinned build");
         let client = HttpClient::new();
-        let Fetched::Body { bytes, .. } = client.get(build.url, None).unwrap() else {
+        let stop = Arc::new(AtomicBool::new(false));
+        let Fetched::Body { bytes, .. } = client.get(build.url, None, &stop).unwrap() else {
             panic!("expected a 200 body");
         };
         assert_eq!(manifest::sha256_hex(&bytes), build.sha256);

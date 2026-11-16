@@ -1,6 +1,6 @@
 use nx2_station::config::Config;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -73,6 +73,33 @@ pub fn config_path() -> Option<PathBuf> {
 pub fn scripts_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("org", "NX2Station", "NX2Station")
         .map(|d| d.config_dir().join("scripts.yaml"))
+}
+/// `scripts.yaml` next to the running executable, when its path is known. This
+/// lets a portable install ship its scripts beside the binary.
+pub fn exe_scripts_path() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(|dir| dir.join("scripts.yaml"))
+}
+/// Choose which `scripts.yaml` to load: the one next to the executable takes
+/// precedence when it exists, otherwise the config-dir one (which may itself be
+/// absent, meaning no scripts). Pure, so it is tested without the real
+/// filesystem or executable path.
+pub fn select_scripts_path(
+    exe_candidate: Option<PathBuf>,
+    config_candidate: Option<PathBuf>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    match exe_candidate {
+        Some(path) if exists(&path) => Some(path),
+        _ => config_candidate,
+    }
+}
+/// The `scripts.yaml` the app should load: beside the executable first, then the
+/// config dir.
+pub fn resolve_scripts_path() -> Option<PathBuf> {
+    select_scripts_path(exe_scripts_path(), scripts_path(), |path| path.exists())
 }
 /// Private per-user data directory where runtimes and project trees are cached.
 pub fn data_dir() -> Option<PathBuf> {
@@ -226,6 +253,14 @@ const ERROR_TEXT: &[(&str, &str)] = &[
         "Un script est déjà en cours.",
         "A script is already running.",
     ),
+    (
+        "Répertoire de données introuvable.",
+        "Data directory not found.",
+    ),
+    (
+        "Les scripts ne sont pas encore pris en charge sur ce systeme.",
+        "Scripts are not supported on this platform yet.",
+    ),
     ("Lecture de scripts.yaml", "Could not read scripts.yaml"),
     ("scripts.yaml illisible", "Invalid scripts.yaml"),
     (
@@ -360,6 +395,28 @@ const ERROR_TEXT: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exe_dir_scripts_take_precedence_over_config() {
+        let exe = PathBuf::from("/opt/app/scripts.yaml");
+        let cfg = PathBuf::from("/home/u/.config/wnx/scripts.yaml");
+        // Present beside the executable: it wins.
+        assert_eq!(
+            select_scripts_path(Some(exe.clone()), Some(cfg.clone()), |p| p == exe),
+            Some(exe.clone())
+        );
+        // Absent beside the executable: fall back to the config dir.
+        assert_eq!(
+            select_scripts_path(Some(exe.clone()), Some(cfg.clone()), |_| false),
+            Some(cfg.clone())
+        );
+        // No executable path known: the config dir is used.
+        assert_eq!(
+            select_scripts_path(None, Some(cfg.clone()), |_| true),
+            Some(cfg.clone())
+        );
+        // Neither candidate: no scripts, and no error.
+        assert_eq!(select_scripts_path(None, None, |_| true), None);
+    }
     #[test]
     fn system_locales_select_french_or_english() {
         for locale in ["fr", "fr_FR.UTF-8", "fr-CA", "FR_be", " fr_CH "] {

@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use super::archive;
 use super::fetch::{Fetch, Fetched};
@@ -71,10 +73,15 @@ fn with_runtime_lock<T>(
 /// `bin` directory. Reuses an existing validated copy, otherwise downloads,
 /// verifies the SHA-256, extracts, validates `node --version` and atomically
 /// installs it. Leaves no partial install on any failure.
-pub fn ensure_node(data_dir: &Path, target: Target, fetch: &dyn Fetch) -> Result<PathBuf, String> {
+pub fn ensure_node(
+    data_dir: &Path,
+    target: Target,
+    fetch: &dyn Fetch,
+    stop: &Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
     let build = manifest::node_build(target)
         .ok_or_else(|| format!("no pinned Node build for {}", target_slug(target)))?;
-    install_node(data_dir, target, build, fetch)
+    install_node(data_dir, target, build, fetch, stop)
 }
 
 /// Core of [`ensure_node`], parameterised by the exact [`NodeBuild`] so tests
@@ -84,6 +91,7 @@ fn install_node(
     target: Target,
     build: &NodeBuild,
     fetch: &dyn Fetch,
+    stop: &Arc<AtomicBool>,
 ) -> Result<PathBuf, String> {
     let dest = final_dir(data_dir, build, target);
     let bin_dir = dest.join(build.bin_subdir);
@@ -103,7 +111,7 @@ fn install_node(
             return Ok(bin_dir.clone());
         }
 
-        let bytes = match fetch.get(build.url, None)? {
+        let bytes = match fetch.get(build.url, None, stop)? {
             Fetched::Body { bytes, .. } => bytes,
             Fetched::NotModified => {
                 return Err(format!("unexpected 304 for {}", build.url));
@@ -194,7 +202,12 @@ mod tests {
     }
 
     impl Fetch for FakeFetch {
-        fn get(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String> {
+        fn get(
+            &self,
+            url: &str,
+            etag: Option<&str>,
+            _stop: &Arc<AtomicBool>,
+        ) -> Result<Fetched, String> {
             self.calls.lock().unwrap().push(url.to_string());
             if etag.is_some() {
                 return Ok(Fetched::NotModified);
@@ -207,6 +220,10 @@ mod tests {
                 None => Err(format!("no route for {url}")),
             }
         }
+    }
+
+    fn no_stop() -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(false))
     }
 
     /// A gzip-compressed tar carrying a single executable `node` shell script
@@ -251,6 +268,9 @@ mod tests {
         }
     }
 
+    // Installing runs the extracted `node --version` to validate the runtime;
+    // the fake archive carries a `#!/bin/sh` stub, so this exercise is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn installs_once_then_reuses_without_redownloading() {
         let data = scratch("reuse");
@@ -261,11 +281,11 @@ mod tests {
         routes.insert(build.url.to_string(), archive);
         let fetch = FakeFetch::new(routes);
 
-        let first = install_node(&data, TARGET, &build, &fetch).unwrap();
+        let first = install_node(&data, TARGET, &build, &fetch, &no_stop()).unwrap();
         assert!(first.join("node").exists());
         assert_eq!(fetch.call_count(), 1);
 
-        let second = install_node(&data, TARGET, &build, &fetch).unwrap();
+        let second = install_node(&data, TARGET, &build, &fetch, &no_stop()).unwrap();
         assert_eq!(first, second);
         assert_eq!(fetch.call_count(), 1, "second call must not re-download");
 
@@ -281,7 +301,7 @@ mod tests {
         routes.insert(build.url.to_string(), archive);
         let fetch = FakeFetch::new(routes);
 
-        let err = install_node(&data, TARGET, &build, &fetch).unwrap_err();
+        let err = install_node(&data, TARGET, &build, &fetch, &no_stop()).unwrap_err();
         assert!(err.contains("checksum mismatch"), "{err}");
         let dest = final_dir(&data, &build, TARGET);
         assert!(!dest.exists(), "a partial install was left at {dest:?}");
@@ -296,7 +316,7 @@ mod tests {
         let sha: &'static str = Box::leak(manifest::sha256_hex(&archive).into_boxed_str());
         let build = fake_build(sha);
         let fetch = FakeFetch::new(HashMap::new());
-        assert!(install_node(&data, TARGET, &build, &fetch).is_err());
+        assert!(install_node(&data, TARGET, &build, &fetch, &no_stop()).is_err());
         assert!(!final_dir(&data, &build, TARGET).exists());
         let _ = std::fs::remove_dir_all(&data);
     }

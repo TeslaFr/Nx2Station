@@ -20,7 +20,7 @@ use std::{
     path::PathBuf,
     sync::Arc,
     sync::mpsc::{self, Receiver},
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 pub struct App {
@@ -53,23 +53,44 @@ pub struct App {
     runner: Arc<dyn ScriptRunner>,
     /// Private directory where runtimes and project trees are cached.
     data_dir: Option<PathBuf>,
-    /// A run waiting on the confirmation dialog for its not-yet-trusted source.
-    pending_run: Option<(Script, Ipv4Addr)>,
+    /// A run waiting on the confirmation dialog for its not-yet-trusted source;
+    /// the bool is the update-first flag chosen in the Scripts menu.
+    pending_run: Option<(Script, Ipv4Addr, bool)>,
 }
 /// The slice of the script runner the UI needs, behind a trait so tests can
 /// inject a fake that neither touches the network nor spawns processes.
 trait ScriptRunner {
     /// Start `script` against `ip`, caching downloads under `data_dir`. Fails
-    /// when a run is already in progress.
-    fn launch(&self, script: Script, ip: Ipv4Addr, data_dir: PathBuf) -> Result<(), String>;
+    /// when a run is already in progress. With `update` true an installed
+    /// project is refreshed (ETag) before it runs.
+    fn launch(
+        &self,
+        script: Script,
+        ip: Ipv4Addr,
+        data_dir: PathBuf,
+        update: bool,
+    ) -> Result<(), String>;
     fn stop(&self);
     fn status(&self) -> Status;
     fn console_lines(&self) -> Vec<Line>;
     fn active(&self) -> bool;
 }
 impl ScriptRunner for Runner {
-    fn launch(&self, script: Script, ip: Ipv4Addr, data_dir: PathBuf) -> Result<(), String> {
-        Runner::launch(self, script, ip, data_dir, runner::fetch::HttpClient::new())
+    fn launch(
+        &self,
+        script: Script,
+        ip: Ipv4Addr,
+        data_dir: PathBuf,
+        update: bool,
+    ) -> Result<(), String> {
+        Runner::launch(
+            self,
+            script,
+            ip,
+            data_dir,
+            update,
+            runner::fetch::HttpClient::new(),
+        )
     }
     fn stop(&self) {
         Runner::stop(self);
@@ -96,7 +117,8 @@ enum RowAction {
     Traffic(Source),
     Name(Ipv4Addr),
     Remove(Ipv4Addr),
-    Run(Script, Ipv4Addr),
+    /// Run the script against the device; the bool is the update-first flag.
+    Run(Script, Ipv4Addr, bool),
 }
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -117,7 +139,7 @@ impl App {
             }
         };
         let history = History::default();
-        let scripts = match i18n::scripts_path() {
+        let scripts = match i18n::resolve_scripts_path() {
             Some(script_path) => match std::fs::read_to_string(&script_path) {
                 Ok(text) => match runner::config::load_scripts(&text) {
                     Ok(scripts) => scripts,
@@ -239,8 +261,22 @@ impl App {
     }
     fn quit(&mut self, ctx: &egui::Context) {
         self.server.take();
+        self.stop_runner();
         self.quitting = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+    /// Stop an active script run and wait briefly for it to wind down, so Quit
+    /// does not orphan the whole download/npm/node process tree. The wait is
+    /// bounded so a stubborn run cannot hang the shutdown.
+    fn stop_runner(&self) {
+        if !self.runner.active() {
+            return;
+        }
+        self.runner.stop();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while self.runner.active() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     fn show(ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -356,7 +392,8 @@ impl App {
         }
     }
     /// The per-row Scripts menu, listing only the visible scripts. Disabled
-    /// while a run is active. Returns the chosen run, if any.
+    /// while a run is active. Each script offers a plain Run and an
+    /// "Update and run" (refresh the project first). Returns the chosen run.
     fn scripts_menu(&self, ui: &mut egui::Ui, ip: Ipv4Addr) -> Option<RowAction> {
         let language = self.language;
         let mut action = None;
@@ -365,10 +402,17 @@ impl App {
                 let mut any = false;
                 for script in runner::config::visible(&self.scripts) {
                     any = true;
-                    if ui.button(script.name.as_str()).clicked() {
-                        action = Some(RowAction::Run(script.clone(), ip));
-                        ui.close();
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button(script.name.as_str()).clicked() {
+                            action = Some(RowAction::Run(script.clone(), ip, false));
+                            ui.close();
+                        }
+                        let update = language.text("Mettre à jour et lancer", "Update and run");
+                        if ui.button(update).clicked() {
+                            action = Some(RowAction::Run(script.clone(), ip, true));
+                            ui.close();
+                        }
+                    });
                 }
                 if !any {
                     ui.label(language.text("Aucun script", "No scripts"));
@@ -379,18 +423,23 @@ impl App {
     }
     /// Begin a run: launch at once if the source is already trusted, otherwise
     /// ask for confirmation first.
-    fn request_run(&mut self, script: Script, ip: Ipv4Addr) {
+    fn request_run(&mut self, script: Script, ip: Ipv4Addr, update: bool) {
         let url = source_url(&script.source).to_owned();
         if self.confirmed_sources.contains(&url) {
-            self.start_run(script, ip);
+            self.start_run(script, ip, update);
         } else {
-            self.pending_run = Some((script, ip));
+            self.pending_run = Some((script, ip, update));
         }
     }
     /// Hand the run to the runner; a refusal means a run is already active.
-    fn start_run(&mut self, script: Script, ip: Ipv4Addr) {
-        let data_dir = self.data_dir.clone().unwrap_or_default();
-        if self.runner.launch(script, ip, data_dir).is_err() {
+    fn start_run(&mut self, script: Script, ip: Ipv4Addr, update: bool) {
+        // Without a data directory there is nowhere to cache runtimes and
+        // projects; refuse rather than scatter them into the current directory.
+        let Some(data_dir) = self.data_dir.clone() else {
+            self.error = Some("Répertoire de données introuvable.".into());
+            return;
+        };
+        if self.runner.launch(script, ip, data_dir, update).is_err() {
             self.error = Some("Un script est déjà en cours.".into());
         }
     }
@@ -398,10 +447,10 @@ impl App {
     /// download and run third-party code with the user's privileges.
     fn run_dialog(&mut self, ctx: &egui::Context) {
         let language = self.language;
-        let Some((script, ip)) = &self.pending_run else {
+        let Some((script, ip, update)) = &self.pending_run else {
             return;
         };
-        let (script, ip) = (script.clone(), *ip);
+        let (script, ip, update) = (script.clone(), *ip, *update);
         let url = source_url(&script.source).to_owned();
         let (mut run, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("run_confirm")).show(ctx, |ui| {
@@ -425,7 +474,7 @@ impl App {
                 self.confirmed_sources.push(url);
                 self.error = self.persist().err();
             }
-            self.start_run(script, ip);
+            self.start_run(script, ip, update);
         } else if cancel || modal.should_close() {
             self.pending_run = None;
         }
@@ -447,6 +496,7 @@ impl App {
                         language.text("Terminé, code", "Finished, exit")
                     )
                 }
+                Status::Stopped => language.text("Arrêté", "Stopped").to_string(),
                 Status::Failed { message } => language.message(message),
                 Status::Idle => String::new(),
             };
@@ -462,9 +512,10 @@ impl App {
                 }
             });
         });
+        // Fill the panel's remaining height so dragging its edge actually
+        // grows the visible output; it still sticks to the bottom.
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .max_height(170.0)
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 for line in self.runner.console_lines() {
@@ -608,7 +659,7 @@ impl App {
                 self.naming = Some((ip, name.unwrap_or_default()));
             }
             Some(RowAction::Remove(ip)) => self.remove_device(ip),
-            Some(RowAction::Run(script, ip)) => self.request_run(script, ip),
+            Some(RowAction::Run(script, ip, update)) => self.request_run(script, ip, update),
             None => {}
         }
     }
@@ -750,8 +801,12 @@ impl eframe::App for App {
         // docked at the bottom; the device table keeps the space above it.
         if !matches!(self.runner.status(), Status::Idle) || !self.runner.console_lines().is_empty()
         {
+            // Resizable: the user can drag its top edge to grow or shrink the
+            // console. The inner scroll area keeps sticking to the bottom.
             egui::Panel::bottom("console")
-                .resizable(false)
+                .resizable(true)
+                .default_size(210.0)
+                .min_size(90.0)
                 .show(root, |ui| self.console_panel(ui));
             if self.runner.active() {
                 ctx.request_repaint_after(Duration::from_millis(150));
@@ -1115,7 +1170,7 @@ mod tests {
     /// be driven without touching the network or spawning any process.
     #[derive(Default)]
     struct FakeRunner {
-        launches: std::sync::Mutex<Vec<(Script, Ipv4Addr)>>,
+        launches: std::sync::Mutex<Vec<(Script, Ipv4Addr, bool)>>,
         stops: std::sync::Mutex<usize>,
         status: std::sync::Mutex<Option<Status>>,
         console: std::sync::Mutex<Vec<Line>>,
@@ -1128,7 +1183,7 @@ mod tests {
         fn set_console(&self, lines: Vec<Line>) {
             *self.console.lock().unwrap() = lines;
         }
-        fn launched(&self) -> Vec<(Script, Ipv4Addr)> {
+        fn launched(&self) -> Vec<(Script, Ipv4Addr, bool)> {
             self.launches.lock().unwrap().clone()
         }
         fn stop_count(&self) -> usize {
@@ -1139,8 +1194,14 @@ mod tests {
         }
     }
     impl ScriptRunner for FakeRunner {
-        fn launch(&self, script: Script, ip: Ipv4Addr, _data_dir: PathBuf) -> Result<(), String> {
-            self.launches.lock().unwrap().push((script, ip));
+        fn launch(
+            &self,
+            script: Script,
+            ip: Ipv4Addr,
+            _data_dir: PathBuf,
+            update: bool,
+        ) -> Result<(), String> {
+            self.launches.lock().unwrap().push((script, ip, update));
             if *self.refuse.lock().unwrap() {
                 Err("busy".into())
             } else {
@@ -1149,6 +1210,9 @@ mod tests {
         }
         fn stop(&self) {
             *self.stops.lock().unwrap() += 1;
+            // A real stop winds the run down; model that so `active()` turns
+            // false and the bounded wait in `quit()` returns at once.
+            *self.status.lock().unwrap() = Some(Status::Stopped);
         }
         fn status(&self) -> Status {
             self.current()
@@ -1202,7 +1266,9 @@ mod tests {
                 scripts: Vec::new(),
                 confirmed_sources: Vec::new(),
                 runner,
-                data_dir: None,
+                // A real data dir so runs reach the fake runner; tests that need
+                // the "missing data dir" path clear it explicitly.
+                data_dir: Some(std::env::temp_dir()),
                 pending_run: None,
             },
             tx,
@@ -1999,6 +2065,7 @@ mod tests {
         assert_eq!(launched.len(), 1);
         assert_eq!(launched[0].0.name, "VisibleScript");
         assert_eq!(launched[0].1, D42);
+        assert!(!launched[0].2, "plain Run must not request an update");
         assert!(app.pending_run.is_none());
         let saved: Settings =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -2027,6 +2094,71 @@ mod tests {
         assert!(app.pending_run.is_none());
         assert_eq!(fake.launched().len(), 1);
         assert_eq!(fake.launched()[0].1, D42);
+        assert!(
+            !fake.launched()[0].2,
+            "plain Run must not request an update"
+        );
+    }
+    #[test]
+    fn the_update_action_launches_with_update_true() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        app.scripts = vec![mk_script("VisibleScript", "https://x/visible", true)];
+        // Trusted source, so no confirmation dialog stands in the way.
+        app.confirmed_sources = vec!["https://x/visible".into()];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let out = open_scripts_menu(&mut app, &ctx);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Mettre à jour et lancer").unwrap().center(),
+        );
+        pointer_frame(&mut app, &ctx, vec![]);
+        let launched = fake.launched();
+        assert_eq!(launched.len(), 1);
+        assert_eq!(launched[0].0.name, "VisibleScript");
+        assert!(launched[0].2, "Update and run must request an update");
+    }
+    #[test]
+    fn a_run_without_a_data_dir_is_refused_with_a_clear_error() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        app.data_dir = None;
+        app.scripts = vec![mk_script("VisibleScript", "https://x/visible", true)];
+        app.confirmed_sources = vec!["https://x/visible".into()];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let out = open_scripts_menu(&mut app, &ctx);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "VisibleScript").unwrap().center(),
+        );
+        pointer_frame(&mut app, &ctx, vec![]);
+        assert!(
+            fake.launched().is_empty(),
+            "nothing runs without a data dir"
+        );
+        assert_eq!(
+            app.error.as_deref(),
+            Some("Répertoire de données introuvable.")
+        );
+    }
+    #[test]
+    fn quitting_stops_an_active_run_before_closing() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        fake.set_status(Status::Running {
+            script: "VisibleScript".into(),
+            ip: D42,
+        });
+        assert!(app.runner.active());
+        let ctx = egui::Context::default();
+        app.quit(&ctx);
+        assert_eq!(fake.stop_count(), 1, "Quit must stop the active run");
+        assert!(!app.runner.active());
+        assert!(app.quitting);
     }
     #[test]
     fn a_running_script_shows_its_console_and_disables_the_scripts_menu() {

@@ -2,6 +2,8 @@
 //! stored ETag) the source archive and extract it under `projects/<id>/`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use super::archive;
 use super::config::Source;
@@ -40,6 +42,7 @@ pub fn ensure(
     id: &str,
     source: &Source,
     fetch: &dyn Fetch,
+    stop: &Arc<AtomicBool>,
     update: bool,
 ) -> Result<PathBuf, String> {
     let dir = project_dir(data_dir, id);
@@ -61,7 +64,7 @@ pub fn ensure(
     };
 
     let url = archive_url(source);
-    match fetch.get(&url, stored.as_deref())? {
+    match fetch.get(&url, stored.as_deref(), stop)? {
         Fetched::NotModified => {
             // The server confirmed the stored copy is current; keep the files,
             // but only if they are actually present.
@@ -151,7 +154,12 @@ mod tests {
     }
 
     impl Fetch for FakeFetch {
-        fn get(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String> {
+        fn get(
+            &self,
+            url: &str,
+            etag: Option<&str>,
+            _stop: &Arc<AtomicBool>,
+        ) -> Result<Fetched, String> {
             self.calls.lock().unwrap().push(url.to_string());
             if etag.is_some() {
                 return Ok(Fetched::NotModified);
@@ -164,6 +172,10 @@ mod tests {
                 None => Err(format!("no route for {url}")),
             }
         }
+    }
+
+    fn no_stop() -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(false))
     }
 
     /// A zip with a single top-level directory `top/` holding `package.json`
@@ -206,7 +218,7 @@ mod tests {
         routes.insert("test://proj.zip".to_string(), fake_zip("proj-main"));
         let fetch = FakeFetch::new(routes);
 
-        let dir = ensure(&data, "scriptid", &source, &fetch, false).unwrap();
+        let dir = ensure(&data, "scriptid", &source, &fetch, &no_stop(), false).unwrap();
         assert!(
             dir.join("package.json").is_file(),
             "top-level dir was not flattened"
@@ -224,9 +236,9 @@ mod tests {
         routes.insert("test://proj.zip".to_string(), fake_zip("proj-main"));
         let fetch = FakeFetch::new(routes);
 
-        ensure(&data, "sid", &source, &fetch, false).unwrap();
+        ensure(&data, "sid", &source, &fetch, &no_stop(), false).unwrap();
         assert_eq!(fetch.call_count(), 1);
-        ensure(&data, "sid", &source, &fetch, false).unwrap();
+        ensure(&data, "sid", &source, &fetch, &no_stop(), false).unwrap();
         assert_eq!(fetch.call_count(), 1, "update:false must not refetch");
         let _ = std::fs::remove_dir_all(&data);
     }
@@ -247,7 +259,7 @@ mod tests {
         std::fs::write(etag_path(&data, "sid"), "\"stale\"").unwrap();
         assert!(!project_dir(&data, "sid").exists());
 
-        let dir = ensure(&data, "sid", &source, &fetch, true).unwrap();
+        let dir = ensure(&data, "sid", &source, &fetch, &no_stop(), true).unwrap();
         assert!(
             dir.join("package.json").is_file(),
             "a missing dir must be refetched even with a stale ETag"
@@ -266,12 +278,12 @@ mod tests {
         routes.insert("test://proj.zip".to_string(), fake_zip("proj-main"));
         let fetch = FakeFetch::new(routes);
 
-        let dir = ensure(&data, "sid", &source, &fetch, false).unwrap();
+        let dir = ensure(&data, "sid", &source, &fetch, &no_stop(), false).unwrap();
         assert!(dir.join("package.json").is_file());
         assert_eq!(fetch.call_count(), 1);
 
         // update:true sends the stored ETag; the fake answers 304.
-        let again = ensure(&data, "sid", &source, &fetch, true).unwrap();
+        let again = ensure(&data, "sid", &source, &fetch, &no_stop(), true).unwrap();
         assert_eq!(again, dir);
         assert_eq!(fetch.call_count(), 2, "update:true must send a request");
         assert!(
