@@ -8,7 +8,7 @@ L'application reproduit des tests de connexion locaux. Elle ne configure ni adre
 
 ## Prise en main
 
-La version du projet est **0.1.0**. Téléchargez une archive depuis les GitHub Releases et extrayez-la avant de lancer l’application. Les cibles sont Windows x64, Linux x64 (Ubuntu 22.04), Linux ARM64/aarch64 (Ubuntu 24.04), macOS Intel x86_64 et Apple Silicon aarch64 (macOS 11 minimum). Les archives contiennent les deux README et les notices ; `SHA256SUMS` fournit leurs empreintes. Les archives préparées localement sont placées dans `dist/`, ignoré par Git.
+La version du projet est **0.2.0**. Téléchargez une archive depuis les GitHub Releases et extrayez-la avant de lancer l’application. Les cibles sont Windows x64, Linux x64 (Ubuntu 22.04), Linux ARM64/aarch64 (Ubuntu 24.04), macOS Intel x86_64 et Apple Silicon aarch64 (macOS 11 minimum). Les archives contiennent les deux README et les notices ; `SHA256SUMS` fournit leurs empreintes. Les archives préparées localement sont placées dans `dist/`, ignoré par Git.
 
 - **Windows :** l'exécutable release demande les droits administrateur via UAC pour utiliser les ports 53 et 80. Autorisez les connexions entrantes sur le réseau local de la console si le pare-feu le demande. Le runtime C/C++ MSVC est lié statiquement. Le rendu utilise Direct3D 12 via wgpu, en privilégiant l'adaptateur logiciel WARP lorsqu'il est compatible, puis un adaptateur matériel.
 - **Linux :** GTK 3, le support AppIndicator/StatusNotifier, `gdbus`, Polkit (`pkexec`) et `setcap` sont nécessaires. Au premier lancement, Polkit autorise uniquement `setcap` ; l'interface reste dans votre session utilisateur. Un agent Polkit graphique doit être actif. Le système de fichiers doit accepter les capacités Linux et ne pas être monté avec `nosuid`. Une compilation, copie ou extraction du binaire peut nécessiter une nouvelle autorisation. Linux utilise OpenGL.
@@ -250,11 +250,11 @@ Pour vérifier le cœur sans accès à crates.io :
 
 `scripts/check-windows-build.ps1` vérifie les imports et le manifeste administrateur d'une compilation release Windows avec les outils Visual Studio et le SDK Windows installés. Le workflow `.github/workflows/ci.yml` compile les cinq cibles natives et publie leurs archives ainsi que `SHA256SUMS` dans une GitHub Release uniquement lors du push d’un tag strict `vX.X.X` correspondant à la version de `Cargo.toml`. Aucun build ni publication de release ne démarre sur une branche ou une pull request. Compilation et contrôles automatiques ne remplacent pas les essais de l'interface, de la notification, des pilotes graphiques et de la console sur le matériel cible.
 
-Pour publier la version `0.1.0` après vérification du code et de la version Cargo, le responsable peut exécuter (remplacez `TeslaFr` par le nom de votre remote si nécessaire) :
+Pour publier la version `0.2.0` après vérification du code et de la version Cargo, le responsable peut exécuter (remplacez `TeslaFr` par le nom de votre remote si nécessaire) :
 
 ```sh
-git tag v0.1.0
-git push TeslaFr v0.1.0
+git tag v0.2.0
+git push TeslaFr v0.2.0
 ```
 
 ## Licence et attribution

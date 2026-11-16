@@ -8,7 +8,7 @@ The application emulates local connection checks. It does not configure IP addre
 
 ## Getting started
 
-The project version is **0.1.0**. Download an archive from GitHub Releases and extract it before launching. Targets are Windows x64, Linux x64 (Ubuntu 22.04), Linux ARM64/aarch64 (Ubuntu 24.04), macOS Intel x86_64, and Apple Silicon aarch64 (macOS 11 minimum). Archives include both READMEs and notices; `SHA256SUMS` provides their checksums. Locally packaged archives are placed in `dist/`, which is ignored by Git.
+The project version is **0.2.0**. Download an archive from GitHub Releases and extract it before launching. Targets are Windows x64, Linux x64 (Ubuntu 22.04), Linux ARM64/aarch64 (Ubuntu 24.04), macOS Intel x86_64, and Apple Silicon aarch64 (macOS 11 minimum). Archives include both READMEs and notices; `SHA256SUMS` provides their checksums. Locally packaged archives are placed in `dist/`, which is ignored by Git.
 
 - **Windows:** the release executable requests administrator rights through UAC to use ports 53 and 80. Allow incoming traffic on the console's local network when prompted by the firewall. The MSVC C/C++ runtime is statically linked. Graphics use Direct3D 12 through wgpu, preferring the WARP software adapter when supported and falling back to hardware.
 - **Linux:** GTK 3, AppIndicator/StatusNotifier support, `gdbus`, Polkit (`pkexec`), and `setcap` are required. On first launch, Polkit authorizes only `setcap`; the GUI remains in your user session. A graphical Polkit agent must be running. The executable's filesystem must support Linux capabilities and must not be mounted with `nosuid`. Rebuilding, copying, or extracting the executable can require authorization again. Linux uses OpenGL.
@@ -250,11 +250,11 @@ For core checks without crates.io access:
 
 `scripts/check-windows-build.ps1` checks a Windows release build's imports and administrator manifest with the Visual Studio tools and Windows SDK installed. The `.github/workflows/ci.yml` workflow builds all five native targets and publishes their archives and `SHA256SUMS` in a GitHub Release only when a strict `vX.X.X` tag matching the `Cargo.toml` version is pushed. Branch and pull request events do not trigger builds or release publication. Compilation and automated checks do not replace testing the GUI, tray, graphics drivers, or console on target hardware.
 
-To publish version `0.1.0` after reviewing the code and Cargo version, a maintainer can run (replace `TeslaFr` with your remote name if needed):
+To publish version `0.2.0` after reviewing the code and Cargo version, a maintainer can run (replace `TeslaFr` with your remote name if needed):
 
 ```sh
-git tag v0.1.0
-git push TeslaFr v0.1.0
+git tag v0.2.0
+git push TeslaFr v0.2.0
 ```
 
 ## License and attribution
