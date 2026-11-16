@@ -844,14 +844,15 @@ impl eframe::App for App {
                     if ui.button(language.text("Enregistrer les paramètres", "Save settings")).clicked(){match self.parse_config(){Ok(cfg)=>{self.config=cfg;self.error=self.persist().err();},Err(e)=>self.error=Some(e)}}
                     ui.small(language.text("0.0.0.0 = toutes les interfaces. Annoncer l'IP locale accessible par la console.", "0.0.0.0 = all interfaces. Advertise the local IP reachable by the console."));
                 });
-                // Script runtimes: reuse a compatible system Node by default, or
-                // force the private downloaded one. Persisted immediately; it
-                // takes effect at the next script launch.
-                if ui.checkbox(&mut self.force_standalone, language.text("Toujours utiliser les runtimes privés (télécharger)", "Always use private runtimes (download)")).changed(){self.error=self.persist().err();}
             });
             ui.small(language.text("DNS et HTTP locaux uniquement. La configuration réseau du PC et du routeur reste manuelle.", "Local DNS and HTTP only. PC and router network settings are configured manually."));
             if let Some(error)=self.error.clone(){ui.horizontal_wrapped(|ui|{ui.colored_label(Color32::from_rgb(255,181,104),language.message(&error));if ui.small_button(language.text("Effacer le message", "Dismiss")).clicked(){self.error=None;}});}
             ui.separator();
+            // Script runtimes: reuse a compatible system Node when present, or
+            // force the private downloaded one. Independent of DNS/HTTP, so it
+            // stays enabled while the services run. Persisted immediately; takes
+            // effect at the next script launch.
+            if ui.checkbox(&mut self.force_standalone, language.text("Toujours utiliser les runtimes privés (télécharger)", "Always use private runtimes (download)")).changed(){self.error=self.persist().err();}
             self.devices_ui(ui);
         });
         paint_window_border(root, window);
