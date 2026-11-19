@@ -1,4 +1,4 @@
-//! Pinned private Node runtime builds, target detection and checksums.
+//! Pinned private Node and Python runtime builds, target detection and checksums.
 
 use sha2::{Digest, Sha256};
 
@@ -63,6 +63,70 @@ const NODE_WINDOWS_ARM64: NodeBuild = NodeBuild {
     bin_subdir: "node-v24.22.3-win-arm64",
 };
 
+/// One pinned, checksummed Python archive (python-build-standalone cpython).
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+pub struct PythonBuild {
+    pub version: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    /// Path from the extracted archive root to the directory holding `python`.
+    pub bin_subdir: &'static str,
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+const PYTHON_VERSION: &str = "3.12.16+20261110";
+
+// The Python interpreter sits in `python/bin` on Unix; the Windows archive
+// places `python.exe` at the `python/` root, so `bin_subdir` is just `python`.
+#[cfg_attr(not(test), expect(dead_code))]
+const PYTHON_LINUX_X64: PythonBuild = PythonBuild {
+    version: PYTHON_VERSION,
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-x86_64-unknown-linux-gnu-install_only.tar.gz",
+    sha256: "c2f87d4b4e8db3abddb0f116c6ccfc503d0cbdbb9ee8faacddad1b679ec12e99",
+    bin_subdir: "python/bin",
+};
+
+#[cfg_attr(not(test), expect(dead_code))]
+const PYTHON_LINUX_ARM64: PythonBuild = PythonBuild {
+    version: PYTHON_VERSION,
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-aarch64-unknown-linux-gnu-install_only.tar.gz",
+    sha256: "4792f81750282597fb2a3389fe18b945ed2ba6aad5e45ad406d122c58cb33081",
+    bin_subdir: "python/bin",
+};
+
+#[cfg_attr(not(test), expect(dead_code))]
+const PYTHON_MACOS_X64: PythonBuild = PythonBuild {
+    version: PYTHON_VERSION,
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-x86_64-apple-darwin-install_only.tar.gz",
+    sha256: "83f2922437e6d546d0fcdb8c11f150a8e52787e8d9ea8651b1974e20908eb1bc",
+    bin_subdir: "python/bin",
+};
+
+#[cfg_attr(not(test), expect(dead_code))]
+const PYTHON_MACOS_ARM64: PythonBuild = PythonBuild {
+    version: PYTHON_VERSION,
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-aarch64-apple-darwin-install_only.tar.gz",
+    sha256: "e956e60bc9465d577ef8062059aa05cd3a2665b4b8678a2ed24e432368330b8f",
+    bin_subdir: "python/bin",
+};
+
+#[cfg_attr(not(test), expect(dead_code))]
+const PYTHON_WINDOWS_X64: PythonBuild = PythonBuild {
+    version: PYTHON_VERSION,
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-x86_64-pc-windows-msvc-install_only.tar.gz",
+    sha256: "e23fe5b16926de1d81661b1a97352e89fb167549c55a6825796ccd0f32ec7f1b",
+    bin_subdir: "python",
+};
+
+#[cfg_attr(not(test), expect(dead_code))]
+const PYTHON_WINDOWS_ARM64: PythonBuild = PythonBuild {
+    version: PYTHON_VERSION,
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-aarch64-pc-windows-msvc-install_only.tar.gz",
+    sha256: "7122bf62a0cf601527ba62e19ca715d64db86b269765da23937e9ac7f968f39c",
+    bin_subdir: "python",
+};
+
 /// The host target, or `None` where no Node build is pinned yet.
 pub fn current_target() -> Option<Target> {
     let arch = match std::env::consts::ARCH {
@@ -103,6 +167,26 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// Whether an installed Node major version meets an optional minimum.
 pub fn satisfies(installed_major: u32, minimum: Option<u32>) -> bool {
     minimum.is_none_or(|min| installed_major >= min)
+}
+
+/// The pinned Python build for `target`, if any.
+#[cfg_attr(not(test), expect(dead_code))]
+pub fn python_build(target: Target) -> Option<&'static PythonBuild> {
+    match (target.os, target.arch) {
+        ("linux", "x86_64") => Some(&PYTHON_LINUX_X64),
+        ("linux", "aarch64") => Some(&PYTHON_LINUX_ARM64),
+        ("macos", "x86_64") => Some(&PYTHON_MACOS_X64),
+        ("macos", "aarch64") => Some(&PYTHON_MACOS_ARM64),
+        ("windows", "x86_64") => Some(&PYTHON_WINDOWS_X64),
+        ("windows", "aarch64") => Some(&PYTHON_WINDOWS_ARM64),
+        _ => None,
+    }
+}
+
+/// Whether an installed Python (major, minor) version meets an optional minimum.
+#[cfg_attr(not(test), expect(dead_code))]
+pub fn satisfies_python(installed: (u32, u32), minimum: Option<(u32, u32)>) -> bool {
+    minimum.is_none_or(|min| installed >= min)
 }
 
 #[cfg(test)]
@@ -187,5 +271,130 @@ mod tests {
         assert!(satisfies(22, Some(20)));
         assert!(satisfies(20, None));
         assert!(!satisfies(18, Some(20)));
+    }
+
+    #[test]
+    fn a_python_build_is_pinned_for_every_supported_target() {
+        let cases = [
+            (
+                Target {
+                    os: "linux",
+                    arch: "x86_64",
+                },
+                "python/bin",
+            ),
+            (
+                Target {
+                    os: "linux",
+                    arch: "aarch64",
+                },
+                "python/bin",
+            ),
+            (
+                Target {
+                    os: "macos",
+                    arch: "x86_64",
+                },
+                "python/bin",
+            ),
+            (
+                Target {
+                    os: "macos",
+                    arch: "aarch64",
+                },
+                "python/bin",
+            ),
+            (
+                Target {
+                    os: "windows",
+                    arch: "x86_64",
+                },
+                "python",
+            ),
+            (
+                Target {
+                    os: "windows",
+                    arch: "aarch64",
+                },
+                "python",
+            ),
+        ];
+        for (target, bin_subdir) in cases {
+            let build = python_build(target).unwrap();
+            assert!(build.url.starts_with(
+                "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/"
+            ));
+            assert!(build.url.ends_with("-install_only.tar.gz"));
+            assert!(build.url.contains(build.version));
+            assert_eq!(build.sha256.len(), 64);
+            assert_eq!(build.bin_subdir, bin_subdir);
+        }
+        assert!(
+            python_build(Target {
+                os: "plan9",
+                arch: "x86_64"
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_python_build_is_pinned_to_exact_urls_and_checksums() {
+        let cases = [
+            (
+                "x86_64-unknown-linux-gnu",
+                "c2f87d4b4e8db3abddb0f116c6ccfc503d0cbdbb9ee8faacddad1b679ec12e99",
+            ),
+            (
+                "aarch64-unknown-linux-gnu",
+                "4792f81750282597fb2a3389fe18b945ed2ba6aad5e45ad406d122c58cb33081",
+            ),
+            (
+                "x86_64-apple-darwin",
+                "83f2922437e6d546d0fcdb8c11f150a8e52787e8d9ea8651b1974e20908eb1bc",
+            ),
+            (
+                "aarch64-apple-darwin",
+                "e956e60bc9465d577ef8062059aa05cd3a2665b4b8678a2ed24e432368330b8f",
+            ),
+            (
+                "x86_64-pc-windows-msvc",
+                "e23fe5b16926de1d81661b1a97352e89fb167549c55a6825796ccd0f32ec7f1b",
+            ),
+            (
+                "aarch64-pc-windows-msvc",
+                "7122bf62a0cf601527ba62e19ca715d64db86b269765da23937e9ac7f968f39c",
+            ),
+        ];
+        for (triplet, sha256) in cases {
+            let target = Target {
+                os: match triplet.contains("linux") {
+                    true => "linux",
+                    false if triplet.contains("darwin") => "macos",
+                    _ => "windows",
+                },
+                arch: if triplet.starts_with("x86_64") {
+                    "x86_64"
+                } else {
+                    "aarch64"
+                },
+            };
+            let build = python_build(target).unwrap();
+            let url = format!(
+                "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-{}-{triplet}-install_only.tar.gz",
+                build.version
+            );
+            assert_eq!(build.url, url);
+            assert_eq!(build.sha256, sha256);
+        }
+    }
+
+    #[test]
+    fn python_minimum_is_a_major_minor_floor() {
+        assert!(satisfies_python((3, 12), Some((3, 10))));
+        assert!(satisfies_python((3, 10), Some((3, 10))));
+        assert!(satisfies_python((3, 12), None));
+        assert!(!satisfies_python((3, 9), Some((3, 10))));
+        assert!(!satisfies_python((2, 7), Some((3, 0))));
     }
 }
