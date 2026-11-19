@@ -97,6 +97,44 @@ jobs:
                   sys.exit(f"SHA-256 mismatch for {name}: manifest {sha}, nodejs.org {official[0]}")
               print(f"ok {name} {sha}")
           PY
+      - name: Verify pinned Python checksums against astral-sh
+        if: runner.os == 'Linux' || runner.os == 'macOS' || runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I - <<'PY'
+          import re, subprocess, sys
+          src = open("src/runner/manifest.rs").read()
+          pins = []
+          for block in re.findall(r"PythonBuild \{(.*?)\}", src, re.S):
+              url = re.search(r'url:\s*"([^"]+)"', block)
+              sha = re.search(r'sha256:\s*"([0-9a-f]{64})"', block)
+              if url and sha:
+                  pins.append((url.group(1), sha.group(1)))
+          if len(pins) != 6:
+              sys.exit(f"expected 6 pinned Python builds, found {len(pins)}")
+          # Release-asset URLs embed the tag and archive name after
+          # .../download/, so split the URL instead of matching a host pattern.
+          sums_by_tag = {}
+          for url, sha in pins:
+              parts = url.split("/download/")
+              if len(parts) != 2:
+                  sys.exit(f"unexpected pinned url: {url}")
+              tag, name = parts[1].split("/", 1)
+              if not tag or not name.endswith(".tar.gz"):
+                  sys.exit(f"unexpected pinned url: {url}")
+              if tag not in sums_by_tag:
+                  sums_by_tag[tag] = subprocess.run(
+                      ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3", "--max-time", "60",
+                       f"https://github.com/astral-sh/python-build-standalone/releases/download/{tag}/SHA256SUMS"],
+                      check=True, capture_output=True, text=True).stdout
+              official = [l.split()[0] for l in sums_by_tag[tag].splitlines() if l.split()[1:] == [name]]
+              if len(official) != 1:
+                  sys.exit(f"{name} not listed exactly once in SHA256SUMS")
+              if official[0] != sha:
+                  sys.exit(f"SHA-256 mismatch for {name}: manifest {sha}, astral-sh {official[0]}")
+              print(f"ok {name} {sha}")
+          PY
       - run: cargo build --locked --release
       - name: Verify Windows runtime and administrator manifest
         if: runner.os == 'Windows'
