@@ -1,5 +1,5 @@
-//! Provisions the pinned private Node runtime: download, verify, validate,
-//! and atomically install under `runtimes/node/<version>/<target>/`.
+//! Provisions the pinned private Node and Python runtimes: download, verify,
+//! validate, and atomically install under `runtimes/<node|python>/<version>/<target>/`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,13 +8,19 @@ use std::sync::atomic::AtomicBool;
 
 use super::archive;
 use super::fetch::{Fetch, Fetched};
-use super::manifest::{self, NodeBuild, Target};
+use super::manifest::{self, NodeBuild, PythonBuild, Target};
 
 /// The Node executable's file name on the host (`node.exe` on Windows).
 #[cfg(windows)]
 const NODE_EXE: &str = "node.exe";
 #[cfg(not(windows))]
 const NODE_EXE: &str = "node";
+
+/// The Python executable's file name on the host (`python.exe` on Windows).
+#[cfg(windows)]
+const PYTHON_EXE: &str = "python.exe";
+#[cfg(not(windows))]
+const PYTHON_EXE: &str = "python";
 
 /// Short slug naming the OS/arch pair inside the runtime path.
 fn target_slug(target: Target) -> String {
@@ -26,6 +32,15 @@ fn final_dir(data_dir: &Path, build: &NodeBuild, target: Target) -> PathBuf {
     data_dir
         .join("runtimes")
         .join("node")
+        .join(build.version)
+        .join(target_slug(target))
+}
+
+/// The final install directory for a given Python build and target.
+fn final_python_dir(data_dir: &Path, build: &PythonBuild, target: Target) -> PathBuf {
+    data_dir
+        .join("runtimes")
+        .join("python")
         .join(build.version)
         .join(target_slug(target))
 }
@@ -199,6 +214,122 @@ fn validate_node(bin_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Ensure the pinned Python runtime for `target` is installed, returning its
+/// `bin` directory (the extracted `bin_subdir`). Reuses an existing validated
+/// copy, otherwise downloads, verifies the SHA-256, extracts, validates
+/// `python --version` and atomically installs it. Leaves no partial install on
+/// any failure.
+#[cfg_attr(not(test), expect(dead_code))] // consumed by a later stage-3 task
+pub fn ensure_python(
+    data_dir: &Path,
+    target: Target,
+    fetch: &dyn Fetch,
+    stop: &Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    let build = manifest::python_build(target)
+        .ok_or_else(|| format!("no pinned Python build for {}", target_slug(target)))?;
+    install_python(data_dir, target, build, fetch, stop)
+}
+
+/// Core of [`ensure_python`], parameterised by the exact [`PythonBuild`] so
+/// tests can drive it with a fake archive whose checksum they control.
+fn install_python(
+    data_dir: &Path,
+    target: Target,
+    build: &PythonBuild,
+    fetch: &dyn Fetch,
+    stop: &Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    let dest = final_python_dir(data_dir, build, target);
+    let bin_dir = dest.join(build.bin_subdir);
+    // Fast path: a completed install is always whole (it is renamed into place
+    // atomically), so the python binary being present means it is ready.
+    if bin_dir.join(PYTHON_EXE).exists() {
+        return Ok(bin_dir);
+    }
+
+    let python_root = data_dir.join("runtimes").join("python");
+    std::fs::create_dir_all(&python_root).map_err(|e| e.to_string())?;
+    let lock_path = python_root.join(format!("{}-{}.lock", build.version, target_slug(target)));
+
+    with_runtime_lock(&lock_path, || {
+        // Another installer may have finished while we waited for the lock.
+        if bin_dir.join(PYTHON_EXE).exists() {
+            return Ok(bin_dir.clone());
+        }
+
+        let bytes = match fetch.get(build.url, None, stop)? {
+            Fetched::Body { bytes, .. } => bytes,
+            Fetched::NotModified => {
+                return Err(format!("unexpected 304 for {}", build.url));
+            }
+        };
+        let digest = manifest::sha256_hex(&bytes);
+        if !digest.eq_ignore_ascii_case(build.sha256) {
+            return Err(format!(
+                "checksum mismatch for {}: expected {}, got {digest}",
+                build.url, build.sha256
+            ));
+        }
+
+        // Extract into a fresh temp dir, validate, then rename into place so a
+        // crash mid-install never leaves a half-written runtime behind.
+        let temp = python_root.join(format!(
+            ".tmp-{}-{}-{}",
+            build.version,
+            target_slug(target),
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp);
+
+        // Every pinned Python build ships as a `.tar.gz`, but the archive
+        // format selection mirrors `install_node` for symmetry.
+        let extract: fn(&[u8], &Path) -> Result<(), String> = if build.url.ends_with(".zip") {
+            archive::extract_zip
+        } else {
+            archive::extract_tar_gz
+        };
+        let result = (|| -> Result<(), String> {
+            extract(&bytes, &temp)?;
+            validate_python(&temp.join(build.bin_subdir))?;
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::rename(&temp, &dest)
+                .map_err(|e| format!("cannot install runtime into {}: {e}", dest.display()))
+        })();
+
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&temp);
+            // `dest` is only created by the atomic rename, so a failure before
+            // it cannot leave a partial install there.
+            return result.map(|_| bin_dir.clone());
+        }
+        Ok(bin_dir.clone())
+    })
+}
+
+/// Validate a freshly extracted Python runtime by running its `python --version`.
+fn validate_python(bin_dir: &Path) -> Result<(), String> {
+    let python = bin_dir.join(PYTHON_EXE);
+    let mut cmd = Command::new(&python);
+    cmd.arg("--version");
+    no_window(&mut cmd);
+    let output = cmd
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", python.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "python --version failed with status {}",
+            output.status
+        ));
+    }
+    if output.stdout.is_empty() {
+        return Err("python --version printed nothing".to_string());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,6 +402,21 @@ mod tests {
         gz.finish().unwrap()
     }
 
+    fn fake_python_targz(bin_subdir: &str) -> Vec<u8> {
+        let script = b"#!/bin/sh\necho 3.12.16\n";
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(script.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        tar.append_data(&mut header, format!("{bin_subdir}/python"), &script[..])
+            .unwrap();
+        let tar_bytes = tar.into_inner().unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&tar_bytes).unwrap();
+        gz.finish().unwrap()
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!(
             "wnx-runtime-{name}-{}-{:p}",
@@ -293,6 +439,15 @@ mod tests {
             url: "test://node.tar.gz",
             sha256,
             bin_subdir: "fakenode/bin",
+        }
+    }
+
+    fn fake_python_build(sha256: &'static str) -> PythonBuild {
+        PythonBuild {
+            version: "3.12.16+20261110-fake",
+            url: "test://python.tar.gz",
+            sha256,
+            bin_subdir: "fakepython/bin",
         }
     }
 
@@ -346,6 +501,73 @@ mod tests {
         let fetch = FakeFetch::new(HashMap::new());
         assert!(install_node(&data, TARGET, &build, &fetch, &no_stop()).is_err());
         assert!(!final_dir(&data, &build, TARGET).exists());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn ensure_python_reports_an_unpinned_target() {
+        let data = scratch("py-unpinned");
+        let target = Target {
+            os: "plan9",
+            arch: "x86_64",
+        };
+        let err =
+            ensure_python(&data, target, &FakeFetch::new(HashMap::new()), &no_stop()).unwrap_err();
+        assert!(err.contains("no pinned Python build"), "{err}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    // Installing runs the extracted `python --version` to validate the runtime;
+    // the fake archive carries a `#!/bin/sh` stub, so this exercise is Unix-only.
+    #[cfg(unix)]
+    #[test]
+    fn installs_python_once_then_reuses_without_redownloading() {
+        let data = scratch("py-reuse");
+        let archive = fake_python_targz("fakepython/bin");
+        let sha: &'static str = Box::leak(manifest::sha256_hex(&archive).into_boxed_str());
+        let build = fake_python_build(sha);
+        let mut routes = HashMap::new();
+        routes.insert(build.url.to_string(), archive);
+        let fetch = FakeFetch::new(routes);
+
+        let first = install_python(&data, TARGET, &build, &fetch, &no_stop()).unwrap();
+        assert!(first.join("python").exists());
+        assert_eq!(fetch.call_count(), 1);
+
+        let second = install_python(&data, TARGET, &build, &fetch, &no_stop()).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(fetch.call_count(), 1, "second call must not re-download");
+
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_python_checksum_mismatch_leaves_no_partial_install() {
+        let data = scratch("py-badsha");
+        let archive = fake_python_targz("fakepython/bin");
+        let build =
+            fake_python_build("0000000000000000000000000000000000000000000000000000000000000000");
+        let mut routes = HashMap::new();
+        routes.insert(build.url.to_string(), archive);
+        let fetch = FakeFetch::new(routes);
+
+        let err = install_python(&data, TARGET, &build, &fetch, &no_stop()).unwrap_err();
+        assert!(err.contains("checksum mismatch"), "{err}");
+        let dest = final_python_dir(&data, &build, TARGET);
+        assert!(!dest.exists(), "a partial install was left at {dest:?}");
+
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_missing_python_route_fails_cleanly() {
+        let data = scratch("py-noroute");
+        let archive = fake_python_targz("fakepython/bin");
+        let sha: &'static str = Box::leak(manifest::sha256_hex(&archive).into_boxed_str());
+        let build = fake_python_build(sha);
+        let fetch = FakeFetch::new(HashMap::new());
+        assert!(install_python(&data, TARGET, &build, &fetch, &no_stop()).is_err());
+        assert!(!final_python_dir(&data, &build, TARGET).exists());
         let _ = std::fs::remove_dir_all(&data);
     }
 }

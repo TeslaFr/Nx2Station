@@ -64,7 +64,6 @@ const NODE_WINDOWS_ARM64: NodeBuild = NodeBuild {
 };
 
 /// One pinned, checksummed Python archive (python-build-standalone cpython).
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 pub struct PythonBuild {
     pub version: &'static str,
@@ -74,12 +73,10 @@ pub struct PythonBuild {
     pub bin_subdir: &'static str,
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 const PYTHON_VERSION: &str = "3.12.16+20261110";
 
 // The Python interpreter sits in `python/bin` on Unix; the Windows archive
 // places `python.exe` at the `python/` root, so `bin_subdir` is just `python`.
-#[cfg_attr(not(test), expect(dead_code))]
 const PYTHON_LINUX_X64: PythonBuild = PythonBuild {
     version: PYTHON_VERSION,
     url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-x86_64-unknown-linux-gnu-install_only.tar.gz",
@@ -87,7 +84,6 @@ const PYTHON_LINUX_X64: PythonBuild = PythonBuild {
     bin_subdir: "python/bin",
 };
 
-#[cfg_attr(not(test), expect(dead_code))]
 const PYTHON_LINUX_ARM64: PythonBuild = PythonBuild {
     version: PYTHON_VERSION,
     url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-aarch64-unknown-linux-gnu-install_only.tar.gz",
@@ -95,7 +91,6 @@ const PYTHON_LINUX_ARM64: PythonBuild = PythonBuild {
     bin_subdir: "python/bin",
 };
 
-#[cfg_attr(not(test), expect(dead_code))]
 const PYTHON_MACOS_X64: PythonBuild = PythonBuild {
     version: PYTHON_VERSION,
     url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-x86_64-apple-darwin-install_only.tar.gz",
@@ -103,7 +98,6 @@ const PYTHON_MACOS_X64: PythonBuild = PythonBuild {
     bin_subdir: "python/bin",
 };
 
-#[cfg_attr(not(test), expect(dead_code))]
 const PYTHON_MACOS_ARM64: PythonBuild = PythonBuild {
     version: PYTHON_VERSION,
     url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-aarch64-apple-darwin-install_only.tar.gz",
@@ -111,7 +105,6 @@ const PYTHON_MACOS_ARM64: PythonBuild = PythonBuild {
     bin_subdir: "python/bin",
 };
 
-#[cfg_attr(not(test), expect(dead_code))]
 const PYTHON_WINDOWS_X64: PythonBuild = PythonBuild {
     version: PYTHON_VERSION,
     url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-x86_64-pc-windows-msvc-install_only.tar.gz",
@@ -119,7 +112,6 @@ const PYTHON_WINDOWS_X64: PythonBuild = PythonBuild {
     bin_subdir: "python",
 };
 
-#[cfg_attr(not(test), expect(dead_code))]
 const PYTHON_WINDOWS_ARM64: PythonBuild = PythonBuild {
     version: PYTHON_VERSION,
     url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16+20261110-aarch64-pc-windows-msvc-install_only.tar.gz",
@@ -170,7 +162,6 @@ pub fn satisfies(installed_major: u32, minimum: Option<u32>) -> bool {
 }
 
 /// The pinned Python build for `target`, if any.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn python_build(target: Target) -> Option<&'static PythonBuild> {
     match (target.os, target.arch) {
         ("linux", "x86_64") => Some(&PYTHON_LINUX_X64),
