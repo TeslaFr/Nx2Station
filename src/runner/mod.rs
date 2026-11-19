@@ -337,16 +337,103 @@ fn resolve_node(
     }
 }
 
+/// Provision the pinned private Python build for `minimum`, returning the
+/// interpreter venvs are created with and its bin dir. Shared by
+/// `resolve_python`'s private branch and the chain's venv fallback, so the
+/// pinned build's minimum check exists in exactly one place: the run is
+/// refused, with nothing downloaded, when the pinned build is too old.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn private_python(
+    minimum: (u32, u32),
+    data_dir: &Path,
+    fetch: &dyn Fetch,
+    stop: &Arc<AtomicBool>,
+    console: &Console,
+) -> Result<(venv::Interpreter, PathBuf), String> {
+    let target = manifest::current_target().ok_or("no pinned Python build for this platform")?;
+    let build = manifest::python_build(target).ok_or("no pinned Python build for this platform")?;
+    let pinned = python_version_tuple(build.version)
+        .ok_or_else(|| format!("cannot parse bundled Python version {}", build.version))?;
+    if !manifest::satisfies_python(pinned, Some(minimum)) {
+        return Err(format!(
+            "script needs Python >= {}.{}, but the bundled runtime is {}",
+            minimum.0, minimum.1, build.version
+        ));
+    }
+    if stopped(stop) {
+        return Err("stopped".to_string());
+    }
+    // The status line shows the plain version; the interpreter label keeps
+    // the full pinned one, so two builds of the same X.Y never share a venv.
+    let display = build.version.split('+').next().unwrap_or(build.version);
+    console.push(
+        Stream::Status,
+        format!("Python prive {display} / Private Python {display}"),
+    );
+    let bin = runtime::ensure_python(data_dir, target, fetch, stop)?;
+    Ok((
+        venv::Interpreter {
+            label: format!("private:{}", build.version),
+            exe: bin.join(runtime::PYTHON_EXE).into_os_string(),
+        },
+        bin,
+    ))
+}
+
+/// Resolve the Python runtime for a script that declares `minimum`.
+/// Returns the interpreter the venv is created with, plus the private bin
+/// dir to prepend to PATH when the private runtime is used, or `None` when
+/// a compatible, pip-capable system Python is reused (it is already on
+/// PATH). The chosen runtime is logged to the console. Only the private
+/// branch downloads.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn resolve_python(
+    minimum: (u32, u32),
+    force_standalone: bool,
+    system: &dyn SystemPython,
+    data_dir: &Path,
+    fetch: &dyn Fetch,
+    stop: &Arc<AtomicBool>,
+    console: &Console,
+) -> Result<(venv::Interpreter, Option<PathBuf>), String> {
+    let choice = choose_python(
+        Some(minimum),
+        force_standalone,
+        system.version(),
+        system.has_pip(),
+    );
+    match choice {
+        PythonChoice::System((major, minor)) => {
+            console.push(
+                Stream::Status,
+                format!("Python systeme {major}.{minor} / System Python {major}.{minor}"),
+            );
+            // The probe answered for this candidate moments ago; if it
+            // stopped answering in between, fail rather than guess a name.
+            let program = system
+                .program()
+                .ok_or_else(|| "no usable system Python program".to_string())?;
+            Ok((
+                venv::Interpreter {
+                    label: format!("system:{major}.{minor}"),
+                    exe: program.into(),
+                },
+                None,
+            ))
+        }
+        PythonChoice::Private => {
+            let (interpreter, bin) = private_python(minimum, data_dir, fetch, stop, console)?;
+            Ok((interpreter, Some(bin)))
+        }
+    }
+}
+
 /// Parse the (major, minor) version out of a `Python X.Y.Z` version-banner
 /// line. The prefix is matched case-insensitively and the first two dotted
 /// numbers are taken (`Python 3` parses as `(3, 0)`). Returns `None` when the
 /// text does not look like a Python version banner. Only used by the Python
 /// provisioning path, on the platforms the runner supports.
-///
-/// Consumed by the run chain in a later task; silenced until then, like the
-/// other not-yet-wired Python items.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-#[cfg_attr(not(test), expect(dead_code))]
 fn python_version(text: &str) -> Option<(u32, u32)> {
     let rest = text.trim().to_ascii_lowercase();
     let rest = rest.strip_prefix("python")?.trim_start();
@@ -359,9 +446,22 @@ fn python_version(text: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
+/// Parse the (major, minor) version out of a pinned Python build version
+/// string, e.g. `3.12.16+20261110` -> `(3, 12)`. The build metadata after
+/// `+` is ignored, so a plain `3.12.16` parses the same way. Returns `None`
+/// when the text does not start with two dotted numbers. Only used by the
+/// Python provisioning path, on the platforms the runner supports.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn python_version_tuple(version: &str) -> Option<(u32, u32)> {
+    let base = version.split('+').next()?;
+    let mut numbers = base.split('.');
+    let major = numbers.next()?.parse().ok()?;
+    let minor = numbers.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
 /// Which Python runtime a run should use.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PythonChoice {
     /// Reuse the system Python already on PATH; the value is its
@@ -374,11 +474,7 @@ enum PythonChoice {
 
 /// A probe for a system Python, behind a trait so tests never depend on a
 /// real Python being installed.
-///
-/// Consumed by the run chain in a later task; silenced until then, like the
-/// other not-yet-wired Python items.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-#[expect(dead_code)]
 pub trait SystemPython {
     /// The (major, minor) version of the system Python, or `None` when it is
     /// absent or its version cannot be parsed.
@@ -391,13 +487,15 @@ pub trait SystemPython {
     fn program(&self) -> Option<String>;
 }
 
-/// The real probe: runs `python3 --version` then `python --version` on Unix,
-/// `python --version` on Windows, plus `-m pip --version` for pip.
-///
-/// Exercised only by the `#[ignore]` test of a later task; silenced until
-/// then, like the other not-yet-wired Python items.
+/// The real probe: resolves ONE pip-capable system interpreter and reports
+/// on it, so `version`, `has_pip` and `program` can never disagree about
+/// which interpreter answered. On Unix `python3` is tried first, falling
+/// back to `python`; on Windows there is only `python`. A candidate counts
+/// only when its `--version` AND `-m pip --version` both succeed, so a
+/// venv is only ever attempted with a pip-capable interpreter; a host
+/// without any such candidate reports no version and no pip, which routes
+/// the run to the private build.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-#[expect(dead_code)]
 struct HostPython;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -405,7 +503,6 @@ impl HostPython {
     /// The candidate interpreter names, in probe order. On Windows there is
     /// only `python` (no `python3.exe` shim on a stock install); on Unix
     /// `python3` is preferred, falling back to `python`.
-    #[expect(dead_code)]
     fn candidates() -> &'static [&'static str] {
         if cfg!(windows) {
             &["python"]
@@ -413,35 +510,33 @@ impl HostPython {
             &["python3", "python"]
         }
     }
+
+    /// The first candidate whose `--version` and `-m pip --version` both
+    /// answer successfully: the single interpreter every probe reports on.
+    fn pip_capable() -> Option<&'static str> {
+        Self::candidates().iter().copied().find(|program| {
+            probe_tool(program, &["--version"]).is_some_and(|o| o.status.success())
+                && probe_tool(program, &["-m", "pip", "--version"])
+                    .is_some_and(|o| o.status.success())
+        })
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl SystemPython for HostPython {
     fn version(&self) -> Option<(u32, u32)> {
-        Self::candidates().iter().find_map(|program| {
-            let output = probe_tool(program, &["--version"])?;
-            if !output.status.success() {
-                return None;
-            }
-            python_version(String::from_utf8_lossy(&output.stdout).trim())
-        })
+        let program = Self::pip_capable()?;
+        let output = probe_tool(program, &["--version"])?;
+        if !output.status.success() {
+            return None;
+        }
+        python_version(String::from_utf8_lossy(&output.stdout).trim())
     }
     fn has_pip(&self) -> bool {
-        Self::candidates().iter().any(|program| {
-            probe_tool(program, &["-m", "pip", "--version"])
-                .map(|o| o.status.success())
-                .unwrap_or(false)
-        })
+        Self::pip_capable().is_some()
     }
     fn program(&self) -> Option<String> {
-        Self::candidates()
-            .iter()
-            .find(|program| {
-                probe_tool(program, &["--version"])
-                    .map(|o| o.status.success())
-                    .unwrap_or(false)
-            })
-            .map(|program| program.to_string())
+        Self::pip_capable().map(str::to_string)
     }
 }
 
@@ -452,7 +547,6 @@ impl SystemPython for HostPython {
 /// `force_standalone` is off, the Python is present and new enough, and pip
 /// works too; otherwise the private runtime is chosen.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-#[cfg_attr(not(test), expect(dead_code))]
 fn choose_python(
     minimum: Option<(u32, u32)>,
     force_standalone: bool,
@@ -502,6 +596,7 @@ fn run_chain(
             console,
             update,
             force_standalone,
+            &HostPython,
         )
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -535,6 +630,7 @@ fn run_chain_supported(
     console: &Console,
     update: bool,
     force_standalone: bool,
+    system_python: &dyn SystemPython,
 ) -> Result<i32, String> {
     // 1. Node runtime, only when the script asks for it. Either reuse a
     // compatible system Node (nothing prepended; it is already on PATH) or
@@ -556,6 +652,32 @@ fn run_chain_supported(
         return Err("stopped".to_string());
     }
 
+    // 1b. Python runtime, only when the script asks for it. Either a
+    // compatible, pip-capable system Python is reused (nothing prepended;
+    // the venv below is created from it) or the private one is provisioned
+    // and its bin dir is returned for PATH. Resolving before the project
+    // means a refusal costs no download at all. The minimum travels with
+    // the result: the venv fallback below re-checks it against the private
+    // build.
+    let python = match script.deps.python {
+        Some(minimum) => {
+            let (interpreter, bin) = resolve_python(
+                minimum,
+                force_standalone,
+                system_python,
+                data_dir,
+                fetch,
+                stop,
+                console,
+            )?;
+            Some((interpreter, bin, minimum))
+        }
+        None => None,
+    };
+    if stopped(stop) {
+        return Err("stopped".to_string());
+    }
+
     // 2. Project tree.
     console.push(Stream::Status, "provisioning project");
     let project_dir = project::ensure(data_dir, &script.id, &script.source, fetch, stop, update)?;
@@ -563,11 +685,52 @@ fn run_chain_supported(
         return Err("stopped".to_string());
     }
 
-    // 3. Phases. The provisioned Node bin dir is prepended to PATH when the
-    // script declared `node:`; a runtime-less script gets NO provisioned
-    // runtime and no PATH changes, only the project dir as its working dir.
-    // Later stages prepend more private dirs here (Python, venv).
-    let extra_paths: Vec<PathBuf> = node_bin.iter().cloned().collect();
+    // 2b. The per-project venv, from the resolved interpreter: created
+    // fresh (or reused when a previous run used the same one). A system
+    // interpreter whose creation fails (Debian's python3 without the
+    // python3-venv package, for example) falls back to the private build,
+    // which re-checks the minimum; a private interpreter's failure is the
+    // run's error.
+    let mut python_bin: Option<PathBuf> = None;
+    let mut venv_bin: Option<PathBuf> = None;
+    if let Some((interpreter, bin, minimum)) = python {
+        python_bin = bin.clone();
+        let created = match venv::ensure_venv(data_dir, &script.id, &interpreter, stop) {
+            Ok(created) => created,
+            Err(error) => match bin {
+                // The private build itself could not create the venv: no
+                // further fallback.
+                Some(_) => return Err(error),
+                // The system one could not: provision the private build and
+                // create the venv with it instead.
+                None => {
+                    console.push(
+                        Stream::Status,
+                        "Python systeme inapte au venv, repli sur le runtime prive / System Python cannot create a venv, falling back",
+                    );
+                    let (private_interpreter, private_bin) =
+                        private_python(minimum, data_dir, fetch, stop, console)?;
+                    python_bin = Some(private_bin);
+                    venv::ensure_venv(data_dir, &script.id, &private_interpreter, stop)?
+                }
+            },
+        };
+        venv_bin = Some(created);
+    }
+    if stopped(stop) {
+        return Err("stopped".to_string());
+    }
+
+    // 3. Phases. Each phase's PATH starts with the venv bin (when a Python
+    // was resolved), then the private Python bin and the private Node bin
+    // (whichever were provisioned). A runtime-less script gets NO
+    // provisioned runtime and no PATH changes, only the project dir as
+    // its working dir.
+    let extra_paths: Vec<PathBuf> = venv_bin
+        .into_iter()
+        .chain(python_bin)
+        .chain(node_bin)
+        .collect();
     let mut last = 0;
     for (label, steps) in [
         ("pre", &script.pre),
@@ -715,6 +878,15 @@ mod python_choice_tests {
             choose_python(Some((3, 10)), true, Some((3, 11)), true),
             PythonChoice::Private
         );
+    }
+
+    #[test]
+    fn python_version_tuple_parses_pinned_and_plain_versions() {
+        // The pinned build version carries a +date suffix; the plain
+        // release form must parse the same way.
+        assert_eq!(python_version_tuple("3.12.16+20261110"), Some((3, 12)));
+        assert_eq!(python_version_tuple("3.12.16"), Some((3, 12)));
+        assert_eq!(python_version_tuple("junk"), None);
     }
 }
 
@@ -1297,6 +1469,411 @@ mod tests {
         let result = resolve_node(20, false, &system, &data, &fetch, &no_stop(), &console);
         assert!(result.is_err(), "fallback must reach the download path");
         assert_eq!(fetch.count(), 1, "fallback must fetch the private runtime");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// A system Python probe with scripted answers, so the chain's Python
+    /// resolution can be driven without a real interpreter on the host.
+    struct FakeSystemPython {
+        version: Option<(u32, u32)>,
+        has_pip: bool,
+        program: Option<String>,
+    }
+
+    impl SystemPython for FakeSystemPython {
+        fn version(&self) -> Option<(u32, u32)> {
+            self.version
+        }
+        fn has_pip(&self) -> bool {
+            self.has_pip
+        }
+        fn program(&self) -> Option<String> {
+            self.program.clone()
+        }
+    }
+
+    /// Prove the stub is executable before the assertions run. The first
+    /// exec of a freshly written script can transiently fail with ETXTBSY
+    /// (a kernel write-count race under parallel fork/exec, reproduced
+    /// under the parallel test threads), so retry briefly instead of
+    /// letting a rare race flake the suite.
+    fn warm_up(stub: &Path) {
+        for _ in 0..5 {
+            if std::process::Command::new(stub)
+                .arg("-m")
+                .arg("nx2-warmup")
+                .output()
+                .is_ok()
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the stub at {} never became executable", stub.display());
+    }
+
+    fn make_executable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+
+    /// Write a "smart" python stub at `path`, the venv tests' technique at
+    /// chain level. Given `-m venv <dir>` it creates `<dir>/bin/python` as
+    /// a copy of itself (warmed up against the ETXTBSY exec race); `-m pip
+    /// --version` answers with a version line; `-m nx2-path` prints the
+    /// caller's PATH so a phase can prove the order the chain prepended;
+    /// `--version` prints a banner; any other call reports the copy that
+    /// ran plus its argv.
+    fn write_python_stub(path: &Path) {
+        let script = [
+            "#!/bin/sh",
+            "if [ \"$1\" = -m ] && [ \"$2\" = venv ]; then",
+            "  mkdir -p \"$3/bin\"",
+            "  cp \"$0\" \"$3/bin/python\"",
+            "  chmod +x \"$3/bin/python\"",
+            "  # Warm up the fresh copy: its first exec can transiently fail",
+            "  # with ETXTBSY under parallel fork/exec load (126 = cannot exec).",
+            "  i=0",
+            "  while [ \"$i\" -lt 5 ]; do",
+            "    \"$3/bin/python\" -m nx2-warmup 2>/dev/null",
+            "    if [ \"$?\" -ne 126 ]; then",
+            "      break",
+            "    fi",
+            "    sleep 0.01",
+            "    i=$((i + 1))",
+            "  done",
+            "  exit 0",
+            "fi",
+            "if [ \"$1\" = -m ] && [ \"$2\" = pip ]; then",
+            "  echo 'pip 24.0 (python 3.11)'",
+            "  exit 0",
+            "fi",
+            "if [ \"$1\" = -m ] && [ \"$2\" = ensurepip ]; then",
+            "  exit 0",
+            "fi",
+            "if [ \"$1\" = -m ] && [ \"$2\" = nx2-path ]; then",
+            "  echo \"$PATH\"",
+            "  exit 0",
+            "fi",
+            "if [ \"$1\" = --version ]; then",
+            "  echo 'Python 3.12.16'",
+            "  exit 0",
+            "fi",
+            "echo \"$0 $*\"",
+            "exit 0",
+        ]
+        .join("\n");
+        std::fs::write(path, script).unwrap();
+        make_executable(path);
+        warm_up(path);
+    }
+
+    /// Pre-install a fake "private Python" at the exact dir the pinned
+    /// build would occupy, so the chain's provisioning takes its reuse
+    /// fast path and hands out a stub interpreter. `ensure_python` checks
+    /// the pinned SHA-256 of anything it downloads, so a fake archive
+    /// cannot come through the fetch route; placing the stub at the final
+    /// install dir gives the same outcome with no network at all.
+    fn seed_private_python(data: &Path) -> PathBuf {
+        let target = manifest::current_target().expect("supported host");
+        let build = manifest::python_build(target).expect("pinned python build");
+        let bin = data
+            .join("runtimes")
+            .join("python")
+            .join(build.version)
+            .join(format!("{}-{}", target.os, target.arch))
+            .join(build.bin_subdir);
+        std::fs::create_dir_all(&bin).unwrap();
+        write_python_stub(&bin.join("python"));
+        bin
+    }
+
+    /// The node twin of `seed_private_python`: a stub `node` printing a
+    /// version, at the exact dir the pinned build would occupy.
+    fn seed_private_node(data: &Path) -> PathBuf {
+        let target = manifest::current_target().expect("supported host");
+        let build = manifest::node_build(target).expect("pinned node build");
+        let bin = data
+            .join("runtimes")
+            .join("node")
+            .join(build.version)
+            .join(format!("{}-{}", target.os, target.arch))
+            .join(build.bin_subdir);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("node"), b"#!/bin/sh\necho v99.99.0-nx2\n").unwrap();
+        make_executable(&bin.join("node"));
+        warm_up(&bin.join("node"));
+        bin
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_python_script_uses_the_system_python_and_a_fresh_venv() {
+        let data = scratch("chain-py-system");
+        let console = Console::default();
+        // The "system python" is a stub script: the chain creates the venv
+        // with it, and the exec phase then resolves `python` inside that
+        // venv.
+        let system_stub = data.join("system-python");
+        write_python_stub(&system_stub);
+        let system = FakeSystemPython {
+            version: Some((3, 11)),
+            has_pip: true,
+            program: Some(system_stub.display().to_string()),
+        };
+        let mut s = script(&[], &["python {IP}"], &[]);
+        s.deps.python = Some((3, 10));
+
+        let code = run_chain_supported(
+            &s,
+            Ipv4Addr::LOCALHOST,
+            &data,
+            &fetch(),
+            &no_stop(),
+            &console,
+            false,
+            false,
+            &system,
+        )
+        .unwrap();
+
+        assert_eq!(code, 0);
+        let lines = console.snapshot();
+        assert!(
+            lines.iter().any(|l| l.stream == Stream::Status
+                && l.text == "Python systeme 3.11 / System Python 3.11"),
+            "the chosen system runtime must be logged: {lines:?}"
+        );
+        // The exec phase resolved `python` inside the venv: the stub
+        // reports the copy that ran (the venv python) plus its argv.
+        let venv = venv::venv_dir(&data, &s.id);
+        let venv_python = venv::python_exe(&venv);
+        assert!(
+            lines.iter().any(|l| l.stream == Stream::Out
+                && l.text == format!("{} 127.0.0.1", venv_python.display())),
+            "the exec must run the venv python: {lines:?}"
+        );
+        // No private download happened.
+        assert!(
+            !data.join("runtimes").join("python").exists(),
+            "the system path must not provision a private runtime"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_venv_incapable_system_python_falls_back_to_the_private_build() {
+        let data = scratch("chain-py-fallback");
+        let console = Console::default();
+        // The probes answer (3, 11) with pip, but the interpreter they
+        // name does not exist: the venv creation fails and the chain must
+        // fall back to the private build.
+        let system = FakeSystemPython {
+            version: Some((3, 11)),
+            has_pip: true,
+            program: Some("/nonexistent-nx2-python".to_string()),
+        };
+        seed_private_python(&data);
+        let mut s = script(&[], &["python {IP}"], &[]);
+        s.deps.python = Some((3, 10));
+
+        let code = run_chain_supported(
+            &s,
+            Ipv4Addr::LOCALHOST,
+            &data,
+            &fetch(),
+            &no_stop(),
+            &console,
+            false,
+            false,
+            &system,
+        )
+        .unwrap();
+
+        assert_eq!(code, 0);
+        let lines = console.snapshot();
+        assert!(
+            lines.iter().any(|l| l.stream == Stream::Status
+                && l.text == "Python systeme inapte au venv, repli sur le runtime prive / System Python cannot create a venv, falling back"),
+            "the fallback must be logged: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.stream == Stream::Status
+                && l.text == "Python prive 3.12.16 / Private Python 3.12.16"),
+            "the private runtime must be logged: {lines:?}"
+        );
+        // The venv marker names the private interpreter (the file name is
+        // venv's documented on-disk contract).
+        let venv = venv::venv_dir(&data, &s.id);
+        let marker = std::fs::read_to_string(venv.join(".nx2-interpreter")).unwrap();
+        assert_eq!(marker.trim(), "private:3.12.16+20261110");
+        // The phase ran through the venv the private build created.
+        let venv_python = venv::python_exe(&venv);
+        assert!(
+            lines.iter().any(|l| l.stream == Stream::Out
+                && l.text == format!("{} 127.0.0.1", venv_python.display())),
+            "the exec must run the venv python: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_python_minimum_above_the_pinned_build_is_refused() {
+        let data = scratch("chain-py-refused");
+        let console = Console::default();
+        let system = FakeSystemPython {
+            version: None,
+            has_pip: false,
+            program: None,
+        };
+        let fetch = CountingFetch::default();
+        let mut s = script(&[], &["python {IP}"], &[]);
+        s.deps.python = Some((4, 0));
+
+        let err = run_chain_supported(
+            &s,
+            Ipv4Addr::LOCALHOST,
+            &data,
+            &fetch,
+            &no_stop(),
+            &console,
+            false,
+            false,
+            &system,
+        )
+        .unwrap_err();
+
+        assert!(
+            err.contains("needs Python >= 4.0"),
+            "the refusal must name the minimum: {err}"
+        );
+        assert_eq!(fetch.count(), 0, "the refusal must download nothing");
+        assert!(
+            !venv::venv_dir(&data, &s.id).exists(),
+            "the refusal must not leave a venv"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_node_and_python_script_runs_with_both_runtimes() {
+        let data = scratch("chain-both");
+        let console = Console::default();
+        // force_standalone pins both resolutions to the private builds,
+        // so the host's real node/python cannot influence the outcome.
+        let python_bin = seed_private_python(&data);
+        let node_bin = seed_private_node(&data);
+        let system = FakeSystemPython {
+            version: None,
+            has_pip: false,
+            program: None,
+        };
+        let mut s = script(&[], &["python -m nx2-path", "node --version"], &[]);
+        s.deps.node = Some(20);
+        s.deps.python = Some((3, 10));
+
+        let code = run_chain_supported(
+            &s,
+            Ipv4Addr::LOCALHOST,
+            &data,
+            &fetch(),
+            &no_stop(),
+            &console,
+            false,
+            true,
+            &system,
+        )
+        .unwrap();
+
+        assert_eq!(code, 0);
+        let lines = console.snapshot();
+        // The phase PATH carried the venv bin, then the private Python
+        // bin, then the private Node bin, in that order.
+        let venv = venv::venv_dir(&data, &s.id);
+        let venv_s = venv::bin_dir(&venv).display().to_string();
+        let python_s = python_bin.display().to_string();
+        let node_s = node_bin.display().to_string();
+        let path_line = lines
+            .iter()
+            .find(|l| l.stream == Stream::Out && l.text.contains(&venv_s))
+            .expect("the stub python must print the phase PATH");
+        let venv_pos = path_line.text.find(&venv_s).unwrap();
+        let python_pos = path_line
+            .text
+            .find(&python_s)
+            .expect("the private python bin must be on PATH");
+        let node_pos = path_line
+            .text
+            .find(&node_s)
+            .expect("the private node bin must be on PATH");
+        assert_eq!(venv_pos, 0, "the venv bin must be first on PATH");
+        assert!(
+            venv_pos < python_pos && python_pos < node_pos,
+            "PATH order must be venv, then python, then node: {}",
+            path_line.text
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.stream == Stream::Out && l.text == "v99.99.0-nx2"),
+            "the exec must run the provisioned node: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Real end-to-end against the network: downloads the pinned astral
+    /// build, provisions it, creates a real venv from it and proves pip
+    /// answers inside. The extracted tree is large, so the data dir is
+    /// cleaned up afterwards. Run once per platform with
+    /// `cargo test --locked --bin nx2-station -- --ignored a_real_astral`.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn a_real_astral_build_downloads_provisions_and_venvs() {
+        use fetch::HttpClient;
+        let data = scratch("real-astral");
+        let target = manifest::current_target().expect("supported host");
+        let build = manifest::python_build(target).expect("pinned build");
+        let stop = no_stop();
+
+        let bin = runtime::ensure_python(&data, target, &HttpClient::new(), &stop)
+            .expect("the pinned astral build must download and install");
+
+        // The provisioned interpreter answers --version.
+        let version = std::process::Command::new(bin.join("python"))
+            .arg("--version")
+            .output()
+            .expect("the provisioned python must run");
+        assert!(
+            version.status.success(),
+            "python --version failed: {}",
+            String::from_utf8_lossy(&version.stderr)
+        );
+
+        // A real venv from the private build, with pip inside it.
+        let interpreter = venv::Interpreter {
+            label: format!("private:{}", build.version),
+            exe: bin.join("python").into_os_string(),
+        };
+        let venv_bin = venv::ensure_venv(&data, "realscript", &interpreter, &stop)
+            .expect("the private build must create a venv");
+        let venv = venv::venv_dir(&data, "realscript");
+        assert_eq!(venv_bin, venv::bin_dir(&venv));
+        let probe = std::process::Command::new(venv::python_exe(&venv))
+            .args(["-m", "pip", "--version"])
+            .output()
+            .expect("the venv python must run");
+        assert!(
+            probe.status.success(),
+            "the venv's pip must answer: {}",
+            String::from_utf8_lossy(&probe.stderr)
+        );
+
         let _ = std::fs::remove_dir_all(&data);
     }
 }

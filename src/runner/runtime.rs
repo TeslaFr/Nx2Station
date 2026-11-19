@@ -18,9 +18,9 @@ const NODE_EXE: &str = "node";
 
 /// The Python executable's file name on the host (`python.exe` on Windows).
 #[cfg(windows)]
-const PYTHON_EXE: &str = "python.exe";
+pub const PYTHON_EXE: &str = "python.exe";
 #[cfg(not(windows))]
-const PYTHON_EXE: &str = "python";
+pub const PYTHON_EXE: &str = "python";
 
 /// Short slug naming the OS/arch pair inside the runtime path.
 fn target_slug(target: Target) -> String {
@@ -219,7 +219,6 @@ fn validate_node(bin_dir: &Path) -> Result<(), String> {
 /// copy, otherwise downloads, verifies the SHA-256, extracts, validates
 /// `python --version` and atomically installs it. Leaves no partial install on
 /// any failure.
-#[cfg_attr(not(test), expect(dead_code))] // consumed by a later stage-3 task
 pub fn ensure_python(
     data_dir: &Path,
     target: Target,

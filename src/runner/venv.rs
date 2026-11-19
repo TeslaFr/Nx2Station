@@ -9,10 +9,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 /// The interpreter a venv is created with.
-///
-/// Consumed by the run chain in a later task; silenced until then, like the
-/// other not-yet-wired Python items.
-#[cfg_attr(not(test), expect(dead_code))]
 pub struct Interpreter {
     /// Identifies the creator in the venv's marker file, e.g. `system:3.11`
     /// or `private:3.12.16+20261110`. A venv is recreated whenever the
@@ -62,10 +58,6 @@ fn marker_path(venv: &Path) -> PathBuf {
 /// `interpreter -m venv`, validated the same way (with one ensurepip repair
 /// when the fresh venv's pip does not answer) and marked. A failed creation
 /// leaves no partial venv behind.
-///
-/// Consumed by the run chain in a later task; silenced until then, like the
-/// other not-yet-wired Python items.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn ensure_venv(
     data_dir: &Path,
     script_id: &str,
