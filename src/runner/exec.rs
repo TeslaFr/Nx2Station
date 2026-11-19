@@ -1,7 +1,7 @@
 //! Runs one command phase, streaming its output and stopping its whole tree.
 
 use std::io::{BufRead, BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -69,8 +69,9 @@ fn pump(reader: impl Read, stream: Stream, console: Console) {
     }
 }
 
-fn prepend_path(extra: &Path) -> Result<std::ffi::OsString, String> {
-    let mut dirs = vec![extra.to_path_buf()];
+/// Prepends `extra`, in order, to the inherited `PATH`.
+fn prepend_path(extra: &[PathBuf]) -> Result<std::ffi::OsString, String> {
+    let mut dirs = extra.to_vec();
     if let Some(current) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&current));
     }
@@ -249,16 +250,16 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
     -1
 }
 
-/// Runs `phase` in `cwd`, streaming output into `console`. When `extra_path` is
-/// `Some`, it is prepended to `PATH` (the provisioned runtime's bin dir); when
-/// `None`, `PATH` is left untouched, so a script that declares no runtime is not
-/// handed any provisioned one. When `stop` becomes true the whole process tree
-/// is terminated (the process group on Unix, a job object on Windows). Returns
-/// the exit code (128+signal when signalled on Unix).
+/// Runs `phase` in `cwd`, streaming output into `console`. Each dir of
+/// `extra_path` is prepended, in order, to `PATH` (the provisioned runtimes'
+/// bin dirs); an empty slice leaves `PATH` untouched, so a script that declares
+/// no runtime is not handed any provisioned one. When `stop` becomes true the
+/// whole process tree is terminated (the process group on Unix, a job object
+/// on Windows). Returns the exit code (128+signal when signalled on Unix).
 pub fn run_phase(
     phase: &Phase,
     cwd: &Path,
-    extra_path: Option<&Path>,
+    extra_path: &[PathBuf],
     stop: &Arc<AtomicBool>,
     console: &Console,
 ) -> Result<i32, String> {
@@ -268,8 +269,8 @@ pub fn run_phase(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(dir) = extra_path {
-        cmd.env("PATH", prepend_path(dir)?);
+    if !extra_path.is_empty() {
+        cmd.env("PATH", prepend_path(extra_path)?);
     }
     #[cfg(unix)]
     {
@@ -360,7 +361,7 @@ mod tests {
         let code = run_phase(
             &sh("echo hi; echo oops 1>&2; exit 3"),
             &tmp,
-            None,
+            &[],
             &stop,
             &console,
         )
@@ -400,13 +401,19 @@ mod tests {
         let console = Console::default();
         let stop = Arc::new(AtomicBool::new(false));
         let tmp = std::env::temp_dir();
-        let extra = Path::new("/nonexistent-extra-bin");
-        run_phase(&sh("echo \"$PATH\""), &tmp, Some(extra), &stop, &console).unwrap();
+        let dirs = vec![
+            PathBuf::from("/nonexistent-extra-bin"),
+            PathBuf::from("/nonexistent-extra-bin-2"),
+        ];
+        run_phase(&sh("echo \"$PATH\""), &tmp, &dirs, &stop, &console).unwrap();
+        // The child inherits our environment, so its PATH must be dir1, then
+        // dir2, then our own PATH, in that order.
+        let inherited = std::env::var("PATH").unwrap_or_default();
+        let expected = format!("/nonexistent-extra-bin:/nonexistent-extra-bin-2:{inherited}");
         let lines = console.snapshot();
         assert!(
-            lines
-                .iter()
-                .any(|l| l.text.starts_with("/nonexistent-extra-bin:"))
+            lines.iter().any(|l| l.text == expected),
+            "child PATH must start with dir1, then dir2, then the inherited rest"
         );
     }
 
@@ -416,7 +423,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let tmp = std::env::temp_dir();
         let empty = Phase { argv: vec![] };
-        assert!(run_phase(&empty, &tmp, None, &stop, &console).is_err());
+        assert!(run_phase(&empty, &tmp, &[], &stop, &console).is_err());
     }
 
     // On Unix a missing program fails to spawn (an error). On Windows the phase
@@ -432,7 +439,7 @@ mod tests {
         let phase = Phase {
             argv: vec!["/definitely/not/a/binary".into()],
         };
-        assert!(run_phase(&phase, &tmp, None, &stop, &console).is_err());
+        assert!(run_phase(&phase, &tmp, &[], &stop, &console).is_err());
     }
 
     #[cfg(unix)]
@@ -445,7 +452,7 @@ mod tests {
         let code = run_phase(
             &sh("sleep 30 & echo started; exit 0"),
             &tmp,
-            None,
+            &[],
             &stop,
             &console,
         )
@@ -495,7 +502,7 @@ mod tests {
         };
 
         let started = Instant::now();
-        let code = run_phase(&sh("sleep 30 & echo $!; wait"), &tmp, None, &stop, &console).unwrap();
+        let code = run_phase(&sh("sleep 30 & echo $!; wait"), &tmp, &[], &stop, &console).unwrap();
         assert!(started.elapsed() < Duration::from_secs(10), "stop was slow");
         assert_ne!(code, 0);
         let pid = watcher.join().unwrap().expect("grandchild pid was printed");

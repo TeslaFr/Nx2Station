@@ -431,7 +431,8 @@ fn run_chain_supported(
     // 3. Phases. The provisioned Node bin dir is prepended to PATH when the
     // script declared `node:`; a runtime-less script gets NO provisioned
     // runtime and no PATH changes, only the project dir as its working dir.
-    let extra_path = node_bin.as_deref();
+    // Later stages prepend more private dirs here (Python, venv).
+    let extra_paths: Vec<PathBuf> = node_bin.iter().cloned().collect();
     let mut last = 0;
     for (label, steps) in [
         ("pre", &script.pre),
@@ -445,7 +446,7 @@ fn run_chain_supported(
             let argv = command::render(command_line, ip)?;
             console.push(Stream::Status, format!("$ {command_line}"));
             let phase = exec::Phase { argv };
-            let code = exec::run_phase(&phase, &project_dir, extra_path, stop, console)?;
+            let code = exec::run_phase(&phase, &project_dir, &extra_paths, stop, console)?;
             // A user Stop mid-phase kills the child (looks like exit 143): treat
             // it as a stop, not a command failure.
             if stopped(stop) {
