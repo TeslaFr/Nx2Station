@@ -224,38 +224,39 @@ pub trait SystemNode {
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct HostNode;
 
-/// Run `<program> <arg>` to probe a system tool. On Windows `npm` is `npm.cmd`,
-/// which `Command::new("npm")` cannot resolve (CreateProcess only appends
-/// `.exe`), so the probe goes through `cmd /C` there, exactly like the phases;
-/// `CREATE_NO_WINDOW` keeps a console from flashing for this GUI app.
+/// Run `<program> <args...>` to probe a system tool. On Windows `npm` is
+/// `npm.cmd`, which `Command::new("npm")` cannot resolve (CreateProcess only
+/// appends `.exe`), so the probe goes through `cmd /C` there, exactly like the
+/// phases; `CREATE_NO_WINDOW` keeps a console from flashing for this GUI app.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-fn probe_tool(program: &str, arg: &str) -> Option<std::process::Output> {
+fn probe_tool(program: &str, args: &[&str]) -> Option<std::process::Output> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd")
-            .args(["/C", program, arg])
+        let mut command = std::process::Command::new("cmd");
+        command.arg("/C").arg(program).args(args);
+        command
             .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
             .output()
             .ok()
     }
     #[cfg(not(windows))]
     {
-        std::process::Command::new(program).arg(arg).output().ok()
+        std::process::Command::new(program).args(args).output().ok()
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl SystemNode for HostNode {
     fn version(&self) -> Option<u32> {
-        let output = probe_tool("node", "--version")?;
+        let output = probe_tool("node", &["--version"])?;
         if !output.status.success() {
             return None;
         }
         node_major(String::from_utf8_lossy(&output.stdout).trim())
     }
     fn has_npm(&self) -> bool {
-        probe_tool("npm", "--version")
+        probe_tool("npm", &["--version"])
             .map(|o| o.status.success())
             .unwrap_or(false)
     }
@@ -332,6 +333,139 @@ fn resolve_node(
             );
             Ok(Some(runtime::ensure_node(data_dir, target, fetch, stop)?))
         }
+    }
+}
+
+/// Parse the (major, minor) version out of a `Python X.Y.Z` version-banner
+/// line. The prefix is matched case-insensitively and the first two dotted
+/// numbers are taken (`Python 3` parses as `(3, 0)`). Returns `None` when the
+/// text does not look like a Python version banner. Only used by the Python
+/// provisioning path, on the platforms the runner supports.
+///
+/// Consumed by the run chain in a later task; silenced until then, like the
+/// other not-yet-wired Python items.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg_attr(not(test), expect(dead_code))]
+fn python_version(text: &str) -> Option<(u32, u32)> {
+    let rest = text.trim().to_ascii_lowercase();
+    let rest = rest.strip_prefix("python")?.trim_start();
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(rest.len());
+    let mut numbers = rest[..end].split('.');
+    let major = numbers.next()?.parse().ok()?;
+    let minor = numbers.next().map_or(Ok(0), |n| n.parse()).ok()?;
+    Some((major, minor))
+}
+
+/// Which Python runtime a run should use.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg_attr(not(test), expect(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PythonChoice {
+    /// Reuse the system Python already on PATH; the value is its
+    /// (major, minor) version. Nothing is downloaded and no bin dir is
+    /// prepended.
+    System((u32, u32)),
+    /// Provision and use the private, pinned Python.
+    Private,
+}
+
+/// A probe for a system Python, behind a trait so tests never depend on a
+/// real Python being installed.
+///
+/// Consumed by the run chain in a later task; silenced until then, like the
+/// other not-yet-wired Python items.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[expect(dead_code)]
+pub trait SystemPython {
+    /// The (major, minor) version of the system Python, or `None` when it is
+    /// absent or its version cannot be parsed.
+    fn version(&self) -> Option<(u32, u32)>;
+    /// Whether `pip` is usable with the system Python (the venv bootstrap
+    /// needs it).
+    fn has_pip(&self) -> bool;
+    /// The command name that probed OK (`python3` or `python`), so callers
+    /// invoke the probed interpreter instead of guessing the name again.
+    fn program(&self) -> Option<String>;
+}
+
+/// The real probe: runs `python3 --version` then `python --version` on Unix,
+/// `python --version` on Windows, plus `-m pip --version` for pip.
+///
+/// Exercised only by the `#[ignore]` test of a later task; silenced until
+/// then, like the other not-yet-wired Python items.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[expect(dead_code)]
+struct HostPython;
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+impl HostPython {
+    /// The candidate interpreter names, in probe order. On Windows there is
+    /// only `python` (no `python3.exe` shim on a stock install); on Unix
+    /// `python3` is preferred, falling back to `python`.
+    #[expect(dead_code)]
+    fn candidates() -> &'static [&'static str] {
+        if cfg!(windows) {
+            &["python"]
+        } else {
+            &["python3", "python"]
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+impl SystemPython for HostPython {
+    fn version(&self) -> Option<(u32, u32)> {
+        Self::candidates().iter().find_map(|program| {
+            let output = probe_tool(program, &["--version"])?;
+            if !output.status.success() {
+                return None;
+            }
+            python_version(String::from_utf8_lossy(&output.stdout).trim())
+        })
+    }
+    fn has_pip(&self) -> bool {
+        Self::candidates().iter().any(|program| {
+            probe_tool(program, &["-m", "pip", "--version"])
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        })
+    }
+    fn program(&self) -> Option<String> {
+        Self::candidates()
+            .iter()
+            .find(|program| {
+                probe_tool(program, &["--version"])
+                    .map(|o| o.status.success())
+                    .unwrap_or(false)
+            })
+            .map(|program| program.to_string())
+    }
+}
+
+/// Decide which Python runtime to use. Pure, so it is exhaustively
+/// unit-tested. `minimum` is the script's minimum (major, minor) version (if
+/// any); `system` is the system Python's version (if present) and `pip`
+/// whether system pip works. A system Python is reused only when
+/// `force_standalone` is off, the Python is present and new enough, and pip
+/// works too; otherwise the private runtime is chosen.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg_attr(not(test), expect(dead_code))]
+fn choose_python(
+    minimum: Option<(u32, u32)>,
+    force_standalone: bool,
+    system: Option<(u32, u32)>,
+    pip: bool,
+) -> PythonChoice {
+    if force_standalone {
+        return PythonChoice::Private;
+    }
+    match system {
+        Some(version) if pip && manifest::satisfies_python(version, minimum) => {
+            PythonChoice::System(version)
+        }
+        _ => PythonChoice::Private,
     }
 }
 
@@ -535,6 +669,50 @@ mod logic_tests {
         assert_eq!(
             choose_node(Some(20), false, None, false),
             NodeChoice::Private
+        );
+    }
+}
+
+// Pure-logic tests for the Python provisioning path, gated the same way as the
+// code they exercise and as `logic_tests` above: they need no shell and no
+// real Python, so they run everywhere the runner does.
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod python_choice_tests {
+    use super::*;
+
+    #[test]
+    fn python_version_parses_real_outputs() {
+        assert_eq!(python_version("Python 3.11.2\n"), Some((3, 11)));
+        assert_eq!(python_version("Python 3.12\n"), Some((3, 12)));
+        assert_eq!(python_version("Python 3\n"), Some((3, 0)));
+        assert_eq!(python_version(""), None);
+        assert_eq!(python_version("nope"), None);
+    }
+
+    #[test]
+    fn choose_python_reuses_only_a_compatible_pip_capable_system() {
+        assert_eq!(
+            choose_python(Some((3, 10)), false, Some((3, 11)), true),
+            PythonChoice::System((3, 11))
+        );
+        assert_eq!(
+            choose_python(Some((3, 10)), false, Some((3, 9)), true),
+            PythonChoice::Private
+        );
+        assert_eq!(
+            choose_python(Some((3, 10)), false, Some((3, 11)), false),
+            PythonChoice::Private
+        );
+        assert_eq!(
+            choose_python(Some((3, 10)), false, None, false),
+            PythonChoice::Private
+        );
+        assert_eq!(
+            choose_python(Some((3, 10)), true, Some((3, 11)), true),
+            PythonChoice::Private
         );
     }
 }

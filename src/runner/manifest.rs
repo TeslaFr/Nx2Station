@@ -175,7 +175,6 @@ pub fn python_build(target: Target) -> Option<&'static PythonBuild> {
 }
 
 /// Whether an installed Python (major, minor) version meets an optional minimum.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn satisfies_python(installed: (u32, u32), minimum: Option<(u32, u32)>) -> bool {
     minimum.is_none_or(|min| installed >= min)
 }
