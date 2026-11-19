@@ -23,7 +23,8 @@ pub enum Source {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Deps {
     pub node: Option<u32>,
-    // Parsed but intentionally unused until Python support lands.
+    // Minimum Python (major, minor); drives runtime resolution and
+    // the per-project venv.
     pub python: Option<(u32, u32)>,
 }
 

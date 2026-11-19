@@ -114,7 +114,7 @@ Runtimes (Node.js and Python) can be **reused from the system** or kept **privat
 
 A Python script runs in its own virtual environment beside its project, at `projects/<script-id>.venv/` in the private data directory: a `pip install` in `pre-exec` lands there, and on the phases' `PATH` the `python` and `pip` commands resolve into it. The venv survives the **Update and run** action, which only re-extracts the project tree, and is reused as-is on later runs with the same interpreter; it is recreated when the interpreter changes or when its pip stops answering, with one `ensurepip` repair attempt when a freshly created venv lacks a working pip. A system Python that cannot create a venv (Debian/Ubuntu without the `python3-venv` package) triggers an automatic fallback: the Console logs it and the private Python is provisioned instead.
 
-> **Security:** a script runs arbitrary third-party code with your user privileges. Only add scripts from sources you trust, and review what each `exec` command does. The package tools write to your home directory like any local build: npm's cache under `~/.npm`, and pip's HTTP cache and config under `~/.cache/pip`.
+> **Security:** a script runs arbitrary third-party code with your user privileges. Only add scripts from sources you trust, and review what each `exec` command does. The package tools write to your home directory like any local build: npm's cache under `~/.npm`, pip's HTTP cache under `~/.cache/pip` and pip's config under `~/.config/pip`.
 
 ### `scripts.yaml` format
 

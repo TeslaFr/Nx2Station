@@ -568,9 +568,10 @@ fn stopped(stop: &Arc<AtomicBool>) -> bool {
     stop.load(Ordering::SeqCst)
 }
 
-/// Run the whole chain: provision Node (if needed), provision the project,
-/// then run the `pre`, `exec` and `post` phases in order. Returns the final
-/// exit code on success, or an error message describing the failure.
+/// Run the whole chain: provision Node and Python (if needed), provision
+/// the project and, for a Python script, its venv, then run the `pre`,
+/// `exec` and `post` phases in order. Returns the final exit code on
+/// success, or an error message describing the failure.
 ///
 /// Supported on Linux, macOS and Windows. On any other platform the runner
 /// refuses to download and execute third-party code, running nothing.

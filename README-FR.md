@@ -114,7 +114,7 @@ Les environnements d'exécution (Node.js et Python) peuvent être **réutilisés
 
 Un script Python s'exécute dans son propre environnement virtuel, à côté de son projet, dans `projects/<script-id>.venv/` du répertoire de données privé : un `pip install` dans `pre-exec` y atterrit, et, sur le `PATH` des phases, les commandes `python` et `pip` s'y résolvent. Le venv survit à l'action **Mettre à jour et lancer**, qui ré-extrait uniquement le projet, et est réutilisé tel quel tant que l'interpréteur est le même ; il est recréé quand l'interpréteur change ou quand son pip ne répond plus, avec une tentative de réparation via `ensurepip` si le venv fraîchement créé n'a pas de pip fonctionnel. Un Python système incapable de créer un venv (Debian/Ubuntu sans le paquet `python3-venv`) déclenche un repli automatique : la console l'indique et le Python privé est provisionné à la place.
 
-> **Sécurité :** un script exécute du code tiers arbitraire avec vos droits d'utilisateur. N'ajoutez que des scripts provenant de sources de confiance, et vérifiez ce que fait chaque commande `exec`. Les gestionnaires de paquets écrivent dans votre répertoire personnel, comme pour toute compilation locale : le cache de npm sous `~/.npm`, et le cache HTTP et la configuration de pip sous `~/.cache/pip`.
+> **Sécurité :** un script exécute du code tiers arbitraire avec vos droits d'utilisateur. N'ajoutez que des scripts provenant de sources de confiance, et vérifiez ce que fait chaque commande `exec`. Les gestionnaires de paquets écrivent dans votre répertoire personnel, comme pour toute compilation locale : le cache de npm sous `~/.npm`, le cache HTTP de pip sous `~/.cache/pip` et la configuration de pip sous `~/.config/pip`.
 
 ### Format de `scripts.yaml`
 

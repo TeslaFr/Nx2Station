@@ -2,7 +2,8 @@
 
 use sha2::{Digest, Sha256};
 
-/// An operating system and CPU architecture a Node build exists for.
+/// An operating system and CPU architecture the pinned Node and Python
+/// builds exist for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
     pub os: &'static str,
@@ -119,7 +120,7 @@ const PYTHON_WINDOWS_ARM64: PythonBuild = PythonBuild {
     bin_subdir: "python",
 };
 
-/// The host target, or `None` where no Node build is pinned yet.
+/// The host target, or `None` where no Node or Python build is pinned yet.
 pub fn current_target() -> Option<Target> {
     let arch = match std::env::consts::ARCH {
         "x86_64" => "x86_64",
