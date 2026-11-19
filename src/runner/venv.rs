@@ -97,12 +97,23 @@ fn pip_answers(python: &Path) -> bool {
 
 /// (Re)create the venv with `interpreter`: remove any existing directory,
 /// run `interpreter -m venv`, prove that pip answers inside it, then write
-/// the marker naming the creator. Any failure removes the directory so no
-/// partial venv survives.
+/// the marker naming the creator. A stale directory that cannot be removed
+/// aborts the creation (a missing one is fine: nothing to wipe yet), and
+/// any later failure removes the directory again so no partial venv
+/// survives.
 fn create_venv(venv: &Path, interpreter: &Interpreter) -> Result<(), String> {
     let result = (|| -> Result<(), String> {
-        // A stale or broken venv is wiped first so the new one starts clean.
-        let _ = std::fs::remove_dir_all(venv);
+        // A stale or broken venv is wiped first so the new one starts
+        // clean. A failed wipe must be the run's error: creating into a
+        // directory we could not clean would leave a partial venv the
+        // failure cleanup below would likely fail to remove the same
+        // way. Only a missing directory is tolerated: the venv did not
+        // exist yet.
+        match std::fs::remove_dir_all(venv) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot remove {}: {e}", venv.display())),
+        }
 
         let mut cmd = Command::new(&interpreter.exe);
         cmd.arg("-m").arg("venv").arg(venv);
@@ -335,6 +346,17 @@ mod tests {
         std::fs::set_permissions(path, permissions).unwrap();
     }
 
+    /// Set or clear a directory's own write bits: removing a file needs
+    /// write access to its parent directory, so a read-only directory
+    /// cannot be emptied by `remove_dir_all`.
+    #[cfg(unix)]
+    fn set_dir_writable(dir: &Path, writable: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(dir).unwrap().permissions();
+        permissions.set_mode(if writable { 0o755 } else { 0o555 });
+        std::fs::set_permissions(dir, permissions).unwrap();
+    }
+
     /// The trimmed content of the venv's interpreter marker.
     #[cfg(unix)]
     fn marker_content(venv: &Path) -> String {
@@ -409,6 +431,94 @@ mod tests {
             !venv_dir(&data, "myscript").exists(),
             "a failed creation must leave no venv"
         );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_venv_command_reports_its_stderr_and_leaves_no_venv() {
+        let data = scratch("venv-nonzero");
+        // A stub whose venv arm starts building the venv, then exits 1
+        // with a stderr line: the creation must fail carrying that
+        // stderr, and the half-built directory must not survive.
+        let stub = data.join("stub-python");
+        let script = [
+            "#!/bin/sh",
+            "if [ \"$1\" = -m ] && [ \"$2\" = venv ]; then",
+            "  mkdir -p \"$3/bin\"",
+            "  echo 'the venv arm refused to build' >&2",
+            "  exit 1",
+            "fi",
+            "exit 1",
+        ]
+        .join("\n");
+        std::fs::write(&stub, script).unwrap();
+        make_executable(&stub);
+        warm_up(&stub);
+
+        let interpreter = Interpreter {
+            label: "system:3.11".to_string(),
+            exe: stub.into_os_string(),
+        };
+        let venv = venv_dir(&data, "myscript");
+        let err = ensure_venv(&data, "myscript", &interpreter, &no_stop()).unwrap_err();
+        assert!(
+            err.contains("creating the venv failed"),
+            "the error must report the failed creation: {err}"
+        );
+        assert!(
+            err.contains("the venv arm refused to build"),
+            "the error must carry the interpreter's stderr: {err}"
+        );
+        assert!(
+            !venv.exists(),
+            "a failed creation must leave no partial venv"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_venv_that_cannot_be_wiped_fails_the_run() {
+        let data = scratch("wipe-fails");
+        let stub = data.join("stub-python");
+        write_python_stub(&stub, None);
+        let venv = venv_dir(&data, "myscript");
+
+        // The stale venv: a read-only subdirectory holding a file.
+        // Removing a file needs write access to its parent directory,
+        // so `remove_dir_all` cannot empty the subdirectory: the wipe
+        // fails with EACCES.
+        let blocked = venv.join("blocked");
+        std::fs::create_dir_all(&blocked).unwrap();
+        std::fs::write(blocked.join("leftover"), b"stale").unwrap();
+        set_dir_writable(&blocked, false);
+
+        // An environment that ignores permission bits (running as root,
+        // say) wipes the stale venv anyway; the path under test cannot
+        // be exercised there, so skip instead of asserting a wipe that
+        // will succeed.
+        if std::fs::remove_dir_all(&venv).is_ok() {
+            let _ = std::fs::remove_dir_all(&data);
+            return;
+        }
+
+        let interpreter = Interpreter {
+            label: "system:3.11".to_string(),
+            exe: stub.into_os_string(),
+        };
+        let err = ensure_venv(&data, "myscript", &interpreter, &no_stop()).unwrap_err();
+        assert!(
+            err.contains(&format!("cannot remove {}", venv.display())),
+            "a failed wipe must be the run's error, not a silent recreate: {err}"
+        );
+        assert!(
+            !marker_path(&venv).is_file(),
+            "a failed wipe must not fall through to a creation"
+        );
+
+        // Restore writability so the scratch teardown can remove the tree.
+        set_dir_writable(&blocked, true);
         let _ = std::fs::remove_dir_all(&data);
     }
 
