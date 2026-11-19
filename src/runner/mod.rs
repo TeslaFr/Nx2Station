@@ -6,6 +6,7 @@ pub mod fetch;
 pub mod manifest;
 pub mod project;
 pub mod runtime;
+pub mod venv;
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
