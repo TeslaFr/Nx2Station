@@ -19,10 +19,11 @@
 # A device row shows a "Scripts" button listing the visible scripts; selecting
 # one runs it against that row's IPv4 address, with {IP} substituted into the
 # commands. Output streams into a console panel with a Stop button. One run at
-# a time. Runtimes (currently only Node.js): by default a compatible system Node
-# is reused when present (its major is high enough and npm is available),
-# otherwise a private copy is downloaded on first use. A settings checkbox can
-# force the private runtime (settings.json: force_standalone). Linux, macOS and
+# a time. Runtimes (Node.js and Python): by default a compatible system
+# runtime is reused when present (Node: its major is high enough and npm is
+# available; Python: its version is high enough and pip works), otherwise a
+# private copy is downloaded on first use. A settings checkbox can force the
+# private runtimes (settings.json: force_standalone). Linux, macOS and
 # Windows.
 
 scripts:
@@ -51,3 +52,11 @@ scripts:
   # - name: Example Zip
   #   zip: https://example.com/project.zip
   #   exec: node run.js {IP}
+
+  # A Python project: python is a minimum version, quoted ("major.minor").
+  # - name: Example Python
+  #   repo: https://example.com/pyproject
+  #   ref: main
+  #   python: "3.10"
+  #   pre-exec: pip install -r requirements.txt
+  #   exec: python send.py {IP}
