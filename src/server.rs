@@ -9,7 +9,7 @@ use std::{
     io::{self, Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
-        Arc, RwLock,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
@@ -32,6 +32,7 @@ pub trait Upstream: Send + Sync {
 /// Live forwarding state: the rule list shared with the app and the
 /// upstream allowed queries are relayed to. Passing `None` to
 /// `Server::start` keeps the refuse-all behavior of today.
+#[derive(Clone)]
 pub struct DnsForwarding {
     pub rules: Arc<RwLock<Vec<DnsRule>>>,
     pub upstream: Arc<dyn Upstream>,
@@ -72,13 +73,13 @@ impl Server {
         let client_count = clients.clone();
         let cancel = stop.clone();
         let alive = running.clone();
+        // Loop memory shared by the UDP loop and the per-connection DNS
+        // threads: both relay paths must see the same (peer, id, name).
+        let guard = Arc::new(Mutex::new(RelayGuard::default()));
         let task = thread::Builder::new()
             .name("nx2station-listeners".into())
             .spawn(move || {
                 let mut workers: Vec<JoinHandle<()>> = Vec::new();
-                // Owned by this single listener thread, no lock needed:
-                // relay workers never touch the guard.
-                let mut guard = RelayGuard::default();
                 let mut buf = [0; 4096];
                 'serve: while !cancel.load(Ordering::Relaxed) {
                     // Bound each batch so UDP traffic cannot starve TCP or shutdown.
@@ -86,19 +87,15 @@ impl Server {
                         match udp.recv_from(&mut buf) {
                             Ok((n, peer)) => {
                                 let packet = &buf[..n];
-                                // Decision order, the name decoded once: a
-                                // hosted name keeps today's answer, the first
-                                // matching rule relays on a worker, and
-                                // everything else keeps today's REFUSED.
+                                // The name is decoded once, then the decision
+                                // shared with the DNS-over-TCP handler, so
+                                // the two paths cannot drift.
                                 let relay = forwarding.as_ref().and_then(|f| {
                                     let (name, _, _) = dns::question(packet).ok()?;
-                                    let allowed = !dns::is_local(&name)
-                                        && f.rules
-                                            .read()
-                                            .unwrap_or_else(|p| p.into_inner())
-                                            .iter()
-                                            .any(|rule| dns::rule_matches(rule, &name));
-                                    allowed.then(|| (name, f.upstream.clone()))
+                                    match decide(&name, &f.rules) {
+                                        Decision::Rule => Some((name, f.upstream.clone())),
+                                        Decision::Local | Decision::Refuse => None,
+                                    }
                                 });
                                 match relay {
                                     Some((name, upstream)) => {
@@ -115,7 +112,11 @@ impl Server {
                                                 "REFUS",
                                                 "Limite de connexions",
                                             ));
-                                        } else if guard.seen(peer.ip(), id, &name) {
+                                        } else if guard
+                                            .lock()
+                                            .unwrap_or_else(|p| p.into_inner())
+                                            .seen(peer.ip(), id, &name)
+                                        {
                                             // The same (peer, id, name) inside the
                                             // window is a resolver loop pointing
                                             // back at us, not a client retry.
@@ -214,14 +215,27 @@ impl Server {
                                     let h = history.clone();
                                     let address = config.answer;
                                     let client_count = client_count.clone();
+                                    // Both fields are Arcs: the whole
+                                    // forwarding state clones cheaply into
+                                    // the client thread.
+                                    let forwarding = forwarding.clone();
+                                    // The same loop memory as the UDP relay.
+                                    let guard = guard.clone();
                                     match thread::Builder::new()
                                         .name("nx2station-client".into())
                                         .spawn(move || {
                                             client_count.fetch_add(1, Ordering::Relaxed);
                                             let _active = ActiveClient(client_count);
-                                            if let Err(e) =
-                                                handle(stream, peer, is_http, address, &stop, &h)
-                                            {
+                                            if let Err(e) = handle(
+                                                stream,
+                                                peer,
+                                                is_http,
+                                                address,
+                                                &stop,
+                                                &h,
+                                                forwarding.as_ref(),
+                                                &guard,
+                                            ) {
                                                 h.push(Entry::device(
                                                     peer,
                                                     Category::Other,
@@ -358,6 +372,33 @@ fn relay_query(
         }
     }
 }
+/// The forwarding decision for a decoded query name, shared by the UDP
+/// loop and the DNS-over-TCP handler so the two paths cannot drift.
+enum Decision {
+    /// A hosted name: today's local answer.
+    Local,
+    /// The first matching rule: relay to the upstream.
+    Rule,
+    /// Everything else: today's REFUSED.
+    Refuse,
+}
+/// Decide how a decoded name is answered: a hosted name keeps today's
+/// local answer, the first matching rule relays to the upstream, and
+/// everything else keeps today's REFUSED.
+fn decide(name: &str, rules: &Arc<RwLock<Vec<DnsRule>>>) -> Decision {
+    if dns::is_local(name) {
+        Decision::Local
+    } else if rules
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .any(|rule| dns::rule_matches(rule, name))
+    {
+        Decision::Rule
+    } else {
+        Decision::Refuse
+    }
+}
 /// Memory of relayed queries, keyed by (peer, query id, name). A client
 /// retrying comes with a fresh id, and a loop arrives from the
 /// resolver's address, so only a real repetition can hit: the same key
@@ -439,6 +480,7 @@ fn write_all(
     }
     Ok(())
 }
+#[allow(clippy::too_many_arguments)]
 fn handle(
     mut stream: TcpStream,
     peer: SocketAddr,
@@ -446,6 +488,8 @@ fn handle(
     address: std::net::Ipv4Addr,
     stop: &AtomicBool,
     h: &History,
+    forwarding: Option<&DnsForwarding>,
+    guard: &Mutex<RelayGuard>,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(WAIT))?;
     stream.set_write_timeout(Some(WAIT))?;
@@ -520,8 +564,55 @@ fn handle(
             }
             let mut packet = vec![0; len];
             read_exact(&mut stream, &mut packet, stop, until)?;
-            let response = dns::respond(&packet, address)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            // The decision shared with the UDP loop: a hosted name keeps
+            // today's answer, the first matching rule relays once, and
+            // everything else keeps today's REFUSED.
+            let relay = forwarding.and_then(|f| {
+                let (name, _, _) = dns::question(&packet).ok()?;
+                match decide(&name, &f.rules) {
+                    Decision::Rule => Some((name, f.upstream.clone())),
+                    Decision::Local | Decision::Refuse => None,
+                }
+            });
+            // The reply to frame and the row to log, delivered through
+            // the single write path below.
+            let (response, result, category) = match relay {
+                Some((name, upstream)) => {
+                    // The same loop memory as the UDP relay: a repeated
+                    // (peer, id, name) inside the window is a resolver
+                    // pointing back at us, not a client retry.
+                    let id = u16::from_be_bytes([packet[0], packet[1]]);
+                    if guard
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .seen(peer.ip(), id, &name)
+                    {
+                        // The row servfail_to writes on the UDP side.
+                        (dns::servfail(&packet), "Boucle de relais", Category::Other)
+                    } else {
+                        // One attempt, no retry: the per-connection
+                        // deadline bounds the wait, a failure fails
+                        // closed.
+                        match upstream.tcp(&packet) {
+                            // The upstream reply goes back verbatim.
+                            Ok(reply) => (reply, "Transmis", Category::DnsSuccess),
+                            Err(_) => (
+                                dns::servfail(&packet),
+                                "Amont indisponible",
+                                Category::Other,
+                            ),
+                        }
+                    }
+                }
+                // Today's answer path, unchanged: hosted names answered,
+                // the rest REFUSED, invalid packets reported as an error.
+                None => {
+                    let response = dns::respond(&packet, address)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    let (result, category) = dns_result(&response);
+                    (response, result, category)
+                }
+            };
             write_all(
                 &mut stream,
                 &(response.len() as u16).to_be_bytes(),
@@ -529,7 +620,6 @@ fn handle(
                 until,
             )?;
             write_all(&mut stream, &response, stop, until)?;
-            let (result, category) = dns_result(&response);
             log_dns(h, peer, "DNS TCP", &packet, result, category);
             answered = true;
         }

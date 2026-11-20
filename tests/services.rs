@@ -400,38 +400,31 @@ fn forwarding(rules: Vec<DnsRule>, upstream: Arc<dyn Upstream>) -> DnsForwarding
         upstream,
     }
 }
-/// Scripted upstream: pops one scripted reply per call, echoes the
-/// default once the script runs out, or fails when a kind is set. Calls
-/// are counted so tests can tell which queries were forwarded.
-struct FakeUpstream {
+/// Scripted replies for one transport: each call pops one scripted
+/// reply, echoes the default once the script runs out, or fails when a
+/// failure kind is set. Calls are counted so tests can tell which
+/// queries were forwarded, and over which transport.
+#[derive(Default)]
+struct FakeArm {
     default: Vec<u8>,
     scripted: Mutex<Vec<Vec<u8>>>,
     failure: Option<io::ErrorKind>,
     calls: AtomicUsize,
 }
-impl FakeUpstream {
-    fn echoing(reply: &[u8]) -> Arc<Self> {
-        Arc::new(Self {
-            default: reply.to_vec(),
-            scripted: Mutex::new(Vec::new()),
-            failure: None,
-            calls: AtomicUsize::new(0),
-        })
+impl FakeArm {
+    fn echoing(default: &[u8]) -> Self {
+        Self {
+            default: default.to_vec(),
+            ..Self::default()
+        }
     }
-    fn failing() -> Arc<Self> {
-        Arc::new(Self {
-            default: Vec::new(),
-            scripted: Mutex::new(Vec::new()),
+    fn failing() -> Self {
+        Self {
             failure: Some(io::ErrorKind::ConnectionRefused),
-            calls: AtomicUsize::new(0),
-        })
+            ..Self::default()
+        }
     }
-    fn calls(&self) -> usize {
-        self.calls.load(Ordering::Relaxed)
-    }
-}
-impl Upstream for FakeUpstream {
-    fn udp(&self, _query: &[u8]) -> io::Result<Vec<u8>> {
+    fn answer(&self) -> io::Result<Vec<u8>> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         if let Some(kind) = self.failure {
             return Err(kind.into());
@@ -443,8 +436,43 @@ impl Upstream for FakeUpstream {
             scripted.remove(0)
         })
     }
-    fn tcp(&self, query: &[u8]) -> io::Result<Vec<u8>> {
-        self.udp(query)
+}
+/// Scripted upstream: udp and tcp answer from separate arms, so a test
+/// can script one transport and pin the other was never touched.
+struct FakeUpstream {
+    udp: FakeArm,
+    tcp: FakeArm,
+}
+impl FakeUpstream {
+    fn echoing(reply: &[u8]) -> Arc<Self> {
+        Arc::new(Self {
+            udp: FakeArm::echoing(reply),
+            tcp: FakeArm::echoing(reply),
+        })
+    }
+    fn failing() -> Arc<Self> {
+        Arc::new(Self {
+            udp: FakeArm::failing(),
+            tcp: FakeArm::failing(),
+        })
+    }
+    fn udp_calls(&self) -> usize {
+        self.udp.calls.load(Ordering::Relaxed)
+    }
+    fn tcp_calls(&self) -> usize {
+        self.tcp.calls.load(Ordering::Relaxed)
+    }
+    /// Total calls over both transports.
+    fn calls(&self) -> usize {
+        self.udp_calls() + self.tcp_calls()
+    }
+}
+impl Upstream for FakeUpstream {
+    fn udp(&self, _query: &[u8]) -> io::Result<Vec<u8>> {
+        self.udp.answer()
+    }
+    fn tcp(&self, _query: &[u8]) -> io::Result<Vec<u8>> {
+        self.tcp.answer()
     }
 }
 /// Upstream that answers after ~1 s: a relay must never block the
@@ -709,4 +737,161 @@ fn a_relay_loop_is_cut_at_the_second_arrival_and_retries_are_not() {
             .count(),
         2
     );
+}
+
+/// One framed DNS-over-TCP exchange: send `query` with its length
+/// prefix, return the framed reply payload.
+fn framed_exchange(tcp: &mut TcpStream, query: &[u8]) -> Vec<u8> {
+    tcp.write_all(&(query.len() as u16).to_be_bytes()).unwrap();
+    tcp.write_all(query).unwrap();
+    let mut size = [0; 2];
+    tcp.read_exact(&mut size).unwrap();
+    let mut reply = vec![0; u16::from_be_bytes(size) as usize];
+    tcp.read_exact(&mut reply).unwrap();
+    reply
+}
+#[test]
+fn dns_tcp_allowed_names_are_relayed_verbatim() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    let rules = vec![rule("api.github.com", false)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    let mut tcp = TcpStream::connect(server.dns_addr()).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let reply = framed_exchange(&mut tcp, &query_for("api.github.com"));
+    drop(tcp);
+    server.stop();
+    // The upstream echo, framed and verbatim.
+    assert_eq!(reply, ECHO);
+    // Relayed over TCP only: the UDP arm was never touched.
+    assert_eq!(upstream.tcp_calls(), 1);
+    assert_eq!(upstream.udp_calls(), 0);
+    let entries = h.snapshot();
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.target, "api.github.com");
+    assert_eq!(entry.result, "Transmis");
+    assert_eq!(entry.category, Category::DnsSuccess);
+    assert_eq!(entry.protocol, "DNS TCP");
+}
+#[test]
+fn dns_tcp_names_without_a_rule_keep_todays_refused() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    let rules = vec![rule("api.github.com", false)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    let mut tcp = TcpStream::connect(server.dns_addr()).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let reply = framed_exchange(&mut tcp, &query_for("example.com"));
+    drop(tcp);
+    server.stop();
+    // No rule, no forwarding: today's REFUSED, framed as before.
+    assert_eq!(reply[3] & 15, 5, "{:?}", reply);
+    assert_eq!(upstream.calls(), 0);
+    let entries = h.snapshot();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].result, "REFUSED");
+    assert_eq!(entries[0].category, Category::DnsRefused);
+}
+#[test]
+fn dns_tcp_hosted_names_stay_local_even_when_a_rule_matches() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    // The rule also matches the hosted name: the local answer must win
+    // over forwarding.
+    let rules = vec![rule("nintendo.net", true)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    let mut tcp = TcpStream::connect(server.dns_addr()).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let reply = framed_exchange(&mut tcp, &query());
+    drop(tcp);
+    server.stop();
+    // Today's local answer for the hosted name.
+    assert_eq!(&reply[reply.len() - 4..], &[192, 168, 50, 2]);
+    // The rule matched but is_local won: never forwarded.
+    assert_eq!(upstream.calls(), 0);
+    let entries = h.snapshot();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].result, "A local");
+    assert_eq!(entries[0].category, Category::DnsSuccess);
+}
+#[test]
+fn dns_tcp_dead_upstream_servfails_the_relayed_query() {
+    let h = History::default();
+    let upstream = FakeUpstream::failing();
+    let rules = vec![rule("*.github.com", false)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    let mut tcp = TcpStream::connect(server.dns_addr()).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let query = query_for("a.github.com");
+    let reply = framed_exchange(&mut tcp, &query);
+    drop(tcp);
+    server.stop();
+    // The wildcard matched and the upstream was called over TCP, but it
+    // is dead: SERVFAIL, not REFUSED, echoing the query header.
+    assert_eq!(reply[3] & 15, 2, "{:?}", reply);
+    assert_eq!(reply[2] & 0x80, 0x80);
+    assert_eq!(&reply[..2], &query[..2]);
+    assert_eq!(upstream.tcp_calls(), 1);
+    let entries = h.snapshot();
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.result, "Amont indisponible");
+    assert_eq!(entry.category, Category::Other);
+    assert_eq!(entry.target, "a.github.com");
+}
+#[test]
+fn dns_tcp_repeated_relay_of_the_same_key_is_cut_as_a_loop() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    let rules = vec![rule("api.github.com", false)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    let mut tcp = TcpStream::connect(server.dns_addr()).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let query = query_with(9, "api.github.com");
+    // The first copy relays...
+    let first = framed_exchange(&mut tcp, &query);
+    assert_eq!(first, ECHO);
+    // ...and the same (peer, id, name) again inside the window is cut
+    // as a loop: SERVFAIL echoing the header, never sent upstream.
+    let second = framed_exchange(&mut tcp, &query);
+    assert_eq!(second[3] & 15, 2, "{:?}", second);
+    assert_eq!(&second[..2], &query[..2]);
+    drop(tcp);
+    server.stop();
+    // Only the first copy reached the upstream.
+    assert_eq!(upstream.tcp_calls(), 1);
+    let entries = h.snapshot();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.iter().filter(|e| e.result == "Transmis").count(), 1);
+    let cut = entries
+        .iter()
+        .find(|e| e.result == "Boucle de relais")
+        .unwrap();
+    assert_eq!(cut.protocol, "DNS TCP");
 }
