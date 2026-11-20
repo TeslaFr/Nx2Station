@@ -1129,8 +1129,8 @@ impl eframe::App for App {
                             .id_salt("upstream_override"),
                     )
                     .on_hover_text(language.text(
-                        "Adresse du résolveur DNS utilisé pour les noms autorisés : hôte, hôte:port ou [adresse]:port pour IPv6 ; vide = automatique.",
-                        "Address of the DNS resolver used for allowed names: host, host:port or [address]:port for IPv6; empty = automatic.",
+                        "Adresse du résolveur DNS utilisé pour les noms autorisés : adresse IP, ip:port ou [adresse]:port pour IPv6 ; vide = automatique.",
+                        "Address of the DNS resolver used for allowed names: IP address, ip:port or [address]:port for IPv6; empty = automatic.",
                     ))
                     .changed()
                 })

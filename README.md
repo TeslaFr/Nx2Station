@@ -181,7 +181,7 @@ Rules are created from two places:
 
 Allowed names are resolved by the host machine's real DNS. The system resolvers are discovered automatically: the IPv4 `nameserver` entries of `/etc/resolv.conf` on Linux and macOS, the network adapters' IPv4 DNS servers on Windows. A query is relayed verbatim, UDP with one retry, or DNS-over-TCP as a single attempt when it arrived over TCP, and the upstream's reply is returned to the device unchanged: AAAA answers, CNAME chains, and EDNS options are preserved as received. A relay is bounded and never blocks the listener.
 
-The settings area has an **Upstream DNS (override, empty = auto)** field, outside the services block. It forces one specific resolver for allowed names and applies immediately, like the rules. It accepts `host`, `host:port`, or `[address]:port` for IPv6; empty means automatic discovery, and an invalid value is refused rather than saved.
+The settings area has an **Upstream DNS (override, empty = auto)** field, outside the services block. It forces one specific resolver for allowed names and applies immediately, like the rules. It accepts an IP address, `ip:port`, or `[address]:port` for IPv6; empty means automatic discovery, and an invalid value is refused rather than saved.
 
 Loop protection: the application never relays to its own address, and a relayed query seen again within ten seconds, with the same client IP, transport, query id, record type, and name, is cut with a SERVFAIL (`Relay loop`); the A and AAAA queries of one name, and the TCP retry of a truncated answer, relay normally. An upstream that stays silent answers SERVFAIL (`Upstream unavailable`). Both count in **Others**. A successful relay counts in **DNS successes** with the result `Forwarded`.
 

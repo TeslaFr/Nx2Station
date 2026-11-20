@@ -19,8 +19,12 @@ const UDP_TIMEOUT: Duration = Duration::from_secs(2);
 /// Total budget of one TCP exchange (connect, write and read share it):
 /// must stay under the server's per-connection deadline of 3 s.
 const TCP_TIMEOUT: Duration = Duration::from_secs(2);
-/// Cap on the reply either protocol returns.
+/// Cap on the reply the UDP path returns.
 const MAX_REPLY: usize = 4096;
+/// Cap on the reply DNS-over-TCP reads: the two-byte length prefix
+/// bounds a framed reply to the protocol maximum anyway, and an
+/// oversized reply is exactly what the TCP fallback exists for.
+const MAX_TCP_REPLY: usize = u16::MAX as usize;
 /// At most this many resolvers are tried per query.
 const MAX_RESOLVERS: usize = 2;
 /// UDP rounds per resolver: one retry when the first read fails.
@@ -243,8 +247,10 @@ fn tcp_exchange(resolver: SocketAddr, query: &[u8]) -> io::Result<Vec<u8>> {
             "Réponse DNS vide",
         ));
     }
-    // A reply longer than the cap is returned truncated.
-    let mut reply = vec![0; len.min(MAX_REPLY)];
+    // The whole framed reply is read, up to the DNS-over-TCP maximum:
+    // the cap is the protocol's own, not the UDP limit, because an
+    // oversized reply is exactly what the TCP fallback exists for.
+    let mut reply = vec![0; len.min(MAX_TCP_REPLY)];
     read_all_until(&mut stream, &mut reply, deadline)?;
     Ok(reply)
 }
@@ -429,6 +435,33 @@ mod tests {
     #[test]
     fn the_tcp_budget_stays_under_the_server_connection_deadline() {
         assert!(TCP_TIMEOUT <= Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_tcp_reply_longer_than_the_udp_cap_is_returned_whole() {
+        use std::{net::TcpListener, thread};
+        // A loopback fake resolver: accept, read the framed query, answer
+        // with a framed reply past the UDP cap, as a real upstream does
+        // when the reply does not fit a datagram.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let resolver = listener.local_addr().unwrap();
+        let answered = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut size = [0; 2];
+            stream.read_exact(&mut size).unwrap();
+            let mut query = vec![0; u16::from_be_bytes(size) as usize];
+            stream.read_exact(&mut query).unwrap();
+            let mut reply = query;
+            reply.resize(MAX_REPLY + 1000, 0);
+            stream
+                .write_all(&(reply.len() as u16).to_be_bytes())
+                .unwrap();
+            stream.write_all(&reply).unwrap();
+        });
+        let reply = tcp_exchange(resolver, &a_query("example.com")).unwrap();
+        answered.join().unwrap();
+        // The whole framed reply is delivered, not truncated to the cap.
+        assert_eq!(reply.len(), MAX_REPLY + 1000);
     }
 
     #[test]
