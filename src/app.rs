@@ -13,7 +13,7 @@ use eframe::egui::{self, Color32, RichText};
 use nx2_station::{
     config::{Config, DNS_PORT, HTTP_PORT},
     dns::{self, DnsRule},
-    history::{Entry, History, Source},
+    history::{Category, Entry, History, Source},
     server::{DnsForwarding, Server},
 };
 use std::{
@@ -47,6 +47,9 @@ pub struct App {
     new_name: String,
     /// Device being named in the dialog, with the text typed so far.
     naming: Option<(Ipv4Addr, String)>,
+    /// Domain being allowed in the dialog opened from a refused DNS row
+    /// of a traffic window, with the pattern typed so far.
+    allowing: Option<AllowState>,
     neighbors: Neighbors,
     quitting: bool,
     path: Option<PathBuf>,
@@ -75,6 +78,13 @@ pub struct App {
     /// A run waiting on the confirmation dialog for its not-yet-trusted source;
     /// the bool is the update-first flag chosen in the Scripts menu.
     pending_run: Option<(Script, Ipv4Addr, bool)>,
+}
+/// State of the allow dialog opened from a refused DNS row: the rule
+/// pattern typed so far and whether it should cover every subdomain.
+#[derive(Debug, PartialEq)]
+struct AllowState {
+    text: String,
+    subdomains: bool,
 }
 /// The slice of the script runner the UI needs, behind a trait so tests can
 /// inject a fake that neither touches the network nor spawns processes.
@@ -203,6 +213,7 @@ impl App {
             new_device: String::new(),
             new_name: String::new(),
             naming: None,
+            allowing: None,
             neighbors: Neighbors::default(),
             history,
             server: None,
@@ -455,6 +466,78 @@ impl App {
         } else if cancel || modal.should_close() {
             self.naming = None;
         }
+    }
+    /// Modal opened by a traffic window's Allow button: the refused name
+    /// is prefilled, the subdomains checkbox appears only while the
+    /// pattern is a plain domain, and Save adds the rule or keeps the
+    /// dialog open with the reason why it could not.
+    fn allow_dialog(&mut self, ctx: &egui::Context) {
+        let language = self.language;
+        let Some(state) = &mut self.allowing else {
+            return;
+        };
+        let (mut save, mut cancel) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("allow_domain")).show(ctx, |ui| {
+            ui.heading(language.text("Autoriser un domaine", "Allow a domain"));
+            let field = ui.add(egui::TextEdit::singleline(&mut state.text).desired_width(240.0));
+            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                save = true;
+            }
+            // Ready to type as soon as the dialog opens.
+            if ui.memory(|memory| memory.focused().is_none()) {
+                field.request_focus();
+            }
+            // A wildcard pattern covers whole labels and ignores the
+            // flag, so the checkbox only makes sense for a plain
+            // domain; typing one hides it again.
+            if dns::is_plain_domain(&state.text) {
+                ui.checkbox(
+                    &mut state.subdomains,
+                    language.text("Inclure tous les sous-domaines", "Include all subdomains"),
+                );
+            }
+            ui.horizontal(|ui| {
+                save |= ui.button(language.text("Enregistrer", "Save")).clicked();
+                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+            });
+        });
+        if save {
+            if let Some(state) = self.allowing.take() {
+                match self.add_rule(&state.text, state.subdomains) {
+                    Ok(()) => self.error = None,
+                    Err(e) => {
+                        self.error = Some(e);
+                        // Keep the dialog open with the typed pattern so
+                        // the user can fix it.
+                        self.allowing = Some(state);
+                    }
+                }
+            }
+        } else if cancel || modal.should_close() {
+            self.allowing = None;
+        }
+    }
+    /// Append a forwarding rule typed in a dialog: trims the pattern,
+    /// validates it, refuses an exact (pattern, subdomains) duplicate,
+    /// then appends to the live list the relay reads on every query and
+    /// persists the result. Shared by the allow dialog and the rules
+    /// editor.
+    fn add_rule(&mut self, pattern: &str, subdomains: bool) -> Result<(), String> {
+        let rule = DnsRule {
+            pattern: pattern.trim().to_owned(),
+            subdomains,
+        };
+        dns::validate_rule(&rule.pattern).map_err(|_| "Règle DNS invalide.")?;
+        // Scoped: the write guard must be released before persist()
+        // re-reads the list.
+        {
+            let mut rules = self.dns_rules.write().unwrap_or_else(|p| p.into_inner());
+            if rules.contains(&rule) {
+                return Err("Cette règle existe déjà.".into());
+            }
+            rules.push(rule);
+        }
+        self.persist()
     }
     /// The per-row Scripts menu, listing only the visible scripts. Disabled
     /// while a run is active. Each script offers a plain Run and an
@@ -751,10 +834,20 @@ impl App {
                 .with_decorations(false)
                 .with_inner_size([820.0, 420.0])
                 .with_min_inner_size([480.0, 240.0]);
+            // The button only names the domain to allow; the dialog
+            // itself is a ctx-level layer shown by the main window pass
+            // once every viewport has reported its clicks.
+            let mut allow = None;
             let close =
                 ctx.show_viewport_immediate(traffic_viewport(source), builder, |ui, class| {
-                    traffic_ui(ui, class, language, &title, &entries, filter)
+                    traffic_ui(ui, class, language, &title, &entries, filter, &mut allow)
                 });
+            if let Some(text) = allow {
+                self.allowing = Some(AllowState {
+                    text,
+                    subdomains: false,
+                });
+            }
             if close {
                 closed.push(source);
             }
@@ -952,6 +1045,9 @@ impl eframe::App for App {
         self.run_dialog(&ctx);
         // Shown last so that a Hide or Clear handled above already applies.
         self.traffic_windows(&ctx);
+        // The Allow buttons live in traffic viewports: their dialog is
+        // shown once they have all reported the row the user picked.
+        self.allow_dialog(&ctx);
     }
 }
 fn source_label(language: Language, source: Source) -> String {
@@ -1056,6 +1152,8 @@ fn matches(entry: &Entry, language: Language, lowercase_filter: &str) -> bool {
     .contains(lowercase_filter)
 }
 /// Content of one traffic window. Returns true when it must be closed.
+/// `allow` receives the name of a refused DNS row the user chose to
+/// allow, for the dialog the main window shows afterwards.
 fn traffic_ui(
     ui: &mut egui::Ui,
     class: egui::ViewportClass,
@@ -1063,6 +1161,7 @@ fn traffic_ui(
     title: &str,
     entries: &[Entry],
     filter: &mut String,
+    allow: &mut Option<String>,
 ) -> bool {
     // Without native multi-window support egui embeds the viewport in a
     // regular egui window of the main one, which brings its own frame.
@@ -1129,6 +1228,8 @@ fn traffic_ui(
                             language.text("Domaine / chemin", "Domain / path"),
                             "Type",
                             language.text("Résultat", "Result"),
+                            // The Allow action of a refused DNS row.
+                            "",
                         ] {
                             ui.strong(title);
                         }
@@ -1140,6 +1241,17 @@ fn traffic_ui(
                             ui.label(language.history_target(&entry.target));
                             ui.label(language.message(&entry.kind));
                             ui.label(language.message(&entry.result));
+                            // A refused DNS row names the domain that was
+                            // refused: offer to allow it straight away.
+                            // Anything else leaves the cell empty.
+                            if entry.category == Category::DnsRefused
+                                && dns::is_plain_domain(&entry.target)
+                                && ui
+                                    .small_button(language.text("Autoriser", "Allow"))
+                                    .clicked()
+                            {
+                                *allow = Some(entry.target.clone());
+                            }
                             ui.end_row();
                         }
                     });
@@ -1399,6 +1511,7 @@ mod tests {
                 new_device: String::new(),
                 new_name: String::new(),
                 naming: None,
+                allowing: None,
                 // Tests never read the system neighbour table.
                 neighbors: Neighbors::fixed(BTreeMap::new()),
                 server: None,
@@ -2199,6 +2312,251 @@ mod tests {
         assert!(Arc::ptr_eq(&forwarding.rules, &app.dns_rules));
         assert_eq!(forwarding.rules.read().unwrap()[0].pattern, "github.com");
     }
+    /// Opens device .42's traffic window and clicks its single Autoriser
+    /// button, leaving the allow dialog up. The device must have exactly
+    /// one refused DNS row so the button is unique.
+    fn open_allow_dialog(app: &mut App, ctx: &egui::Context) -> egui::FullOutput {
+        app.open_traffic(ctx, Source::Device(IpAddr::from(D42)));
+        pointer_frame(app, ctx, vec![]);
+        let out = pointer_frame(app, ctx, vec![]);
+        click(app, ctx, find(&out, "Autoriser").unwrap().center());
+        pointer_frame(app, ctx, vec![])
+    }
+    #[test]
+    fn allowing_a_refused_domain_straight_from_the_traffic_window() {
+        let (mut app, _) = app();
+        let path = temp_settings("allow");
+        app.path = Some(path.clone());
+        push(
+            &app,
+            42,
+            51234,
+            Category::DnsSuccess,
+            "ctest.cdn.nintendo.net",
+            "A local",
+        );
+        push(
+            &app,
+            42,
+            40000,
+            Category::DnsRefused,
+            "example.com",
+            "REFUSED",
+        );
+        let ctx = egui::Context::default();
+        app.open_traffic(&ctx, Source::Device(IpAddr::from(D42)));
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // Only the refused row carries the button; the success row none.
+        assert_eq!(find_all(&out, "Autoriser").len(), 1);
+        click(&mut app, &ctx, find(&out, "Autoriser").unwrap().center());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert_eq!(
+            app.allowing.as_ref().map(|state| state.text.as_str()),
+            Some("example.com"),
+            "the dialog opens with the refused name"
+        );
+        for text in [
+            "Autoriser un domaine",
+            "Inclure tous les sous-domaines",
+            "Enregistrer",
+            "Annuler",
+        ] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        // The prefilled field adds a second painted copy of the name the
+        // traffic row already shows.
+        assert!(find_all(&out, "example.com").len() >= 2);
+        // The checkbox is live: a wildcard pattern hides it again...
+        for _ in 0.."example.com".len() {
+            backspace(&mut app, &ctx);
+        }
+        type_text(&mut app, &ctx, "*.x.com");
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "*.x.com").is_some());
+        assert!(find(&out, "Inclure tous les sous-domaines").is_none());
+        // ...and a plain domain brings it back.
+        for _ in 0.."*.x.com".len() {
+            backspace(&mut app, &ctx);
+        }
+        type_text(&mut app, &ctx, "example.com");
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Inclure tous les sous-domaines").is_some());
+        // Cover the subdomains too, then save.
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Inclure tous les sous-domaines")
+                .unwrap()
+                .center(),
+        );
+        assert!(app.allowing.as_ref().is_some_and(|state| state.subdomains));
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        assert_eq!(app.allowing, None, "a successful save closes the dialog");
+        assert_eq!(app.error, None);
+        assert_eq!(
+            *app.dns_rules.read().unwrap(),
+            [DnsRule {
+                pattern: "example.com".into(),
+                subdomains: true
+            }]
+        );
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved.dns_rules,
+            [SavedRule {
+                pattern: "example.com".into(),
+                subdomains: true
+            }]
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Autoriser un domaine").is_none());
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn saving_an_existing_allow_rule_again_is_refused_as_a_duplicate() {
+        let (mut app, _) = app();
+        let path = temp_settings("allow-duplicate");
+        app.path = Some(path.clone());
+        // The exact rule the dialog would save is already live.
+        *app.dns_rules.write().unwrap() = vec![DnsRule {
+            pattern: "example.com".into(),
+            subdomains: false,
+        }];
+        push(
+            &app,
+            42,
+            40000,
+            Category::DnsRefused,
+            "example.com",
+            "REFUSED",
+        );
+        let ctx = egui::Context::default();
+        let out = open_allow_dialog(&mut app, &ctx);
+        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        // The duplicate is reported and the dialog stays open...
+        assert_eq!(app.error.as_deref(), Some("Cette règle existe déjà."));
+        assert_eq!(
+            app.allowing.as_ref().map(|state| state.text.as_str()),
+            Some("example.com")
+        );
+        // ...without adding anything.
+        assert_eq!(app.dns_rules.read().unwrap().len(), 1);
+        // The subdomains flag is part of the duplicate key: the same
+        // pattern with the flag flipped saves fine.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Inclure tous les sous-domaines")
+                .unwrap()
+                .center(),
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        assert_eq!(app.allowing, None);
+        assert_eq!(app.error, None, "the successful save clears the refusal");
+        assert_eq!(
+            *app.dns_rules.read().unwrap(),
+            [
+                DnsRule {
+                    pattern: "example.com".into(),
+                    subdomains: false
+                },
+                DnsRule {
+                    pattern: "example.com".into(),
+                    subdomains: true
+                },
+            ]
+        );
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.dns_rules.len(), 2);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn an_invalid_allow_pattern_is_refused_and_adds_nothing() {
+        let (mut app, _) = app();
+        let path = temp_settings("allow-invalid");
+        app.path = Some(path.clone());
+        push(
+            &app,
+            42,
+            40000,
+            Category::DnsRefused,
+            "example.com",
+            "REFUSED",
+        );
+        let ctx = egui::Context::default();
+        open_allow_dialog(&mut app, &ctx);
+        // Type an invalid pattern over the prefilled name.
+        for _ in 0.."example.com".len() {
+            backspace(&mut app, &ctx);
+        }
+        type_text(&mut app, &ctx, "a*.b");
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "a*.b").is_some());
+        assert!(find(&out, "Inclure tous les sous-domaines").is_none());
+        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        assert_eq!(app.error.as_deref(), Some("Règle DNS invalide."));
+        // The dialog stays open with the typed pattern, ready for a fix.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Autoriser un domaine").is_some());
+        assert!(find(&out, "a*.b").is_some());
+        // Nothing was added, neither live nor saved: the refused rule
+        // never reaches a settings file, which may not exist at all.
+        assert!(app.dns_rules.read().unwrap().is_empty());
+        let saved = std::fs::read_to_string(&path)
+            .map(|text| serde_json::from_str::<Settings>(&text).unwrap())
+            .unwrap_or_default();
+        assert!(saved.dns_rules.is_empty());
+        // Cancel then closes the dialog without saving anything.
+        click(&mut app, &ctx, find(&out, "Annuler").unwrap().center());
+        assert_eq!(app.allowing, None);
+        assert!(app.dns_rules.read().unwrap().is_empty());
+        // No file was ever written; clean up only if one appeared.
+        let _ = std::fs::remove_file(&path);
+    }
+    #[test]
+    fn cancel_closes_the_allow_dialog_without_saving() {
+        let (mut app, _) = app();
+        push(
+            &app,
+            42,
+            40000,
+            Category::DnsRefused,
+            "example.com",
+            "REFUSED",
+        );
+        let ctx = egui::Context::default();
+        let out = open_allow_dialog(&mut app, &ctx);
+        click(&mut app, &ctx, find(&out, "Annuler").unwrap().center());
+        assert_eq!(app.allowing, None);
+        assert!(app.dns_rules.read().unwrap().is_empty());
+        assert_eq!(app.error, None);
+    }
+    #[test]
+    fn an_unparsable_refused_row_has_no_allow_button() {
+        let (mut app, _) = app();
+        // A refused row whose name could not be decoded cannot become a
+        // rule: the button stays absent.
+        push(
+            &app,
+            42,
+            40000,
+            Category::DnsRefused,
+            "Paquet invalide",
+            "REFUSED",
+        );
+        let ctx = egui::Context::default();
+        app.open_traffic(&ctx, Source::Device(IpAddr::from(D42)));
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Autoriser").is_none());
+        assert_eq!(app.allowing, None);
+    }
     /// Rectangles outlined with the window border stroke.
     fn borders(out: &egui::FullOutput) -> Vec<egui::Rect> {
         fn visit(shape: &egui::epaint::Shape, found: &mut Vec<egui::Rect>) {
@@ -2237,8 +2595,17 @@ mod tests {
                 ..Default::default()
             };
             let mut filter = String::new();
+            let mut allow = None;
             let mut out = ctx.run_ui(input, |ui| {
-                traffic_ui(ui, class, Language::Fr, "Trafic", &[], &mut filter);
+                traffic_ui(
+                    ui,
+                    class,
+                    Language::Fr,
+                    "Trafic",
+                    &[],
+                    &mut filter,
+                    &mut allow,
+                );
             });
             out.textures_delta.clear();
             out
