@@ -2,7 +2,7 @@
 
 [English](README.md) | **Français**
 
-Application Rust native pour Windows, Linux et macOS : répondeurs DNS et HTTP locaux pour les tests de connexion Nintendo. Elle propose un démarrage/arrêt commun des services, une vue des requêtes par équipement avec un détail du trafic filtrable, et une icône dans la zone de notification.
+Application Rust native pour Windows, Linux et macOS : répondeurs DNS et HTTP locaux pour les tests de connexion Nintendo. Elle propose un démarrage/arrêt commun des services, une vue des requêtes par équipement avec un détail du trafic filtrable, une liste d'autorisation DNS facultative qui transmet les noms choisis via le résolveur de la machine hôte, et une icône dans la zone de notification.
 
 L'application reproduit des tests de connexion locaux. Elle ne configure ni adresses IP, DHCP, routage, partage de connexion ou pare-feu. Un test local réussi ne prouve pas l'accès aux services Nintendo et ne garantit pas l'absence de demandes de mise à jour. Le comportement Switch et Switch 2 doit être vérifié sur votre matériel.
 
@@ -71,7 +71,7 @@ Les instructions officielles Nintendo expliquent la [connexion Wi-Fi manuelle](h
 
 ### 4. Comprendre les limites d'isolation
 
-Le PC agit comme un DNS local « menteur » : les domaines de test Nintendo pris en charge renvoient vers le PC, qui répond aussi à leurs requêtes HTTP. Les autres domaines sont refusés sans transmettre les requêtes à un DNS Internet.
+Le PC agit comme un DNS local « menteur » : les domaines de test Nintendo pris en charge renvoient vers le PC, qui répond aussi à leurs requêtes HTTP. Les autres domaines sont refusés, sauf ceux qu'une règle DNS autorise : ces noms sont alors transmis au résolveur de la machine hôte (voir [Transfert DNS contrôlé](#transfert-dns-contrôlé)).
 
 **Le DNS seul n'est pas un pare-feu et ne garantit pas l'absence d'accès à Internet.** Il ne bloque pas les connexions vers des adresses IP connues ni les autres chemins réseau. Une passerelle inutilisée empêche le routage IPv4 normal, mais ne garantit pas l'isolation de tous les protocoles.
 
@@ -85,8 +85,8 @@ Oui : **Automatique / DHCP** peut attribuer l'adresse de la console tout en cons
 
 **Arrêter** arrête les deux services. **Équipements** affiche une ligne par équipement ayant contacté l'application, identifié par son adresse IP, avec quatre compteurs :
 
-- **Refus DNS :** requêtes vers d'autres domaines, auxquelles l'application répond `REFUSED`.
-- **Succès DNS :** requêtes auxquelles l'application répond avec l'IP annoncée.
+- **Refus DNS :** requêtes vers des domaines hors des réponses locales et des règles, auxquelles l'application répond `REFUSED`.
+- **Succès DNS :** requêtes auxquelles l'application répond avec l'IP annoncée, plus les noms autorisés transmis à l'amont (résultat `Transmis`).
 - **HTTP :** requêtes ayant reçu une réponse, quel que soit son statut.
 - **Autres :** tout le reste, par exemple les réponses `NODATA`, les paquets invalides, les erreurs, les délais dépassés et les connexions refusées.
 
@@ -153,7 +153,7 @@ scripts:
 
 ## Comportement des protocoles
 
-Le DNS utilise UDP et TCP. Les requêtes A pour les domaines suivants et leurs sous-domaines reçoivent l'IPv4 annoncée ; AAAA et les types non disponibles reçoivent une réponse vide. Les autres domaines sont refusés et aucune requête n'est transmise à Internet.
+Le DNS utilise UDP et TCP. Les requêtes A pour les domaines suivants et leurs sous-domaines reçoivent l'IPv4 annoncée ; AAAA et les types non disponibles reçoivent une réponse vide. Les autres domaines sont refusés, sauf ceux qu'une règle DNS autorise : ces noms sont transmis au résolveur de la machine hôte et répondus avec la réponse de l'amont, sans modification (voir [Transfert DNS contrôlé](#transfert-dns-contrôlé)).
 
 - `ctest.p01.ctest.srv.nintendo.net`
 - `ctest-ipv6.p01.ctest.srv.nintendo.net`
@@ -161,6 +161,31 @@ Le DNS utilise UDP et TCP. Les requêtes A pour les domaines suivants et leurs s
 - `conntest.nintendowifi.net`
 
 Le HTTP accepte les noms exacts ci-dessus. `GET /` répond `200 OK`, `X-Organization: Nintendo`, corps `ok`. `HEAD /` renvoie les mêmes en-têtes sans corps. Les autres chemins ou hôtes répondent 404 ; les méthodes non prises en charge répondent 405. Les connexions sont limitées à 64 clients, les requêtes à trois secondes et les en-têtes HTTP à 8 Kio.
+
+## Transfert DNS contrôlé
+
+Par défaut, le répondeur DNS n'accepte que les quatre domaines de test Nintendo ci-dessus et refuse tous les autres noms. Des **règles DNS** peuvent laisser passer certains noms : la requête correspondante est transmise au résolveur DNS du PC qui exécute l'application, et la réponse de l'amont est renvoyée à l'équipement sans modification. Les hôtes de test Nintendo restent locaux quelles que soient les règles : ils gardent leur réponse réécrite et ne sont jamais transmis.
+
+Les règles sont enregistrées dans `settings.json` (`dns_rules`) et prennent effet immédiatement, sans redémarrer les services : le serveur relit la liste partagée à chaque requête. Une règle prend l'une de trois formes :
+
+- un domaine simple, par exemple `example.com`, correspond uniquement à ce nom exact ;
+- le même domaine simple avec sa case **Inclure tous les sous-domaines** couvre aussi tous les noms en dessous, par exemple `www.example.com` ;
+- une étiquette `*` correspond exactement à une étiquette entière : `*.github.com` couvre `api.github.com`, mais ni `github.com` ni `a.b.github.com`.
+
+La case n'apparaît que tant que le motif est un domaine simple : un joker ignore l'indicateur, et l'enregistrement d'une règle avec joker le remet à zéro.
+
+Les règles se créent depuis deux endroits :
+
+- chaque ligne DNS refusée de la fenêtre de trafic d'un équipement propose un bouton **Autoriser** ; la boîte de dialogue s'ouvre préremplie avec le domaine refusé, modifiable en motif avant l'enregistrement ;
+- le bouton **Règles DNS**, à côté du bouton **Effacer** au-dessus du tableau **Équipements**, ouvre la boîte de dialogue des règles : la liste avec son compte, un bouton **Retirer** par règle et une zone d'ajout avec le même champ et la même case. Une règle peut être écrite avant qu'un équipement n'ait jamais demandé quoi que ce soit : un nom peut donc être pré-autorisé.
+
+Les noms autorisés sont résolus par le vrai DNS de la machine hôte. Les résolveurs du système sont découverts automatiquement : les entrées IPv4 `nameserver` de `/etc/resolv.conf` sous Linux et macOS, les serveurs DNS IPv4 des cartes réseau sous Windows. Une requête est transmise telle quelle, en UDP avec une nouvelle tentative, ou en DNS-over-TCP en une seule tentative lorsqu'elle est arrivée en TCP, et la réponse de l'amont est renvoyée à l'équipement sans modification : les réponses AAAA, les chaînes CNAME et les options EDNS sont conservées telles que reçues. Un relais est borné et ne bloque jamais l'écoute.
+
+La zone des paramètres propose un champ **DNS amont (surcharge, vide = auto)**, en dehors du bloc des services. Il force un résolveur précis pour les noms autorisés et s'applique immédiatement, comme les règles. Il accepte `hôte`, `hôte:port` ou `[adresse]:port` pour IPv6 ; vide signifie découverte automatique, et une valeur invalide est refusée plutôt qu'enregistrée.
+
+Protection contre les boucles : l'application ne transmet jamais à sa propre adresse, et une requête relayée qui revient dans les dix secondes, avec la même IP cliente, le même identifiant et le même nom, est coupée avec un SERVFAIL (`Boucle de relais`). Un amont silencieux répond SERVFAIL (`Amont indisponible`). Les deux comptent dans **Autres**. Un relais réussi compte dans **Succès DNS** avec le résultat `Transmis`.
+
+> **Sécurité :** autoriser un domaine ouvre un accès contrôlé à Internet pour l'équipement sur votre réseau. Le nom est résolu par le résolveur de votre propre machine, sans modification, et rien n'est filtré au-delà des règles elles-mêmes. N'autorisez que les noms que vous voulez vraiment laisser cet équipement atteindre.
 
 ## Diagnostic et vérification
 

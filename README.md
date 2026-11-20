@@ -2,7 +2,7 @@
 
 **English** | [Français](README-FR.md)
 
-Native Rust application for Windows, Linux, and macOS that runs local DNS and HTTP responders for Nintendo connection checks. It provides shared service controls, a per-device request overview with searchable traffic details, and a notification area icon.
+Native Rust application for Windows, Linux, and macOS that runs local DNS and HTTP responders for Nintendo connection checks. It provides shared service controls, a per-device request overview with searchable traffic details, an optional DNS allowlist that relays chosen names through the host machine's resolver, and a notification area icon.
 
 The application emulates local connection checks. It does not configure IP addresses, DHCP, routing, connection sharing, or firewall rules. A successful local connection test does not prove access to Nintendo services or guarantee that update prompts will disappear. Switch and Switch 2 behavior must be checked on your own hardware.
 
@@ -71,7 +71,7 @@ Nintendo's official instructions cover [manual Wi-Fi setup](https://www.nintendo
 
 ### 4. Understand the isolation limits
 
-The PC acts as a local DNS responder that redirects the supported Nintendo test domains to itself, then answers their HTTP requests. Other domains are refused without forwarding queries to an Internet DNS server.
+The PC acts as a local DNS responder that redirects the supported Nintendo test domains to itself, then answers their HTTP requests. Other domains are refused, except names allowed by a DNS rule, which are relayed through the host machine's own resolver (see [Controlled DNS forwarding](#controlled-dns-forwarding)).
 
 **DNS alone is not a firewall and does not guarantee Internet isolation.** It does not block connections to known IP addresses or other network paths. An unused gateway prevents normal IPv4 routing but does not guarantee isolation for every protocol.
 
@@ -85,8 +85,8 @@ Yes: **Automatic / DHCP** can assign the console's address while DNS remains man
 
 **Stop** stops both services. **Devices** lists one row per device that contacted the application, identified by its IP address, with four counters:
 
-- **DNS refusals:** queries for other domains, answered `REFUSED`.
-- **DNS successes:** queries answered with the advertised IP.
+- **DNS refusals:** queries for domains outside the local answers and the rules, answered `REFUSED`.
+- **DNS successes:** queries answered with the advertised IP, plus allowed names relayed upstream (result `Forwarded`).
 - **HTTP:** requests that received a response, whatever its status.
 - **Others:** everything else, such as `NODATA` answers, invalid packets, errors, timeouts, and refused connections.
 
@@ -153,7 +153,7 @@ scripts:
 
 ## Protocol behavior
 
-DNS supports UDP and TCP. A queries for these domains and their subdomains return the advertised IPv4 address; AAAA and unsupported record types receive an empty answer. Other domains are refused, and nothing is forwarded to the Internet.
+DNS supports UDP and TCP. A queries for these domains and their subdomains return the advertised IPv4 address; AAAA and unsupported record types receive an empty answer. Other domains are refused, except names a DNS rule allows: those are relayed to the host machine's resolver and answered with the upstream's reply, verbatim (see [Controlled DNS forwarding](#controlled-dns-forwarding)).
 
 - `ctest.p01.ctest.srv.nintendo.net`
 - `ctest-ipv6.p01.ctest.srv.nintendo.net`
@@ -161,6 +161,31 @@ DNS supports UDP and TCP. A queries for these domains and their subdomains retur
 - `conntest.nintendowifi.net`
 
 HTTP accepts the exact hostnames above. `GET /` returns `200 OK`, `X-Organization: Nintendo`, and body `ok`. `HEAD /` returns the same headers without a body. Other paths or hosts return 404; unsupported methods return 405. Connections are limited to 64 clients, requests to three seconds, and HTTP headers to 8 KiB.
+
+## Controlled DNS forwarding
+
+By default, the DNS responder answers only the four Nintendo test domains above and refuses every other name. **DNS rules** optionally let chosen names through instead: a matching query is relayed to the DNS resolver of the PC running the application, and the upstream's reply is returned to the device unchanged. The Nintendo test hosts stay local whatever the rules say: they keep their rewritten answer and are never forwarded.
+
+Rules are stored in `settings.json` (`dns_rules`) and take effect immediately, without restarting the services: the server re-reads the shared rule list for every query. A rule is one of three shapes:
+
+- a plain domain, such as `example.com`, matches only that exact name;
+- the same plain domain with its **Include all subdomains** checkbox also matches every name below it, such as `www.example.com`;
+- a `*` matches exactly one whole label: `*.github.com` matches `api.github.com`, but neither `github.com` nor `a.b.github.com`.
+
+The checkbox only appears while the pattern is a plain domain: a wildcard ignores the flag, and saving a wildcard rule clears it.
+
+Rules are created from two places:
+
+- each refused DNS row in a device's traffic window offers **Allow**; the dialog opens prefilled with the refused domain, which you can edit into a pattern before saving;
+- the **DNS rules** button, next to **Clear** above the **Devices** table, opens the rules dialog: the rule list with its count, a **Remove** button per rule, and an add area with the same field and checkbox. A rule can be written before any device ever asks, so a name can be pre-authorized.
+
+Allowed names are resolved by the host machine's real DNS. The system resolvers are discovered automatically: the IPv4 `nameserver` entries of `/etc/resolv.conf` on Linux and macOS, the network adapters' IPv4 DNS servers on Windows. A query is relayed verbatim, UDP with one retry, or DNS-over-TCP as a single attempt when it arrived over TCP, and the upstream's reply is returned to the device unchanged: AAAA answers, CNAME chains, and EDNS options are preserved as received. A relay is bounded and never blocks the listener.
+
+The settings area has an **Upstream DNS (override, empty = auto)** field, outside the services block. It forces one specific resolver for allowed names and applies immediately, like the rules. It accepts `host`, `host:port`, or `[address]:port` for IPv6; empty means automatic discovery, and an invalid value is refused rather than saved.
+
+Loop protection: the application never relays to its own address, and a relayed query seen again within ten seconds, with the same client IP, id, and name, is cut with a SERVFAIL (`Relay loop`). An upstream that stays silent answers SERVFAIL (`Upstream unavailable`). Both count in **Others**. A successful relay counts in **DNS successes** with the result `Forwarded`.
+
+> **Security:** allowing a domain opens controlled Internet access for the device on your network. The name is resolved by your machine's own resolver, unmodified, and nothing is filtered beyond the rules themselves. Only allow names you want that device to reach.
 
 ## Troubleshooting and verification
 
