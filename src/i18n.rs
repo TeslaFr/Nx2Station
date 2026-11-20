@@ -59,6 +59,12 @@ pub struct Settings {
     /// reusing a compatible system runtime (the default) when one is present.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub force_standalone: bool,
+    /// DNS names allowed through to the real upstream resolver.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dns_rules: Vec<SavedRule>,
+    /// Manual upstream DNS server; empty means the system's own resolvers.
+    #[serde(default)]
+    pub upstream_override: String,
 }
 /// A device remembered across sessions because the user added or named it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +74,14 @@ pub struct SavedDevice {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub added: bool,
+}
+/// A DNS forwarding rule remembered across sessions: names matching the
+/// pattern are relayed to the real upstream resolver.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedRule {
+    pub pattern: String,
+    #[serde(default)]
+    pub subdomains: bool,
 }
 pub fn config_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("org", "NX2Station", "NX2Station")
@@ -391,6 +405,15 @@ const ERROR_TEXT: &[(&str, &str)] = &[
         "Requête annulée ou délai dépassé",
         "Request cancelled or timed out",
     ),
+    ("Transmis", "Forwarded"),
+    ("Boucle de relais", "Relay loop"),
+    ("Amont indisponible", "Upstream unavailable"),
+    ("Règle DNS invalide.", "Invalid DNS rule."),
+    ("Cette règle existe déjà.", "This rule already exists."),
+    (
+        "Adresse DNS amont invalide.",
+        "Invalid upstream DNS address.",
+    ),
     ("En-têtes HTTP trop longs", "HTTP headers too large"),
     ("Un en-tête Host est requis", "A Host header is required"),
     ("Limite de connexions", "Connection limit"),
@@ -530,6 +553,42 @@ mod tests {
         );
     }
     #[test]
+    fn settings_without_dns_keys_load_empty_rules_and_a_blank_override() {
+        let old: Settings =
+            serde_json::from_str(r#"{"listen":"192.168.1.27","answer":"192.168.1.27"}"#).unwrap();
+        assert!(old.dns_rules.is_empty());
+        assert_eq!(old.upstream_override, "");
+        // An empty rule list is not written back; the override always is.
+        let saved = serde_json::to_value(&old).unwrap();
+        assert!(saved.get("dns_rules").is_none());
+        assert_eq!(saved["upstream_override"], "");
+    }
+    #[test]
+    fn dns_rules_and_the_override_round_trip() {
+        let saved: Settings = serde_json::from_str(
+            r#"{"answer":"192.168.1.27","upstream_override":"192.168.1.1:5353","dns_rules":[{"pattern":"github.com"},{"pattern":"example.net","subdomains":true},{"pattern":"*.nintendo.net"}]}"#,
+        )
+        .unwrap();
+        let rule = |pattern: &str, subdomains: bool| SavedRule {
+            pattern: pattern.into(),
+            subdomains,
+        };
+        // One rule of each shape; a missing `subdomains` key means false.
+        assert_eq!(
+            saved.dns_rules,
+            [
+                rule("github.com", false),
+                rule("example.net", true),
+                rule("*.nintendo.net", false),
+            ]
+        );
+        assert_eq!(saved.upstream_override, "192.168.1.1:5353");
+        let reloaded: Settings =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(reloaded.dns_rules, saved.dns_rules);
+        assert_eq!(reloaded.upstream_override, saved.upstream_override);
+    }
+    #[test]
     fn malformed_saved_devices_do_not_discard_the_other_settings() {
         let entries = r#"[{"ip":"192.168.1.300"},{"name":"no ip"},{"ip":"192.168.1.5","name":5},{"ip":"192.168.1.6","added":"yes"},{"ip":"::1"},7,{"ip":"192.168.1.60","name":"Dock","added":true}]"#;
         for (devices, kept) in [("null", 0), ("{}", 0), (r#""x""#, 0), (entries, 1)] {
@@ -560,5 +619,22 @@ mod tests {
             Language::En.message("ctest.cdn.nintendo.net"),
             "ctest.cdn.nintendo.net"
         );
+    }
+    #[test]
+    fn relay_results_and_dns_rule_errors_translate() {
+        for (french, english) in [
+            ("Transmis", "Forwarded"),
+            ("Boucle de relais", "Relay loop"),
+            ("Amont indisponible", "Upstream unavailable"),
+            ("Règle DNS invalide.", "Invalid DNS rule."),
+            ("Cette règle existe déjà.", "This rule already exists."),
+            (
+                "Adresse DNS amont invalide.",
+                "Invalid upstream DNS address.",
+            ),
+        ] {
+            assert_eq!(Language::En.message(french), english, "{french}");
+            assert_eq!(Language::Fr.message(french), french);
+        }
     }
 }

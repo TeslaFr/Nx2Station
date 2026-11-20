@@ -64,8 +64,10 @@ pub fn is_self(own: Option<SocketAddr>, candidate: SocketAddr) -> bool {
 }
 
 /// The manual override as an address: `host[:port]` with the default
-/// DNS port when bare. Empty or malformed text means auto.
-fn parse_override(text: &str) -> Option<SocketAddr> {
+/// DNS port when bare. Empty or malformed text means auto. Public so the
+/// settings UI can validate its field with the very parser the relay
+/// client uses.
+pub fn parse_override(text: &str) -> Option<SocketAddr> {
     let text = text.trim();
     if text.is_empty() {
         return None;

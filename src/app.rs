@@ -1,5 +1,5 @@
 use crate::{
-    i18n::{self, Language, SavedDevice, Settings},
+    i18n::{self, Language, SavedDevice, SavedRule, Settings},
     neighbors::Neighbors,
     runner::{
         self, Runner, Status,
@@ -7,19 +7,24 @@ use crate::{
         exec::{Line, Stream},
     },
     tray::{Action, Tray},
+    upstream::{self, HostUpstream},
 };
 use eframe::egui::{self, Color32, RichText};
 use nx2_station::{
     config::{Config, DNS_PORT, HTTP_PORT},
+    dns::{self, DnsRule},
     history::{Entry, History, Source},
-    server::Server,
+    server::{DnsForwarding, Server},
 };
 use std::{
     collections::BTreeMap,
-    net::{IpAddr, Ipv4Addr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::Arc,
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Mutex, RwLock,
+        mpsc::{self, Receiver},
+    },
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
@@ -52,6 +57,12 @@ pub struct App {
     /// Always provision the private, downloaded runtime instead of reusing a
     /// compatible system one; persisted in the settings, applied at next launch.
     force_standalone: bool,
+    /// Live DNS forwarding rules, shared with the server: the relay reads the
+    /// list again on every query, so an edit applies without a restart.
+    dns_rules: Arc<RwLock<Vec<DnsRule>>>,
+    /// Manual upstream DNS address, shared with the relay client the same
+    /// way: it re-reads the string on every query; empty means auto.
+    upstream_override: Arc<Mutex<String>>,
     /// Drives script runs; the real `Runner` in the app, a fake in tests.
     runner: Arc<dyn ScriptRunner>,
     /// Private directory where runtimes and project trees are cached.
@@ -136,6 +147,12 @@ impl App {
         };
         let language = settings.language.unwrap_or_else(i18n::system_language);
         let config = settings.network;
+        // The saved rules are validated once at startup; the live list then
+        // lives in the App and is read by the server on every query.
+        let dns_rules = Arc::new(RwLock::new(restore_rules(settings.dns_rules)));
+        // The manual override is shared with the relay client: a change
+        // applies to the next query without restarting the services.
+        let upstream_override = Arc::new(Mutex::new(settings.upstream_override));
         let (tx, actions) = mpsc::channel();
         let tray = match Tray::start(cc.egui_ctx.clone(), tx, language) {
             Ok(t) => Some(t),
@@ -189,6 +206,8 @@ impl App {
             scripts,
             confirmed_sources: settings.confirmed_sources,
             force_standalone: settings.force_standalone,
+            dns_rules,
+            upstream_override,
             runner: Arc::new(Runner::new()),
             data_dir: i18n::data_dir(),
             pending_run: None,
@@ -226,6 +245,17 @@ impl App {
         config.validate()?;
         Ok(config)
     }
+    /// The forwarding state handed to the server on start: the rule list and
+    /// the override string are the very Arcs the app holds, so the relay sees
+    /// later edits without a restart. `own` is our own DNS listener, which the
+    /// upstream drops from the discovered resolvers to avoid a relay loop.
+    fn forwarding(&self, cfg: &Config) -> DnsForwarding {
+        let own = SocketAddr::new(IpAddr::V4(cfg.listen), cfg.dns_port);
+        DnsForwarding {
+            rules: self.dns_rules.clone(),
+            upstream: Arc::new(HostUpstream::new(Some(own), self.upstream_override.clone())),
+        }
+    }
     fn persist(&self) -> Result<(), String> {
         let path = self
             .path
@@ -237,6 +267,21 @@ impl App {
             network: self.config.clone(),
             language: self.language_override,
             devices: self.devices.values().cloned().collect(),
+            dns_rules: self
+                .dns_rules
+                .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .map(|rule| SavedRule {
+                    pattern: rule.pattern.clone(),
+                    subdomains: rule.subdomains,
+                })
+                .collect(),
+            upstream_override: self
+                .upstream_override
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone(),
             confirmed_sources: self.confirmed_sources.clone(),
             force_standalone: self.force_standalone,
         })
@@ -251,7 +296,9 @@ impl App {
         self.server.take();
         self.error = None;
         match self.parse_config().and_then(|cfg| {
-            Server::start(cfg.clone(), self.history.clone(), None).map(|server| (cfg, server))
+            let forwarding = self.forwarding(&cfg);
+            Server::start(cfg.clone(), self.history.clone(), Some(forwarding))
+                .map(|server| (cfg, server))
         }) {
             Ok((cfg, server)) => {
                 self.config = cfg;
@@ -853,6 +900,47 @@ impl eframe::App for App {
             // stays enabled while the services run. Persisted immediately; takes
             // effect at the next script launch.
             if ui.checkbox(&mut self.force_standalone, language.text("Toujours utiliser les runtimes privés (télécharger)", "Always use private runtimes (download)")).changed(){self.error=self.persist().err();}
+            // Manual upstream DNS server, independent of DNS/HTTP like the
+            // checkbox above: the relay client re-reads the shared string on
+            // every query, so a change applies at once, without a restart.
+            // Empty means the system's own resolvers; a value that does not
+            // parse is refused with an error and not saved.
+            let changed = ui
+                .horizontal(|ui| {
+                    ui.label(language.text(
+                        "DNS amont (surcharge, vide = auto)",
+                        "Upstream DNS (override, empty = auto)",
+                    ));
+                    let mut text = self
+                        .upstream_override
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    ui.add(
+                        egui::TextEdit::singleline(&mut *text)
+                            .desired_width(160.0)
+                            .hint_text("auto")
+                            .id_salt("upstream_override"),
+                    )
+                    .on_hover_text(language.text(
+                        "Adresse du résolveur DNS utilisé pour les noms autorisés : hôte, hôte:port ou [adresse]:port pour IPv6 ; vide = automatique.",
+                        "Address of the DNS resolver used for allowed names: host, host:port or [address]:port for IPv6; empty = automatic.",
+                    ))
+                    .changed()
+                })
+                .inner;
+            if changed {
+                let text = self
+                    .upstream_override
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .trim()
+                    .to_owned();
+                if text.is_empty() || upstream::parse_override(&text).is_some() {
+                    self.error = self.persist().err();
+                } else {
+                    self.error = Some("Adresse DNS amont invalide.".into());
+                }
+            }
             self.devices_ui(ui);
         });
         paint_window_border(root, window);
@@ -911,6 +999,23 @@ fn restore_devices(history: &History, saved: Vec<SavedDevice>) -> BTreeMap<Ipv4A
         devices.insert(device.ip, device);
     }
     devices
+}
+/// Rebuilds the forwarding rules from the settings file, which may have
+/// been edited by hand: patterns are trimmed, invalid ones are dropped,
+/// and the first entry wins for a repeated (pattern, subdomains) pair.
+fn restore_rules(saved: Vec<SavedRule>) -> Vec<DnsRule> {
+    let mut rules = Vec::new();
+    for rule in saved {
+        let candidate = DnsRule {
+            pattern: rule.pattern.trim().to_owned(),
+            subdomains: rule.subdomains,
+        };
+        if dns::validate_rule(&candidate.pattern).is_err() || rules.contains(&candidate) {
+            continue;
+        }
+        rules.push(candidate);
+    }
+    rules
 }
 fn traffic_viewport(source: Source) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("traffic", source))
@@ -1288,6 +1393,8 @@ mod tests {
                 scripts: Vec::new(),
                 confirmed_sources: Vec::new(),
                 force_standalone: false,
+                dns_rules: Arc::new(RwLock::new(Vec::new())),
+                upstream_override: Arc::new(Mutex::new(String::new())),
                 runner,
                 // A real data dir so runs reach the fake runner; tests that need
                 // the "missing data dir" path clear it explicitly.
@@ -1463,6 +1570,24 @@ mod tests {
             pressed,
             modifiers: egui::Modifiers::default(),
         }
+    }
+    /// Types `text` into the focused text field, as one input burst.
+    fn type_text(app: &mut App, ctx: &egui::Context, text: &str) {
+        pointer_frame(app, ctx, vec![egui::Event::Text(text.into())]);
+    }
+    /// One Backspace press in the focused text field.
+    fn backspace(app: &mut App, ctx: &egui::Context) {
+        pointer_frame(
+            app,
+            ctx,
+            vec![egui::Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
     }
     #[test]
     fn empty_header_and_its_padding_can_drag_the_window() {
@@ -1955,6 +2080,92 @@ mod tests {
         assert!(rows[0].added);
         assert_eq!(rows[0].source, Source::Device(IpAddr::from(D60)));
     }
+    #[test]
+    fn restored_rules_drop_invalid_entries_and_keep_the_first_duplicate() {
+        let saved = |pattern: &str, subdomains: bool| SavedRule {
+            pattern: pattern.into(),
+            subdomains,
+        };
+        // Hand-edited junk: invalid patterns are dropped, a repeated
+        // (pattern, subdomains) pair keeps its first entry, and the
+        // surrounding whitespace is trimmed away.
+        assert_eq!(
+            restore_rules(vec![
+                saved("  github.com  ", false),
+                saved("a..b", false),
+                saved("*middle.com", false),
+                saved("-lead.com", true),
+                saved("github.com", false),
+                saved("github.com", true),
+                saved("example.net", true),
+                saved("example.net", true),
+            ]),
+            [
+                DnsRule {
+                    pattern: "github.com".into(),
+                    subdomains: false
+                },
+                DnsRule {
+                    pattern: "github.com".into(),
+                    subdomains: true
+                },
+                DnsRule {
+                    pattern: "example.net".into(),
+                    subdomains: true
+                },
+            ]
+        );
+        assert!(restore_rules(Vec::new()).is_empty());
+    }
+    #[test]
+    fn the_live_rule_list_and_the_override_are_persisted_together() {
+        let (mut app, _) = app();
+        let path = temp_settings("dns-rules");
+        app.path = Some(path.clone());
+        *app.dns_rules.write().unwrap() = restore_rules(vec![
+            SavedRule {
+                pattern: "github.com".into(),
+                subdomains: false,
+            },
+            SavedRule {
+                pattern: "*.nintendo.net".into(),
+                subdomains: false,
+            },
+        ]);
+        *app.upstream_override.lock().unwrap() = "192.168.1.1:5353".into();
+        app.error = app.persist().err();
+        assert_eq!(app.error, None);
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved.dns_rules,
+            [
+                SavedRule {
+                    pattern: "github.com".into(),
+                    subdomains: false
+                },
+                SavedRule {
+                    pattern: "*.nintendo.net".into(),
+                    subdomains: false
+                },
+            ]
+        );
+        assert_eq!(saved.upstream_override, "192.168.1.1:5353");
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn the_server_reads_the_live_rule_list_through_the_shared_arc() {
+        let (app, _) = app();
+        *app.dns_rules.write().unwrap() = restore_rules(vec![SavedRule {
+            pattern: "github.com".into(),
+            subdomains: false,
+        }]);
+        let forwarding = app.forwarding(&app.parse_config().unwrap());
+        // The very Arc the app holds: later edits are seen by the relay
+        // without a restart.
+        assert!(Arc::ptr_eq(&forwarding.rules, &app.dns_rules));
+        assert_eq!(forwarding.rules.read().unwrap()[0].pattern, "github.com");
+    }
     /// Rectangles outlined with the window border stroke.
     fn borders(out: &egui::FullOutput) -> Vec<egui::Rect> {
         fn visit(shape: &egui::epaint::Shape, found: &mut Vec<egui::Rect>) {
@@ -2180,6 +2391,54 @@ mod tests {
         let launched = fake.launched();
         assert_eq!(launched.len(), 1);
         assert!(launched[0].3, "launch must receive force_standalone = true");
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn the_override_field_persists_valid_values_and_refuses_garbage() {
+        let (mut app, _) = app();
+        let path = temp_settings("override");
+        app.path = Some(path.clone());
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let label = "DNS amont (surcharge, vide = auto)";
+        // The field lives below the runtimes checkbox, outside the grid
+        // that is locked while the services run.
+        assert!(
+            find(&out, label).unwrap().top()
+                > find(&out, "Toujours utiliser les runtimes privés (télécharger)")
+                    .unwrap()
+                    .top()
+        );
+        // Click the empty field, located through its hint, to focus it.
+        click(&mut app, &ctx, find(&out, "auto").unwrap().center());
+        type_text(&mut app, &ctx, "192.168.1.1");
+        // A valid value drives the field (egui paints the first typed
+        // letter one frame late), is shared with the relay client and
+        // saved at once.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "192.168.1.1").is_some());
+        assert_eq!(app.error, None);
+        assert_eq!(*app.upstream_override.lock().unwrap(), "192.168.1.1");
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.upstream_override, "192.168.1.1");
+        // Garbage is refused: an error is shown and the file keeps the
+        // last valid value.
+        type_text(&mut app, &ctx, "nope");
+        assert_eq!(app.error.as_deref(), Some("Adresse DNS amont invalide."));
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.upstream_override, "192.168.1.1");
+        // Clearing the field returns to automatic discovery and saves.
+        for _ in 0.."192.168.1.1nope".len() {
+            backspace(&mut app, &ctx);
+        }
+        assert_eq!(app.error, None);
+        assert_eq!(*app.upstream_override.lock().unwrap(), "");
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.upstream_override, "");
         std::fs::remove_file(path).unwrap();
     }
     #[test]
