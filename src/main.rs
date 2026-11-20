@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod app;
+mod banned;
 mod i18n;
 mod neighbors;
 #[cfg(target_os = "linux")]

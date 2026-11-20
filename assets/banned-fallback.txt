@@ -1,0 +1,46 @@
+# Source: https://gitlab.com/a/90dns (Unbound/90dns.conf)
+# Extracted: 2026-11-20
+# 90DNS LICENSE: https://gitlab.com/a/90dns/-/blob/master/LICENSE
+api-ipv6.p01.lp1.ctest.srv.nintendo.net
+api.p01.lp1.ctest.srv.nintendo.net
+conntest.nintendowifi.net
+ctest.cdn.nintendo.net
+ctest-dl.p01.lp1.ctest.srv.nintendo.net
+ctest.p01.ctest.srv.nintendo.net
+ctest-ul.p01.lp1.ctest.srv.nintendo.net
+nega-lp1-upload.s3.us-east-1.amazonaws.com
+nintendo.at
+nintendo.be
+nintendo.ch
+nintendo.co.jp
+nintendo.co.kr
+nintendo.co.nz
+nintendo.co.uk
+nintendo.co.za
+nintendo.com
+nintendo.com.au
+nintendo.com.hk
+nintendo.de
+nintendo.dk
+nintendo-europe.com
+nintendo.es
+nintendo.fi
+nintendo.fr
+nintendo.gr
+nintendo.hu
+nintendo.it
+nintendo.jp
+nintendo.net
+nintendo.nl
+nintendo.no
+nintendo.pl
+nintendo.pt
+nintendo.ru
+nintendo.se
+nintendods.cz
+nintendoswitch.cn
+nintendoswitch.com
+nintendoswitch.com.cn
+nintendo.tw
+nintendowifi.net
+scsi-upload-lp1.s3.us-west-2.amazonaws.com
