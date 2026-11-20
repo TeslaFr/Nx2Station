@@ -161,6 +161,52 @@ pub fn respond(packet: &[u8], address: Ipv4Addr) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Build the sinkhole reply for a banned name. The question is echoed and
+/// A queries answer `0.0.0.0`, AAAA queries answer `::`, with class IN and
+/// TTL 60; every other type gets a clean empty answer (rcode 0, no
+/// records). An undecodable packet is an error, mirroring `respond`.
+pub fn sinkhole(packet: &[u8]) -> Result<Vec<u8>, String> {
+    let (name, kind, class) = question(packet)?;
+    let answer = kind == 1 || kind == 28;
+    let mut out = vec![
+        packet[0],
+        packet[1],
+        0x80 | (packet[2] & 1),
+        0,
+        0,
+        1,
+        0,
+        u8::from(answer),
+        0,
+        0,
+        0,
+        0,
+    ];
+    if !name.is_empty() {
+        for label in name.split('.') {
+            out.push(label.len() as u8);
+            out.extend(label.as_bytes());
+        }
+    }
+    out.push(0);
+    out.extend(kind.to_be_bytes());
+    out.extend(class.to_be_bytes());
+    if answer {
+        out.extend([0xc0, 12]);
+        out.extend(kind.to_be_bytes());
+        out.extend(class.to_be_bytes());
+        out.extend([0, 0, 0, 60]);
+        if kind == 1 {
+            out.extend([0, 4]);
+            out.extend([0; 4]); // 0.0.0.0
+        } else {
+            out.extend([0, 16]);
+            out.extend([0; 16]); // ::
+        }
+    }
+    Ok(out)
+}
+
 /// Build a SERVFAIL reply echoing the header of `packet`, with QR set and
 /// rcode 2. The question is copied back when it can be decoded; an
 /// undecodable packet gets a header-only reply.
@@ -243,6 +289,57 @@ mod tests {
         assert_eq!(reply[3] & 0x0f, 2);
         assert_eq!(&reply[12..], &query[12..]);
         assert_eq!(servfail(&query[..4]).len(), 12);
+    }
+
+    #[test]
+    fn sinkhole_answers_a_queries_with_the_zero_address() {
+        // Minimal valid A query for a.b: QR set, rcode 0, QD 1, AN 1, and
+        // the answer record points at 0.0.0.0 with class IN and TTL 60.
+        let mut query = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        query.extend([1, b'a', 1, b'b', 0, 0, 1, 0, 1]);
+        let reply = sinkhole(&query).unwrap();
+        assert_eq!(reply[2] & 0x80, 0x80);
+        assert_eq!(reply[3] & 0x0f, 0);
+        assert_eq!(&reply[4..12], &[0, 1, 0, 1, 0, 0, 0, 0]);
+        assert_eq!(&reply[12..21], &query[12..21]);
+        assert_eq!(
+            &reply[21..],
+            &[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn sinkhole_answers_aaaa_queries_with_the_unspecified_address() {
+        let mut query = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        query.extend([1, b'a', 1, b'b', 0, 0, 28, 0, 1]);
+        let reply = sinkhole(&query).unwrap();
+        assert_eq!(reply[3] & 0x0f, 0);
+        assert_eq!(&reply[4..12], &[0, 1, 0, 1, 0, 0, 0, 0]);
+        assert_eq!(
+            &reply[21..],
+            &[
+                0xc0, 12, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0
+            ]
+        );
+    }
+
+    #[test]
+    fn sinkhole_answers_other_types_with_an_empty_reply() {
+        // TXT query: a clean NODATA-style answer, question echoed, no record.
+        let mut query = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        query.extend([1, b'a', 1, b'b', 0, 0, 16, 0, 1]);
+        let reply = sinkhole(&query).unwrap();
+        assert_eq!(reply[2] & 0x80, 0x80);
+        assert_eq!(reply[3] & 0x0f, 0);
+        assert_eq!(&reply[4..12], &[0, 1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(reply.len(), query.len());
+        assert_eq!(&reply[12..], &query[12..]);
+    }
+
+    #[test]
+    fn sinkhole_rejects_undecodable_packets() {
+        assert!(sinkhole(&[0x12, 0x34, 0x01, 0x00]).is_err());
     }
 
     #[test]
