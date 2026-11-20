@@ -62,7 +62,12 @@ pub struct App {
     dns_rules: Arc<RwLock<Vec<DnsRule>>>,
     /// Manual upstream DNS address, shared with the relay client the same
     /// way: it re-reads the string on every query; empty means auto.
+    /// Only a valid or empty value is ever committed here, so neither
+    /// the live setting nor the settings file can hold anything else.
     upstream_override: Arc<Mutex<String>>,
+    /// The override editor's own text buffer: unlike the live setting
+    /// above, it may hold refused text until the user fixes it.
+    override_edit: String,
     /// Drives script runs; the real `Runner` in the app, a fake in tests.
     runner: Arc<dyn ScriptRunner>,
     /// Private directory where runtimes and project trees are cached.
@@ -152,7 +157,11 @@ impl App {
         let dns_rules = Arc::new(RwLock::new(restore_rules(settings.dns_rules)));
         // The manual override is shared with the relay client: a change
         // applies to the next query without restarting the services.
-        let upstream_override = Arc::new(Mutex::new(settings.upstream_override));
+        // The editor buffer may show a hand-edited invalid value for
+        // the user to fix; the live setting only ever holds a valid
+        // or empty one.
+        let (override_edit, upstream_override) = restore_override(&settings.upstream_override);
+        let upstream_override = Arc::new(Mutex::new(upstream_override));
         let (tx, actions) = mpsc::channel();
         let tray = match Tray::start(cc.egui_ctx.clone(), tx, language) {
             Ok(t) => Some(t),
@@ -208,6 +217,7 @@ impl App {
             force_standalone: settings.force_standalone,
             dns_rules,
             upstream_override,
+            override_edit,
             runner: Arc::new(Runner::new()),
             data_dir: i18n::data_dir(),
             pending_run: None,
@@ -903,20 +913,17 @@ impl eframe::App for App {
             // Manual upstream DNS server, independent of DNS/HTTP like the
             // checkbox above: the relay client re-reads the shared string on
             // every query, so a change applies at once, without a restart.
-            // Empty means the system's own resolvers; a value that does not
-            // parse is refused with an error and not saved.
+            // The editor works on its own buffer: only a trimmed, valid or
+            // empty value is committed to the live setting and saved, so
+            // refused text never reaches the file or the next query.
             let changed = ui
                 .horizontal(|ui| {
                     ui.label(language.text(
                         "DNS amont (surcharge, vide = auto)",
                         "Upstream DNS (override, empty = auto)",
                     ));
-                    let mut text = self
-                        .upstream_override
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
                     ui.add(
-                        egui::TextEdit::singleline(&mut *text)
+                        egui::TextEdit::singleline(&mut self.override_edit)
                             .desired_width(160.0)
                             .hint_text("auto")
                             .id_salt("upstream_override"),
@@ -929,13 +936,10 @@ impl eframe::App for App {
                 })
                 .inner;
             if changed {
-                let text = self
-                    .upstream_override
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .trim()
-                    .to_owned();
+                let text = self.override_edit.trim().to_owned();
+                self.override_edit = text.clone();
                 if text.is_empty() || upstream::parse_override(&text).is_some() {
+                    *self.upstream_override.lock().unwrap_or_else(|p| p.into_inner()) = text;
                     self.error = self.persist().err();
                 } else {
                     self.error = Some("Adresse DNS amont invalide.".into());
@@ -1016,6 +1020,20 @@ fn restore_rules(saved: Vec<SavedRule>) -> Vec<DnsRule> {
         rules.push(candidate);
     }
     rules
+}
+/// What the override editor shows and what the live setting holds after
+/// loading the file, which may have been edited by hand: a valid or
+/// empty value, trimmed, goes into both; a non-empty invalid one stays
+/// visible in the editor so the user can fix it, while the live
+/// setting starts empty so no later save can write the junk back.
+fn restore_override(loaded: &str) -> (String, String) {
+    let text = loaded.trim().to_owned();
+    let live = if text.is_empty() || upstream::parse_override(&text).is_some() {
+        text.clone()
+    } else {
+        String::new()
+    };
+    (text, live)
 }
 fn traffic_viewport(source: Source) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("traffic", source))
@@ -1395,6 +1413,7 @@ mod tests {
                 force_standalone: false,
                 dns_rules: Arc::new(RwLock::new(Vec::new())),
                 upstream_override: Arc::new(Mutex::new(String::new())),
+                override_edit: String::new(),
                 runner,
                 // A real data dir so runs reach the fake runner; tests that need
                 // the "missing data dir" path clear it explicitly.
@@ -2118,6 +2137,20 @@ mod tests {
         assert!(restore_rules(Vec::new()).is_empty());
     }
     #[test]
+    fn a_hand_edited_invalid_override_shows_in_the_editor_but_never_goes_live() {
+        // A valid or blank loaded value, trimmed, reaches both the
+        // editor buffer and the live setting.
+        assert_eq!(
+            restore_override("  192.168.1.1:5353  "),
+            ("192.168.1.1:5353".to_owned(), "192.168.1.1:5353".to_owned())
+        );
+        assert_eq!(restore_override("   "), (String::new(), String::new()));
+        // A hand-edited invalid value stays visible in the editor so
+        // the user can fix it, but the live setting starts blank, so
+        // no later save can write the junk back to the file.
+        assert_eq!(restore_override("junk"), ("junk".to_owned(), String::new()));
+    }
+    #[test]
     fn the_live_rule_list_and_the_override_are_persisted_together() {
         let (mut app, _) = app();
         let path = temp_settings("dns-rules");
@@ -2423,14 +2456,45 @@ mod tests {
         let saved: Settings =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.upstream_override, "192.168.1.1");
-        // Garbage is refused: an error is shown and the file keeps the
-        // last valid value.
+        // Garbage is refused: an error is shown, and the live setting
+        // keeps the last valid value - the editor works on its own
+        // buffer, so the junk never becomes the active override.
         type_text(&mut app, &ctx, "nope");
         assert_eq!(app.error.as_deref(), Some("Adresse DNS amont invalide."));
+        assert_eq!(
+            *app.upstream_override.lock().unwrap(),
+            "192.168.1.1",
+            "refused text must never become the live override"
+        );
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.upstream_override, "192.168.1.1");
+        // The refused text stays in the editor for the user to fix.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "192.168.1.1nope").is_some());
+        // An unrelated save while the junk still sits in the editor -
+        // the runtimes checkbox just above - must not write it to the
+        // file either.
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Toujours utiliser les runtimes privés (télécharger)")
+                .unwrap()
+                .center(),
+        );
+        assert!(app.force_standalone, "the checkbox click must register");
+        assert_eq!(*app.upstream_override.lock().unwrap(), "192.168.1.1");
         let saved: Settings =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.upstream_override, "192.168.1.1");
         // Clearing the field returns to automatic discovery and saves.
+        // Click past the last character, not the middle of the text, so
+        // the cursor lands after it and Backspace deletes the whole
+        // string one character at a time.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let field = find(&out, "192.168.1.1nope").unwrap();
+        let end = egui::pos2(field.right() + 10.0, field.center().y);
+        click(&mut app, &ctx, end);
         for _ in 0.."192.168.1.1nope".len() {
             backspace(&mut app, &ctx);
         }
