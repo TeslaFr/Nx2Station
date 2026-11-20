@@ -69,6 +69,10 @@ pub struct Settings {
     /// Manual upstream DNS server; empty means the system's own resolvers.
     #[serde(default)]
     pub upstream_override: String,
+    /// ETag of the last fetched 90DNS ban list; empty means none is
+    /// stored, so the next startup fetches unconditionally.
+    #[serde(default)]
+    pub banned_etag: String,
 }
 /// A device remembered across sessions because the user added or named it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -605,6 +609,24 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(reloaded.dns_rules, saved.dns_rules);
         assert_eq!(reloaded.upstream_override, saved.upstream_override);
+    }
+    #[test]
+    fn the_banned_etag_round_trips_and_is_always_written() {
+        // An old file without the key loads as an empty ETag.
+        let old: Settings =
+            serde_json::from_str(r#"{"listen":"192.168.1.27","answer":"192.168.1.27"}"#).unwrap();
+        assert_eq!(old.banned_etag, "");
+        // Like the override, the ETag is always written, empty included.
+        let saved = serde_json::to_value(&old).unwrap();
+        assert_eq!(saved["banned_etag"], "");
+        let saved: Settings = serde_json::from_str(
+            r#"{"answer":"192.168.1.27","banned_etag":"\"94055687efd32f68a65b5fc4793c5a45\""}"#,
+        )
+        .unwrap();
+        assert_eq!(saved.banned_etag, "\"94055687efd32f68a65b5fc4793c5a45\"");
+        let reloaded: Settings =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(reloaded.banned_etag, saved.banned_etag);
     }
     #[test]
     fn malformed_saved_dns_rules_do_not_discard_the_other_settings() {

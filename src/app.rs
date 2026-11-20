@@ -1,4 +1,5 @@
 use crate::{
+    banned,
     i18n::{self, Language, SavedDevice, SavedRule, Settings},
     neighbors::Neighbors,
     runner::{
@@ -19,10 +20,11 @@ use nx2_station::{
 use std::{
     collections::BTreeMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     sync::{
         Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
     },
     time::{Duration, Instant, UNIX_EPOCH},
@@ -75,6 +77,19 @@ pub struct App {
     /// The override editor's own text buffer: unlike the live setting
     /// above, it may hold refused text until the user fixes it.
     override_edit: String,
+    /// The live banned-domains list, shared with the server like the
+    /// rule list above: the relay re-reads it on every query, and the
+    /// startup update thread swaps it in place.
+    banned: Arc<RwLock<Vec<DnsRule>>>,
+    /// ETag of the last fetched ban list, sent on the next conditional
+    /// startup fetch; empty means none is stored.
+    banned_etag: String,
+    /// Raised by the startup update thread once the live list was
+    /// swapped; the next UI pass takes the mailbox ETag into the state
+    /// and persists it, so the thread never writes the settings.
+    ban_dirty: Arc<AtomicBool>,
+    /// The ETag mailbox between the update thread and the UI pass.
+    ban_mailbox: Arc<Mutex<String>>,
     /// Drives script runs; the real `Runner` in the app, a fake in tests.
     runner: Arc<dyn ScriptRunner>,
     /// Private directory where runtimes and project trees are cached.
@@ -178,6 +193,26 @@ impl App {
         // or empty one.
         let (override_edit, upstream_override) = restore_override(&settings.upstream_override);
         let upstream_override = Arc::new(Mutex::new(upstream_override));
+        // The ban list starts from the file next to settings.json, or
+        // from the embedded fallback when it is missing or empty; the
+        // startup update then refreshes it through the same Arc the
+        // server will read below.
+        let ban_file = path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|dir| dir.join("banned-domains.txt"));
+        let banned = Arc::new(RwLock::new(restore_banned(ban_file.as_deref())));
+        let ban_dirty = Arc::new(AtomicBool::new(false));
+        let ban_mailbox = Arc::new(Mutex::new(String::new()));
+        if let Some(file) = ban_file {
+            spawn_ban_update(
+                file,
+                banned.clone(),
+                settings.banned_etag.clone(),
+                ban_dirty.clone(),
+                ban_mailbox.clone(),
+            );
+        }
         let (tx, actions) = mpsc::channel();
         let tray = match Tray::start(cc.egui_ctx.clone(), tx, language) {
             Ok(t) => Some(t),
@@ -237,6 +272,10 @@ impl App {
             dns_rules,
             upstream_override,
             override_edit,
+            banned,
+            banned_etag: settings.banned_etag,
+            ban_dirty,
+            ban_mailbox,
             runner: Arc::new(Runner::new()),
             data_dir: i18n::data_dir(),
             pending_run: None,
@@ -282,9 +321,9 @@ impl App {
         let own = SocketAddr::new(IpAddr::V4(cfg.listen), cfg.dns_port);
         DnsForwarding {
             rules: self.dns_rules.clone(),
-            // A fresh empty banned list: the app owns no live ban list
-            // yet, so nothing is sinkholed.
-            banned: Arc::new(RwLock::new(Vec::new())),
+            // The very Arc the app and the update thread share: a
+            // refreshed ban list reaches the relay without a restart.
+            banned: self.banned.clone(),
             upstream: Arc::new(HostUpstream::new(Some(own), self.upstream_override.clone())),
         }
     }
@@ -314,11 +353,29 @@ impl App {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .clone(),
+            banned_etag: self.banned_etag.clone(),
             confirmed_sources: self.confirmed_sources.clone(),
             force_standalone: self.force_standalone,
         })
         .map_err(|e| e.to_string())?;
         std::fs::write(path, data).map_err(|e| format!("Enregistrement des paramètres : {e}"))
+    }
+    /// Take a finished ban-list update into the app. The live list was
+    /// already swapped by the update thread; the ETag alone needs
+    /// storing, silently: a failed save shows nothing and never rolls
+    /// the list back, and the next startup simply refetches.
+    fn apply_ban_update(&mut self) {
+        // The swap clears the flag while taking it, so one update is
+        // handled exactly once whatever the save did.
+        if !self.ban_dirty.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        self.banned_etag = self
+            .ban_mailbox
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let _ = self.persist();
     }
     fn toggle(&mut self) {
         if self.active() {
@@ -1151,6 +1208,10 @@ impl eframe::App for App {
             self.devices_ui(ui);
         });
         paint_window_border(root, window);
+        // Background bookkeeping from the update thread, before the
+        // dialogs render: a finished ban-list update only stores its
+        // ETag here.
+        self.apply_ban_update();
         self.name_dialog(&ctx);
         self.run_dialog(&ctx);
         // Shown last so that a Hide or Clear handled above already applies.
@@ -1247,6 +1308,47 @@ fn restore_override(loaded: &str) -> (String, String) {
         String::new()
     };
     (text, live)
+}
+/// The ban list the app starts with: the file in the config dir when
+/// it parses to rules, the embedded fallback when it is missing or
+/// holds nothing usable. Pure, like the other restore helpers, so the
+/// startup path is tested without a window.
+fn restore_banned(file: Option<&Path>) -> Vec<DnsRule> {
+    let Some(text) = file.and_then(|file| std::fs::read_to_string(file).ok()) else {
+        return banned::fallback();
+    };
+    let rules = banned::load_ban_file(&text);
+    if rules.is_empty() {
+        banned::fallback()
+    } else {
+        rules
+    }
+}
+/// The best-effort startup update of the ban list: a detached thread
+/// conditionally GETs the 90DNS conf, writes the file and swaps the
+/// live list, then signals the new ETag through the mailbox and the
+/// flag. It never writes `settings.json` (single-writer rule), and
+/// nothing in it may panic: any failure simply keeps the current list.
+fn spawn_ban_update(
+    file: PathBuf,
+    live: Arc<RwLock<Vec<DnsRule>>>,
+    stored: String,
+    dirty: Arc<AtomicBool>,
+    mailbox: Arc<Mutex<String>>,
+) {
+    let spawned = std::thread::Builder::new()
+        .name("nx2station-banupdate".into())
+        .spawn(move || {
+            let fetch = runner::fetch::HttpClient::new();
+            // The mailbox is written before the flag goes up, so a UI
+            // pass that sees the flag reads a settled value.
+            if let Some(etag) = banned::update(&fetch, &stored, &file, &live) {
+                *mailbox.lock().unwrap_or_else(|p| p.into_inner()) = etag;
+                dirty.store(true, Ordering::SeqCst);
+            }
+        });
+    // A spawn failure only skips this session's update.
+    let _ = spawned;
 }
 fn traffic_viewport(source: Source) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("traffic", source))
@@ -1442,9 +1544,11 @@ fn timestamp(time: std::time::SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::banned;
     use eframe::App as _;
     use nx2_station::history::{Category, Entry};
     use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Bounding box of the first painted text that is exactly `text`.
     fn find(out: &egui::FullOutput, text: &str) -> Option<egui::Rect> {
@@ -1646,6 +1750,12 @@ mod tests {
                 dns_rules: Arc::new(RwLock::new(Vec::new())),
                 upstream_override: Arc::new(Mutex::new(String::new())),
                 override_edit: String::new(),
+                // Tests never spawn the update thread and start from an
+                // empty list, so no test touches the network.
+                banned: Arc::new(RwLock::new(Vec::new())),
+                banned_etag: String::new(),
+                ban_dirty: Arc::new(AtomicBool::new(false)),
+                ban_mailbox: Arc::new(Mutex::new(String::new())),
                 runner,
                 // A real data dir so runs reach the fake runner; tests that need
                 // the "missing data dir" path clear it explicitly.
@@ -2438,6 +2548,116 @@ mod tests {
         // without a restart.
         assert!(Arc::ptr_eq(&forwarding.rules, &app.dns_rules));
         assert_eq!(forwarding.rules.read().unwrap()[0].pattern, "github.com");
+    }
+    #[test]
+    fn the_server_reads_the_live_banned_list_through_the_shared_arc() {
+        let (app, _) = app();
+        *app.banned.write().unwrap() = banned::fallback();
+        let cfg = app.parse_config().unwrap();
+        let forwarding = app.forwarding(&cfg);
+        // The very Arc the app holds: the startup update thread swaps
+        // the list under it and the relay sees the result without a
+        // restart.
+        assert!(Arc::ptr_eq(&forwarding.banned, &app.banned));
+        assert_eq!(forwarding.banned.read().unwrap().len(), 43);
+    }
+
+    /// A scratch file standing in for the config dir's ban file.
+    fn scratch_ban_file(tag: &str, text: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "nx2station-ban-{tag}-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+    #[test]
+    fn a_startup_ban_file_with_entries_becomes_the_live_list() {
+        let file = scratch_ban_file(
+            "startup",
+            "# Source: https://gitlab.com/a/90dns\nnintendo.com\n# a comment\nNINTENDO.NET\n",
+        );
+        assert_eq!(
+            restore_banned(Some(&file)),
+            [
+                DnsRule {
+                    pattern: "nintendo.com".into(),
+                    subdomains: true
+                },
+                DnsRule {
+                    pattern: "nintendo.net".into(),
+                    subdomains: true
+                },
+            ]
+        );
+        std::fs::remove_file(&file).unwrap();
+    }
+    #[test]
+    fn a_missing_or_empty_startup_ban_file_falls_back_to_the_embedded_list() {
+        let fallback = banned::fallback();
+        assert_eq!(fallback.len(), 43, "the shipped fallback holds 43 domains");
+        // A first run has no ban file at all.
+        let missing = std::env::temp_dir().join("nx2station-ban-absent-never-created.txt");
+        let _ = std::fs::remove_file(&missing);
+        assert_eq!(restore_banned(Some(&missing)), fallback);
+        // A comments-only file parses to nothing: the fallback serves.
+        let empty = scratch_ban_file("comments-only", "# one\n# two\n\n   \n");
+        assert_eq!(restore_banned(Some(&empty)), fallback);
+        std::fs::remove_file(&empty).unwrap();
+        // No config dir at all: the embedded fallback still serves.
+        assert_eq!(restore_banned(None), fallback);
+    }
+    #[test]
+    fn a_finished_ban_update_is_stored_once_by_the_ui_pass() {
+        let (mut app, _) = app();
+        let path = temp_settings("ban-etag");
+        app.path = Some(path.clone());
+        // The update thread already swapped the live list; the mailbox
+        // and the flag are all that is left to handle.
+        *app.ban_mailbox.lock().unwrap() = "\"etag-1\"".into();
+        app.ban_dirty.store(true, Ordering::SeqCst);
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        assert!(!app.ban_dirty.load(Ordering::SeqCst), "the flag is cleared");
+        assert_eq!(app.banned_etag, "\"etag-1\"");
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.banned_etag, "\"etag-1\"");
+        // Silent bookkeeping: no error banner whatever happened.
+        assert_eq!(app.error, None);
+        // The cleared flag means a later pass writes nothing again.
+        let _ = std::fs::remove_file(&path);
+        pointer_frame(&mut app, &ctx, vec![]);
+        assert!(!path.exists(), "a handled update never re-persists");
+    }
+    #[test]
+    fn a_ban_update_save_failure_stays_silent() {
+        let (mut app, _) = app();
+        // No settings path: persist fails, and the failure is silent.
+        *app.ban_mailbox.lock().unwrap() = "\"etag-2\"".into();
+        app.ban_dirty.store(true, Ordering::SeqCst);
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.banned_etag, "\"etag-2\"");
+        assert!(!app.ban_dirty.load(Ordering::SeqCst));
+        assert_eq!(app.error, None, "a failed save never shows a banner");
+    }
+    #[test]
+    fn a_down_ban_flag_writes_nothing() {
+        let (mut app, _) = app();
+        let path = temp_settings("ban-quiet");
+        app.path = Some(path.clone());
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        pointer_frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.banned_etag, "");
+        assert!(!app.ban_dirty.load(Ordering::SeqCst));
+        assert!(!path.exists(), "a down flag writes no settings file");
+        let _ = std::fs::remove_file(&path);
     }
     /// Opens device .42's traffic window and clicks its single Autoriser
     /// button, leaving the allow dialog up. The device must have exactly

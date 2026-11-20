@@ -1,13 +1,15 @@
 //! The banned-domains list, from 90DNS's Nintendo blocklist: the
 //! Unbound conf is fetched at startup, a ban file on disk keeps the
-//! working copy, and an embedded fallback covers the first run. These
-//! helpers only turn text into rules; the app reads and writes files.
+//! working copy, and an embedded fallback covers the first run.
+//! `update` performs the conditional fetch and swaps the live list;
+//! the app resolves the file path and hands over the live Arc.
 
-// The startup update cycle that calls into this module lands with the
-// app wiring; until then the tests are the only callers.
-#![allow(dead_code)]
-
+use crate::runner::fetch::{Fetch, Fetched};
 use nx2_station::dns::{DnsRule, is_plain_domain};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::RwLock;
+use std::sync::atomic::AtomicBool;
 
 /// 90DNS's Unbound configuration: the upstream source of the list.
 pub const BANNED_URL: &str = "https://gitlab.com/a/90dns/-/raw/master/Unbound/90dns.conf";
@@ -97,6 +99,55 @@ pub fn ban_file_text(rules: &[DnsRule]) -> String {
         text.push('\n');
     }
     text
+}
+
+/// Refresh the ban list from 90DNS: a conditional GET of the Unbound
+/// conf, its domains written to `file` and swapped into `live`.
+/// Returns the ETag to store, or `None` when nothing changed: a 304,
+/// a fetch or write error, a body that is not UTF-8 or one that holds
+/// no valid domain leaves the file and the live list untouched, so a
+/// failed update is never worse than no update.
+pub fn update(
+    fetch: &dyn Fetch,
+    etag: &str,
+    file: &Path,
+    live: &Arc<RwLock<Vec<DnsRule>>>,
+) -> Option<String> {
+    // An empty stored ETag means none: the GET goes unconditional.
+    let stored = (!etag.is_empty()).then_some(etag);
+    // The startup update is never cancelled; the flag only exists so
+    // the shared Fetch signature is honoured.
+    let stop = Arc::new(AtomicBool::new(false));
+    let fetched = fetch.get(BANNED_URL, stored, &stop).ok()?;
+    let Fetched::Body { bytes, etag } = fetched else {
+        // A 304: the stored copy is still current.
+        return None;
+    };
+    let text = String::from_utf8(bytes).ok()?;
+    let zones = parse_unbound_zones(&text);
+    if zones.is_empty() {
+        return None;
+    }
+    let rules: Vec<DnsRule> = zones
+        .into_iter()
+        .map(|pattern| DnsRule {
+            pattern,
+            subdomains: true,
+        })
+        .collect();
+    // The config dir may not exist yet on a first run; a failure here
+    // fails the update before anything is touched in memory.
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).ok()?;
+    }
+    std::fs::write(file, ban_file_text(&rules)).ok()?;
+    // Scoped: the guard is released before the caller sees the result.
+    {
+        *live.write().unwrap_or_else(|p| p.into_inner()) = rules;
+    }
+    // A body without an ETag still updates: the empty string means
+    // none stored, so the next startup fetches unconditionally again.
+    Some(etag.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -214,5 +265,222 @@ mod tests {
             ban_file_text(&fallback()),
             include_str!("../assets/banned-fallback.txt")
         );
+    }
+
+    use crate::runner::fetch::{Fetch, Fetched, HttpClient};
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::sync::{Arc, RwLock, atomic::AtomicBool};
+
+    /// A realistic excerpt of the 90DNS Unbound conf: the probes, some
+    /// plain domains with their local-data lines and a wildcard.
+    const CONF: &str = "local-zone: \"0.0.0.0\" redirect\n\
+                         local-data: \"0.0.0.0 A 0.0.0.0\"\n\
+                         local-zone: \"conntest.nintendowifi.net\" redirect\n\
+                         local-data: \"conntest.nintendowifi.net A 95.216.149.205\"\n\
+                         local-zone: \"nintendo.com\" redirect\n\
+                         local-data: \"nintendo.com A 0.0.0.0\"\n\
+                         local-zone: \"90dns.test\" redirect\n\
+                         local-data: \"90dns.test A 95.216.149.205\"\n\
+                         local-zone: \"*.telemetry.example\" redirect\n\
+                         local-zone: \"nintendo.net\" redirect\n\
+                         local-data: \"nintendo.net A 0.0.0.0\"\n";
+
+    /// The rules the excerpt above parses to, in file order.
+    fn conf_rules() -> Vec<DnsRule> {
+        vec![
+            ban("conntest.nintendowifi.net"),
+            ban("nintendo.com"),
+            ban("nintendo.net"),
+        ]
+    }
+
+    /// Scripted fetcher: one canned answer, recording the ETag it was
+    /// asked to send. `update` performs a single GET.
+    struct FakeFetch {
+        result: Result<Fetched, String>,
+        seen_etags: RefCell<Vec<Option<String>>>,
+    }
+
+    impl FakeFetch {
+        fn new(result: Result<Fetched, String>) -> Self {
+            FakeFetch {
+                result,
+                seen_etags: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Fetch for FakeFetch {
+        fn get(
+            &self,
+            _url: &str,
+            etag: Option<&str>,
+            _stop: &Arc<AtomicBool>,
+        ) -> Result<Fetched, String> {
+            self.seen_etags.borrow_mut().push(etag.map(str::to_string));
+            self.result.clone()
+        }
+    }
+
+    /// A scratch file standing in for the config dir's ban file,
+    /// already holding `text` before the update runs.
+    fn scratch_ban_file(tag: &str, text: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "nx2station-ban-{tag}-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_fetched_conf_becomes_the_ban_file_and_the_live_list() {
+        let fetch = FakeFetch::new(Ok(Fetched::Body {
+            bytes: CONF.as_bytes().to_vec(),
+            etag: Some("\"conf-2\"".into()),
+        }));
+        let file = scratch_ban_file("applied", "# a stale ban file\nold.example\n");
+        let live = Arc::new(RwLock::new(fallback()));
+        let etag = update(&fetch, "\"conf-1\"", &file, &live);
+        // The conditional GET carried the stored ETag.
+        assert_eq!(fetch.seen_etags.borrow()[0].as_deref(), Some("\"conf-1\""));
+        // The new ETag is returned for the next conditional fetch.
+        assert_eq!(etag.as_deref(), Some("\"conf-2\""));
+        // The file carries the shared header above the parsed domains,
+        // probes and wildcards dropped, in file order.
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            ban_file_text(&conf_rules())
+        );
+        // The live list was swapped under the lock.
+        assert_eq!(*live.read().unwrap(), conf_rules());
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_not_modified_conf_leaves_the_file_and_the_live_list_alone() {
+        let fetch = FakeFetch::new(Ok(Fetched::NotModified));
+        let file = scratch_ban_file("current", "# the current ban file\nnintendo.com\n");
+        let before = std::fs::read_to_string(&file).unwrap();
+        let live = Arc::new(RwLock::new(fallback()));
+        let before_rules = live.read().unwrap().clone();
+        assert_eq!(update(&fetch, "\"conf-1\"", &file, &live), None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert_eq!(*live.read().unwrap(), before_rules);
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_failed_fetch_leaves_everything_as_it_was() {
+        let fetch = FakeFetch::new(Err("GET https://gitlab.com/: unreachable".into()));
+        let file = scratch_ban_file("error", "# the current ban file\n");
+        let before = std::fs::read_to_string(&file).unwrap();
+        let live = Arc::new(RwLock::new(fallback()));
+        let before_rules = live.read().unwrap().clone();
+        // An empty stored ETag means none: the GET went unconditional.
+        assert_eq!(update(&fetch, "", &file, &live), None);
+        assert_eq!(fetch.seen_etags.borrow()[0], None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert_eq!(*live.read().unwrap(), before_rules);
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_conf_without_any_valid_domain_is_ignored() {
+        let fetch = FakeFetch::new(Ok(Fetched::Body {
+            bytes: b"local-zone: \"0.0.0.0\" redirect\n\
+                    local-zone: \"90dns.test\" redirect\n"
+                .to_vec(),
+            etag: Some("\"probes-only\"".into()),
+        }));
+        let file = scratch_ban_file("empty", "# the current ban file\n");
+        let before = std::fs::read_to_string(&file).unwrap();
+        let live = Arc::new(RwLock::new(fallback()));
+        let before_rules = live.read().unwrap().clone();
+        assert_eq!(update(&fetch, "\"conf-1\"", &file, &live), None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert_eq!(*live.read().unwrap(), before_rules);
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_body_that_is_not_utf8_is_ignored() {
+        let fetch = FakeFetch::new(Ok(Fetched::Body {
+            bytes: vec![0xff, 0xfe, 0x00],
+            etag: Some("\"binary\"".into()),
+        }));
+        let file = scratch_ban_file("binary", "# the current ban file\n");
+        let before = std::fs::read_to_string(&file).unwrap();
+        let live = Arc::new(RwLock::new(fallback()));
+        let before_rules = live.read().unwrap().clone();
+        assert_eq!(update(&fetch, "", &file, &live), None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert_eq!(*live.read().unwrap(), before_rules);
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn an_applied_conf_without_an_etag_returns_an_empty_one() {
+        let fetch = FakeFetch::new(Ok(Fetched::Body {
+            bytes: CONF.as_bytes().to_vec(),
+            etag: None,
+        }));
+        let file = scratch_ban_file("no-etag", "# the current ban file\n");
+        let live = Arc::new(RwLock::new(Vec::new()));
+        // The list is applied; the empty ETag means the next startup
+        // fetches unconditionally again.
+        assert_eq!(update(&fetch, "", &file, &live).as_deref(), Some(""));
+        assert_eq!(*live.read().unwrap(), conf_rules());
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_ban_file_that_cannot_be_written_leaves_the_live_list_alone() {
+        let fetch = FakeFetch::new(Ok(Fetched::Body {
+            bytes: CONF.as_bytes().to_vec(),
+            etag: Some("\"conf-2\"".into()),
+        }));
+        // A scratch file stands in the way of the target directory, so
+        // the step between the fetch and the swap fails.
+        let blocker = scratch_ban_file("blocker", "");
+        let file = blocker.join("banned-domains.txt");
+        let live = Arc::new(RwLock::new(fallback()));
+        let before_rules = live.read().unwrap().clone();
+        assert_eq!(update(&fetch, "", &file, &live), None);
+        // The write failed before the swap: the live list stays as it
+        // was, and no half-updated file appears.
+        assert_eq!(*live.read().unwrap(), before_rules);
+        assert!(!file.exists());
+        std::fs::remove_file(&blocker).unwrap();
+    }
+
+    /// Real network: run with
+    /// `cargo test --locked -- --ignored ban_update_real_network`.
+    /// The scratch directory stands in for the config dir, so the
+    /// user's real ban file is never touched.
+    #[test]
+    #[ignore]
+    fn ban_update_real_network() {
+        let fetch = HttpClient::new();
+        let dir = std::env::temp_dir().join(format!("nx2station-ban-real-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("banned-domains.txt");
+        let live = Arc::new(RwLock::new(Vec::new()));
+        let etag = update(&fetch, "", &file, &live).expect("the conf fetched and applied");
+        let rules = live.read().unwrap().clone();
+        eprintln!("real ban-list etag: {etag}, {} domains", rules.len());
+        assert!(rules.len() >= 43, "the pinned fallback holds 43 domains");
+        assert!(rules.iter().all(|rule| rule.subdomains));
+        assert_eq!(
+            load_ban_file(&std::fs::read_to_string(&file).unwrap()),
+            rules
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
