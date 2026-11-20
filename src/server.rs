@@ -18,7 +18,8 @@ use std::{
 const WAIT: Duration = Duration::from_millis(50);
 const DEADLINE: Duration = Duration::from_secs(3);
 const MAX_CLIENTS: usize = 64;
-/// Window in which relaying the same (peer, id, name) again is a loop.
+/// Window in which relaying the same (peer, transport, id, type, name)
+/// again is a loop.
 const RELAY_WINDOW: Duration = Duration::from_secs(10);
 /// Entries kept before the loop guard clears itself entirely.
 const RELAY_CAP: usize = 256;
@@ -74,7 +75,8 @@ impl Server {
         let cancel = stop.clone();
         let alive = running.clone();
         // Loop memory shared by the UDP loop and the per-connection DNS
-        // threads: both relay paths must see the same (peer, id, name).
+        // threads: both relay paths must see the same
+        // (peer, transport, id, type, name).
         let guard = Arc::new(Mutex::new(RelayGuard::default()));
         let task = thread::Builder::new()
             .name("nx2station-listeners".into())
@@ -87,18 +89,19 @@ impl Server {
                         match udp.recv_from(&mut buf) {
                             Ok((n, peer)) => {
                                 let packet = &buf[..n];
-                                // The name is decoded once, then the decision
-                                // shared with the DNS-over-TCP handler, so
-                                // the two paths cannot drift.
+                                // The name and record type are decoded
+                                // once, then the decision shared with the
+                                // DNS-over-TCP handler, so the two paths
+                                // cannot drift.
                                 let relay = forwarding.as_ref().and_then(|f| {
-                                    let (name, _, _) = dns::question(packet).ok()?;
+                                    let (name, qtype, _) = dns::question(packet).ok()?;
                                     match decide(&name, &f.rules) {
-                                        Decision::Rule => Some((name, f.upstream.clone())),
+                                        Decision::Rule => Some((name, qtype, f.upstream.clone())),
                                         Decision::Local | Decision::Refuse => None,
                                     }
                                 });
                                 match relay {
-                                    Some((name, upstream)) => {
+                                    Some((name, qtype, upstream)) => {
                                         let id = u16::from_be_bytes([packet[0], packet[1]]);
                                         if workers.len() >= MAX_CLIENTS {
                                             // No worker slot: answer SERVFAIL rather
@@ -115,11 +118,16 @@ impl Server {
                                         } else if guard
                                             .lock()
                                             .unwrap_or_else(|p| p.into_inner())
-                                            .seen(peer.ip(), id, &name)
+                                            .seen(peer.ip(), Transport::Udp, id, qtype, &name)
                                         {
-                                            // The same (peer, id, name) inside the
-                                            // window is a resolver loop pointing
-                                            // back at us, not a client retry.
+                                            // The same (peer, transport, id,
+                                            // type, name) inside the window is
+                                            // a resolver loop pointing back at
+                                            // us, not a client retry: a retry
+                                            // comes with a fresh id, and a
+                                            // follow-up over TCP or for
+                                            // another record type is a
+                                            // different key.
                                             let _ = udp.send_to(&dns::servfail(packet), peer);
                                             servfail_to(
                                                 &history,
@@ -399,26 +407,43 @@ fn decide(name: &str, rules: &Arc<RwLock<Vec<DnsRule>>>) -> Decision {
         Decision::Refuse
     }
 }
-/// Memory of relayed queries, keyed by (peer, query id, name). A client
-/// retrying comes with a fresh id, and a loop arrives from the
-/// resolver's address, so only a real repetition can hit: the same key
-/// inside the window means the same query was forwarded to the same
-/// place twice.
+/// Which relay path a query arrived on. Part of the loop key: a stub
+/// resolver sends the A and AAAA queries of one name with the same id,
+/// and a truncated answer is retried over the other transport, so only
+/// the exact repetition of one query is a loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Transport {
+    Udp,
+    Tcp,
+}
+/// Memory of relayed queries, keyed by (peer, transport, query id,
+/// query type, name). A client retrying comes with a fresh id, a
+/// follow-up query over the other transport or for another record type
+/// is a different key, and a loop arrives from the resolver's address:
+/// only a real repetition can hit, meaning the same query was forwarded
+/// to the same place twice.
 #[derive(Default)]
 struct RelayGuard {
-    entries: HashMap<(IpAddr, u16, String), Instant>,
+    entries: HashMap<(IpAddr, Transport, u16, u16, String), Instant>,
 }
 impl RelayGuard {
     /// Mark the key and answer whether it was already seen inside the
     /// window. A full map clears entirely rather than grow unbounded.
-    fn seen(&mut self, peer: IpAddr, id: u16, name: &str) -> bool {
+    fn seen(
+        &mut self,
+        peer: IpAddr,
+        transport: Transport,
+        id: u16,
+        qtype: u16,
+        name: &str,
+    ) -> bool {
         let now = Instant::now();
         self.entries
             .retain(|_, at| now.duration_since(*at) < RELAY_WINDOW);
         if self.entries.len() >= RELAY_CAP {
             self.entries.clear();
         }
-        let key = (peer, id, name.to_owned());
+        let key = (peer, transport, id, qtype, name.to_owned());
         let hit = self.entries.contains_key(&key);
         self.entries.insert(key, now);
         hit
@@ -568,25 +593,28 @@ fn handle(
             // today's answer, the first matching rule relays once, and
             // everything else keeps today's REFUSED.
             let relay = forwarding.and_then(|f| {
-                let (name, _, _) = dns::question(&packet).ok()?;
+                let (name, qtype, _) = dns::question(&packet).ok()?;
                 match decide(&name, &f.rules) {
-                    Decision::Rule => Some((name, f.upstream.clone())),
+                    Decision::Rule => Some((name, qtype, f.upstream.clone())),
                     Decision::Local | Decision::Refuse => None,
                 }
             });
             // The reply to frame and the row to log, delivered through
             // the single write path below.
             let (response, result, category) = match relay {
-                Some((name, upstream)) => {
+                Some((name, qtype, upstream)) => {
                     // The same loop memory as the UDP relay: a repeated
-                    // (peer, id, name) inside the window is a resolver
-                    // pointing back at us, not a client retry.
+                    // (peer, transport, id, type, name) inside the window
+                    // is a resolver pointing back at us, not a client
+                    // retry.
                     let id = u16::from_be_bytes([packet[0], packet[1]]);
-                    if guard
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .seen(peer.ip(), id, &name)
-                    {
+                    if guard.lock().unwrap_or_else(|p| p.into_inner()).seen(
+                        peer.ip(),
+                        Transport::Tcp,
+                        id,
+                        qtype,
+                        &name,
+                    ) {
                         // The row servfail_to writes on the UDP side.
                         (dns::servfail(&packet), "Boucle de relais", Category::Other)
                     } else {
@@ -643,27 +671,31 @@ mod tests {
         let mut guard = RelayGuard::default();
         let client = IpAddr::from([192, 168, 1, 5]);
         // The first sight of a key relays...
-        assert!(!guard.seen(client, 42, "api.github.com"));
+        assert!(!guard.seen(client, Transport::Udp, 42, 1, "api.github.com"));
         // ...and its repetition inside the window is a loop.
-        assert!(guard.seen(client, 42, "api.github.com"));
+        assert!(guard.seen(client, Transport::Udp, 42, 1, "api.github.com"));
         // A loop arrives from a different peer (the resolver's address):
         // that first copy relays once, the second is cut.
         let resolver = IpAddr::from([192, 168, 1, 9]);
-        assert!(!guard.seen(resolver, 42, "api.github.com"));
-        assert!(guard.seen(resolver, 42, "api.github.com"));
+        assert!(!guard.seen(resolver, Transport::Udp, 42, 1, "api.github.com"));
+        assert!(guard.seen(resolver, Transport::Udp, 42, 1, "api.github.com"));
         // A genuine retry comes with a fresh id and still relays.
-        assert!(!guard.seen(client, 43, "api.github.com"));
+        assert!(!guard.seen(client, Transport::Udp, 43, 1, "api.github.com"));
+        // The same id over another record type or transport is a
+        // follow-up query, not a loop.
+        assert!(!guard.seen(client, Transport::Udp, 42, 28, "api.github.com"));
+        assert!(!guard.seen(client, Transport::Tcp, 42, 1, "api.github.com"));
     }
     #[test]
     fn a_full_guard_map_clears_entirely_instead_of_growing() {
         let mut guard = RelayGuard::default();
         let peer = IpAddr::from([10, 0, 0, 1]);
-        assert!(!guard.seen(peer, 0, "a.example"));
+        assert!(!guard.seen(peer, Transport::Udp, 0, 1, "a.example"));
         for i in 1..=RELAY_CAP as u16 {
-            let _ = guard.seen(peer, i, "a.example");
+            let _ = guard.seen(peer, Transport::Udp, i, 1, "a.example");
         }
         // The map reached the cap and cleared, so even a key seen before
         // the fill relays again rather than the map growing unbounded.
-        assert!(!guard.seen(peer, 0, "a.example"));
+        assert!(!guard.seen(peer, Transport::Udp, 0, 1, "a.example"));
     }
 }

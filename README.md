@@ -183,7 +183,7 @@ Allowed names are resolved by the host machine's real DNS. The system resolvers 
 
 The settings area has an **Upstream DNS (override, empty = auto)** field, outside the services block. It forces one specific resolver for allowed names and applies immediately, like the rules. It accepts `host`, `host:port`, or `[address]:port` for IPv6; empty means automatic discovery, and an invalid value is refused rather than saved.
 
-Loop protection: the application never relays to its own address, and a relayed query seen again within ten seconds, with the same client IP, id, and name, is cut with a SERVFAIL (`Relay loop`). An upstream that stays silent answers SERVFAIL (`Upstream unavailable`). Both count in **Others**. A successful relay counts in **DNS successes** with the result `Forwarded`.
+Loop protection: the application never relays to its own address, and a relayed query seen again within ten seconds, with the same client IP, transport, query id, record type, and name, is cut with a SERVFAIL (`Relay loop`); the A and AAAA queries of one name, and the TCP retry of a truncated answer, relay normally. An upstream that stays silent answers SERVFAIL (`Upstream unavailable`). Both count in **Others**. A successful relay counts in **DNS successes** with the result `Forwarded`.
 
 > **Security:** allowing a domain opens controlled Internet access for the device on your network. The name is resolved by your machine's own resolver, unmodified, and nothing is filtered beyond the rules themselves. Only allow names you want that device to reach.
 

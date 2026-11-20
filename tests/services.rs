@@ -31,13 +31,21 @@ fn query_for(name: &str) -> Vec<u8> {
 /// Same query builder with a controllable id: a client retry comes with
 /// a fresh id, a resolver loop repeats the same one.
 fn query_with(id: u16, name: &str) -> Vec<u8> {
+    query_typed(id, name, 1)
+}
+/// Same query builder with a controllable record type: a stub resolver
+/// sends the A and AAAA queries of one name with the same id.
+fn query_typed(id: u16, name: &str, qtype: u16) -> Vec<u8> {
     let mut p = id.to_be_bytes().to_vec();
     p.extend([1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
     for label in name.split('.') {
         p.push(label.len() as u8);
         p.extend(label.as_bytes());
     }
-    p.extend([0, 0, 1, 0, 1]);
+    // The root label ends the name, then the record type and class IN.
+    p.push(0);
+    p.extend(qtype.to_be_bytes());
+    p.extend([0, 1]);
     p
 }
 #[test]
@@ -736,6 +744,92 @@ fn a_relay_loop_is_cut_at_the_second_arrival_and_retries_are_not() {
             .filter(|e| e.result == "Transmis")
             .count(),
         2
+    );
+}
+
+#[test]
+fn the_same_id_for_the_a_and_aaaa_of_one_name_is_not_a_loop() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    let rules = vec![rule("api.github.com", false)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    // A stub resolver sends the A and AAAA queries of one name with the
+    // same id from the same socket: two distinct queries, both relayed.
+    for qtype in [1u16, 28] {
+        udp.send_to(&query_typed(42, "api.github.com", qtype), server.dns_addr())
+            .unwrap();
+    }
+    let mut b = [0; 1024];
+    for _ in 0..2 {
+        let n = udp.recv(&mut b).unwrap();
+        assert_eq!(&b[..n], ECHO);
+    }
+    server.stop();
+    assert_eq!(upstream.calls(), 2);
+    let rows = h.snapshot();
+    assert_eq!(rows.iter().filter(|e| e.result == "Transmis").count(), 2);
+    assert_eq!(
+        rows.iter()
+            .filter(|e| e.result == "Boucle de relais")
+            .count(),
+        0
+    );
+}
+#[test]
+fn a_tcp_retry_of_a_truncated_udp_reply_is_not_a_loop() {
+    let h = History::default();
+    let query = query_with(7, "api.github.com");
+    // The UDP arm answers with TC set, as a real upstream does when the
+    // reply does not fit a datagram; the client then retries the same
+    // query over DNS-over-TCP.
+    let mut truncated = query[..12].to_vec();
+    truncated[2] = 0x83; // QR + TC + RD
+    let upstream = Arc::new(FakeUpstream {
+        udp: FakeArm {
+            scripted: Mutex::new(vec![truncated]),
+            ..FakeArm::echoing(ECHO)
+        },
+        tcp: FakeArm::echoing(ECHO),
+    });
+    let rules = vec![rule("api.github.com", false)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    udp.send_to(&query, server.dns_addr()).unwrap();
+    let mut b = [0; 1024];
+    let n = udp.recv(&mut b).unwrap();
+    // The scripted truncated reply: a 12-byte header with QR and TC.
+    assert_eq!(n, 12);
+    assert_eq!(b[2] & 0x02, 0x02, "the scripted reply must have TC set");
+    // The same id, name and record type over TCP: a client fallback,
+    // not a loop, so it relays and the echo comes back framed.
+    let mut tcp = TcpStream::connect(server.dns_addr()).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let reply = framed_exchange(&mut tcp, &query);
+    drop(tcp);
+    server.stop();
+    assert_eq!(reply, ECHO);
+    assert_eq!(upstream.udp_calls(), 1);
+    assert_eq!(upstream.tcp_calls(), 1);
+    let rows = h.snapshot();
+    assert_eq!(rows.iter().filter(|e| e.result == "Transmis").count(), 2);
+    assert_eq!(
+        rows.iter()
+            .filter(|e| e.result == "Boucle de relais")
+            .count(),
+        0
     );
 }
 
