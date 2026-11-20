@@ -26,8 +26,9 @@ libc = { version = "=0.2.191", optional = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 eframe = { version = "0.37", optional = true, default-features = false, features = ["wgpu", "default_fonts"] }
 # Kill a script phase's whole process tree via a job object (no process groups
-# on Windows). Only the job-object, process-creation and base handle bindings.
-windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# on Windows) and read the host DNS servers. Only the job-object,
+# process-creation, adapter-enumeration and base handle bindings.
+windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 eframe = { version = "0.37", optional = true, default-features = false, features = ["wgpu", "default_fonts"] }

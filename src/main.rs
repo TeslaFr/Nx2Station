@@ -7,6 +7,9 @@ mod privileges;
 mod runner;
 mod startup;
 mod tray;
+// Wired to the settings UI by the next task; the tests exercise it now.
+#[cfg_attr(not(test), expect(dead_code))]
+mod upstream;
 fn main() -> std::process::ExitCode {
     let log = match startup::StartupLog::open_default() {
         Ok(log) => log,
