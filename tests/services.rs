@@ -1,11 +1,17 @@
 use nx2_station::{
     config::Config,
+    dns::DnsRule,
     history::{Category, Counters, Entry, History, MAX_DEVICES, MAX_ENTRIES, Row, Source},
-    server::Server,
+    server::{DnsForwarding, Server, Upstream},
 };
 use std::{
-    io::{Read, Write},
+    io::{self, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
     time::{Duration, Instant},
 };
 fn config() -> Config {
@@ -20,7 +26,13 @@ fn query() -> Vec<u8> {
     query_for("ctest.cdn.nintendo.net")
 }
 fn query_for(name: &str) -> Vec<u8> {
-    let mut p = vec![0, 42, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+    query_with(42, name)
+}
+/// Same query builder with a controllable id: a client retry comes with
+/// a fresh id, a resolver loop repeats the same one.
+fn query_with(id: u16, name: &str) -> Vec<u8> {
+    let mut p = id.to_be_bytes().to_vec();
+    p.extend([1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
     for label in name.split('.') {
         p.push(label.len() as u8);
         p.extend(label.as_bytes());
@@ -31,7 +43,7 @@ fn query_for(name: &str) -> Vec<u8> {
 #[test]
 fn actual_udp_tcp_http_and_restart() {
     let h = History::default();
-    let mut server = Server::start(config(), h.clone()).unwrap();
+    let mut server = Server::start(config(), h.clone(), None).unwrap();
     let dns = server.dns_addr();
     let http = server.http_addr();
     let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -103,7 +115,7 @@ fn actual_udp_tcp_http_and_restart() {
     let mut cfg = config();
     cfg.dns_port = dns.port();
     cfg.http_port = http.port();
-    let mut again = Server::start(cfg, h).unwrap();
+    let mut again = Server::start(cfg, h, None).unwrap();
     again.stop();
 }
 #[test]
@@ -120,7 +132,7 @@ fn failed_start_releases_dns() {
         let mut c = config();
         c.dns_port = port;
         c.http_port = occupied.local_addr().unwrap().port();
-        let error = match Server::start(c, History::default()) {
+        let error = match Server::start(c, History::default(), None) {
             Ok(_) => panic!("HTTP conflict was ignored"),
             Err(e) => e,
         };
@@ -283,7 +295,7 @@ fn wait_for_entries(h: &History, count: usize) {
 #[test]
 fn answered_dns_tcp_connection_closing_is_not_an_error() {
     let h = History::default();
-    let mut server = Server::start(config(), h.clone()).unwrap();
+    let mut server = Server::start(config(), h.clone(), None).unwrap();
     let mut tcp = TcpStream::connect(server.dns_addr()).unwrap();
     tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let q = query();
@@ -308,7 +320,7 @@ fn answered_dns_tcp_connection_closing_is_not_an_error() {
 #[test]
 fn dns_tcp_connection_without_a_query_is_still_an_error() {
     let h = History::default();
-    let mut server = Server::start(config(), h.clone()).unwrap();
+    let mut server = Server::start(config(), h.clone(), None).unwrap();
     drop(TcpStream::connect(server.dns_addr()).unwrap());
     wait_for_entries(&h, 1);
     server.stop();
@@ -367,4 +379,334 @@ fn added_devices_are_listed_survive_clear_and_bypass_the_cap() {
     );
     h.clear();
     assert!(h.devices().is_empty());
+}
+
+/// Marker bytes echoed by the fake upstreams: the relay is a verbatim
+/// copy, so any byte pattern proves the delivery.
+const ECHO: &[u8] = b"upstream-reply-marker";
+
+/// One forwarding rule for `pattern`, with or without its subdomains.
+fn rule(pattern: &str, subdomains: bool) -> DnsRule {
+    DnsRule {
+        pattern: pattern.into(),
+        subdomains,
+    }
+}
+/// Forwarding state over one upstream: the rule list is shared with the
+/// server exactly as the app will share it.
+fn forwarding(rules: Vec<DnsRule>, upstream: Arc<dyn Upstream>) -> DnsForwarding {
+    DnsForwarding {
+        rules: Arc::new(RwLock::new(rules)),
+        upstream,
+    }
+}
+/// Scripted upstream: pops one scripted reply per call, echoes the
+/// default once the script runs out, or fails when a kind is set. Calls
+/// are counted so tests can tell which queries were forwarded.
+struct FakeUpstream {
+    default: Vec<u8>,
+    scripted: Mutex<Vec<Vec<u8>>>,
+    failure: Option<io::ErrorKind>,
+    calls: AtomicUsize,
+}
+impl FakeUpstream {
+    fn echoing(reply: &[u8]) -> Arc<Self> {
+        Arc::new(Self {
+            default: reply.to_vec(),
+            scripted: Mutex::new(Vec::new()),
+            failure: None,
+            calls: AtomicUsize::new(0),
+        })
+    }
+    fn failing() -> Arc<Self> {
+        Arc::new(Self {
+            default: Vec::new(),
+            scripted: Mutex::new(Vec::new()),
+            failure: Some(io::ErrorKind::ConnectionRefused),
+            calls: AtomicUsize::new(0),
+        })
+    }
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::Relaxed)
+    }
+}
+impl Upstream for FakeUpstream {
+    fn udp(&self, _query: &[u8]) -> io::Result<Vec<u8>> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        if let Some(kind) = self.failure {
+            return Err(kind.into());
+        }
+        let mut scripted = self.scripted.lock().unwrap();
+        Ok(if scripted.is_empty() {
+            self.default.clone()
+        } else {
+            scripted.remove(0)
+        })
+    }
+    fn tcp(&self, query: &[u8]) -> io::Result<Vec<u8>> {
+        self.udp(query)
+    }
+}
+/// Upstream that answers after ~1 s: a relay must never block the
+/// listener on it.
+struct FakeSleepyUpstream {
+    reply: Vec<u8>,
+}
+impl Upstream for FakeSleepyUpstream {
+    fn udp(&self, _query: &[u8]) -> io::Result<Vec<u8>> {
+        thread::sleep(Duration::from_secs(1));
+        Ok(self.reply.clone())
+    }
+    fn tcp(&self, query: &[u8]) -> io::Result<Vec<u8>> {
+        self.udp(query)
+    }
+}
+/// Upstream playing a resolver whose own upstream is us: every query is
+/// also sent back to the server from this socket (a different peer), then
+/// echoed. The server address is installed before the first query.
+struct LoopUpstream {
+    echo: Vec<u8>,
+    server: Mutex<Option<SocketAddr>>,
+    socket: UdpSocket,
+    calls: AtomicUsize,
+}
+impl LoopUpstream {
+    fn new() -> Self {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        Self {
+            echo: ECHO.to_vec(),
+            server: Mutex::new(None),
+            socket,
+            calls: AtomicUsize::new(0),
+        }
+    }
+    fn point_at(&self, server: SocketAddr) {
+        *self.server.lock().unwrap() = Some(server);
+    }
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::Relaxed)
+    }
+}
+impl Upstream for LoopUpstream {
+    fn udp(&self, query: &[u8]) -> io::Result<Vec<u8>> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let server = self
+            .server
+            .lock()
+            .unwrap()
+            .expect("the server address must be installed first");
+        self.socket.send_to(query, server)?;
+        Ok(self.echo.clone())
+    }
+    fn tcp(&self, _query: &[u8]) -> io::Result<Vec<u8>> {
+        Ok(self.echo.clone())
+    }
+}
+#[test]
+fn allowed_names_are_relayed_and_others_still_refused() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    // The nintendo.net rule also matches the hosted name: the local
+    // answer must win over forwarding.
+    let rules = vec![rule("api.github.com", false), rule("nintendo.net", true)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    // Hosted name: today's local answer, never forwarded.
+    udp.send_to(&query(), server.dns_addr()).unwrap();
+    let mut b = [0; 1024];
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(&b[n - 4..n], &[192, 168, 50, 2]);
+    // No rule, no forwarding: today's REFUSED.
+    udp.send_to(&query_for("example.com"), server.dns_addr())
+        .unwrap();
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(b[3] & 15, 5, "{:?}", &b[..n]);
+    // Allowed name: the upstream echo, verbatim.
+    udp.send_to(&query_for("api.github.com"), server.dns_addr())
+        .unwrap();
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(&b[..n], ECHO);
+    server.stop();
+    // Only the allowed name ever reached the upstream.
+    assert_eq!(upstream.calls(), 1);
+    let entries = h.snapshot();
+    let row = |target: &str| {
+        entries
+            .iter()
+            .find(|e| e.target == target)
+            .unwrap_or_else(|| panic!("no history row for {target}"))
+    };
+    assert_eq!(row("ctest.cdn.nintendo.net").result, "A local");
+    assert_eq!(row("ctest.cdn.nintendo.net").category, Category::DnsSuccess);
+    assert_eq!(row("example.com").result, "REFUSED");
+    assert_eq!(row("example.com").category, Category::DnsRefused);
+    assert_eq!(row("api.github.com").result, "Transmis");
+    assert_eq!(row("api.github.com").category, Category::DnsSuccess);
+    assert_eq!(entries.len(), 3);
+}
+#[test]
+fn a_wildcard_rule_relays_and_a_dead_upstream_servfails() {
+    let h = History::default();
+    let upstream = FakeUpstream::failing();
+    let rules = vec![rule("*.github.com", false)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let query = query_for("a.github.com");
+    udp.send_to(&query, server.dns_addr()).unwrap();
+    let mut b = [0; 1024];
+    let n = udp.recv(&mut b).unwrap();
+    // The wildcard matched (the upstream was called) but it is dead:
+    // SERVFAIL, not REFUSED, echoing the query header.
+    assert_eq!(b[3] & 15, 2, "{:?}", &b[..n]);
+    assert_eq!(b[2] & 0x80, 0x80);
+    assert_eq!(&b[..2], &query[..2]);
+    assert_eq!(upstream.calls(), 1);
+    server.stop();
+    assert_eq!(h.snapshot().len(), 1);
+    let entry = &h.snapshot()[0];
+    assert_eq!(entry.result, "Amont indisponible");
+    assert_eq!(entry.category, Category::Other);
+    assert_eq!(entry.target, "a.github.com");
+}
+#[test]
+fn a_slow_relay_does_not_block_the_listener() {
+    let h = History::default();
+    let upstream = Arc::new(FakeSleepyUpstream {
+        reply: ECHO.to_vec(),
+    });
+    let rules = vec![rule("api.github.com", false)];
+    let mut server = Server::start(config(), h.clone(), Some(forwarding(rules, upstream))).unwrap();
+    let allowed = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    allowed
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    allowed
+        .send_to(&query_for("api.github.com"), server.dns_addr())
+        .unwrap();
+    // A hosted-name query on a second socket while the relay is still
+    // in flight: the listener must answer it immediately.
+    let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    local
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let started = Instant::now();
+    local.send_to(&query(), server.dns_addr()).unwrap();
+    let mut b = [0; 1024];
+    let n = local.recv(&mut b).unwrap();
+    assert_eq!(&b[n - 4..n], &[192, 168, 50, 2]);
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "the local answer waited for the relay: {:?}",
+        started.elapsed()
+    );
+    // The relay finishes on its own schedule, after the local answer.
+    let n = allowed.recv(&mut b).unwrap();
+    assert_eq!(&b[..n], ECHO);
+    let stop = Instant::now();
+    server.stop();
+    assert!(stop.elapsed() < Duration::from_secs(1));
+    let rows = h.snapshot();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.iter().filter(|e| e.result == "Transmis").count(), 1);
+}
+#[test]
+fn a_relay_loop_is_cut_at_the_second_arrival_and_retries_are_not() {
+    // A resolver whose upstream is us sends every relayed query back.
+    let h = History::default();
+    let upstream = Arc::new(LoopUpstream::new());
+    let rules = vec![rule("api.github.com", false)];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding(rules, upstream.clone())),
+    )
+    .unwrap();
+    upstream.point_at(server.dns_addr());
+    let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    client
+        .send_to(&query_for("api.github.com"), server.dns_addr())
+        .unwrap();
+    // The outer client still gets its echo.
+    let mut b = [0; 1024];
+    let n = client.recv(&mut b).unwrap();
+    assert_eq!(&b[..n], ECHO);
+    // The looped copies come from the fake's own socket. On the shared
+    // loopback address the fake has the same peer IP as the client, so
+    // the loop is cut right at its first arrival (a resolver on a
+    // distinct IP would re-forward once and be cut at the second, as
+    // the RelayGuard unit tests pin).
+    let mut looped = [0; 1024];
+    loop {
+        upstream.socket.recv(&mut looped).unwrap();
+        if looped[3] & 15 == 2 {
+            assert_eq!(&looped[..2], &[0, 42]);
+            assert_eq!(&looped[4..6], &[0, 1]);
+            break;
+        }
+    }
+    server.stop();
+    // Only the client's relay: the looped copy never reached the fake.
+    assert_eq!(upstream.calls(), 1);
+    let rows = h.snapshot();
+    assert_eq!(
+        rows.iter()
+            .filter(|e| e.result == "Boucle de relais")
+            .count(),
+        1
+    );
+    assert_eq!(rows.iter().filter(|e| e.result == "Transmis").count(), 1);
+    // A genuine retry, same client socket and name but a fresh id like
+    // any resolver, is relayed again rather than taken for a loop.
+    let h2 = History::default();
+    let plain = FakeUpstream::echoing(ECHO);
+    let rules = vec![rule("api.github.com", false)];
+    let mut again =
+        Server::start(config(), h2.clone(), Some(forwarding(rules, plain.clone()))).unwrap();
+    let retry = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    retry
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    for id in [7, 8] {
+        retry
+            .send_to(&query_with(id, "api.github.com"), again.dns_addr())
+            .unwrap();
+    }
+    for _ in 0..2 {
+        let n = retry.recv(&mut b).unwrap();
+        assert_eq!(&b[..n], ECHO);
+    }
+    again.stop();
+    assert_eq!(plain.calls(), 2);
+    assert_eq!(
+        h2.snapshot()
+            .iter()
+            .filter(|e| e.result == "Boucle de relais")
+            .count(),
+        0
+    );
+    assert_eq!(
+        h2.snapshot()
+            .iter()
+            .filter(|e| e.result == "Transmis")
+            .count(),
+        2
+    );
 }

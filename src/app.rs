@@ -251,7 +251,7 @@ impl App {
         self.server.take();
         self.error = None;
         match self.parse_config().and_then(|cfg| {
-            Server::start(cfg.clone(), self.history.clone()).map(|server| (cfg, server))
+            Server::start(cfg.clone(), self.history.clone(), None).map(|server| (cfg, server))
         }) {
             Ok((cfg, server)) => {
                 self.config = cfg;
@@ -1543,7 +1543,7 @@ mod tests {
             http_port: 0,
             ..Config::default()
         };
-        app.server = Some(Server::start(network, app.history.clone()).unwrap());
+        app.server = Some(Server::start(network, app.history.clone(), None).unwrap());
         let dns = app.server.as_ref().unwrap().dns_addr();
         app.change_language(Language::En);
         assert_eq!(app.language, Language::En);

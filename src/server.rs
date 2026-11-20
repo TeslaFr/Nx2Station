@@ -1,14 +1,15 @@
 use crate::{
     config::Config,
-    dns,
+    dns::{self, DnsRule},
     history::{Category, Entry, History},
     http,
 };
 use std::{
+    collections::HashMap,
     io::{self, Read, Write},
-    net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
+    net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
-        Arc,
+        Arc, RwLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
@@ -17,6 +18,24 @@ use std::{
 const WAIT: Duration = Duration::from_millis(50);
 const DEADLINE: Duration = Duration::from_secs(3);
 const MAX_CLIENTS: usize = 64;
+/// Window in which relaying the same (peer, id, name) again is a loop.
+const RELAY_WINDOW: Duration = Duration::from_secs(10);
+/// Entries kept before the loop guard clears itself entirely.
+const RELAY_CAP: usize = 256;
+
+/// The resolver allowed queries are relayed to. The implementation owns
+/// timeouts and retries, so a call always returns.
+pub trait Upstream: Send + Sync {
+    fn udp(&self, query: &[u8]) -> io::Result<Vec<u8>>;
+    fn tcp(&self, query: &[u8]) -> io::Result<Vec<u8>>;
+}
+/// Live forwarding state: the rule list shared with the app and the
+/// upstream allowed queries are relayed to. Passing `None` to
+/// `Server::start` keeps the refuse-all behavior of today.
+pub struct DnsForwarding {
+    pub rules: Arc<RwLock<Vec<DnsRule>>>,
+    pub upstream: Arc<dyn Upstream>,
+}
 
 pub struct Server {
     stop: Arc<AtomicBool>,
@@ -27,10 +46,18 @@ pub struct Server {
     http: SocketAddr,
 }
 impl Server {
-    pub fn start(config: Config, history: History) -> Result<Self, String> {
+    pub fn start(
+        config: Config,
+        history: History,
+        forwarding: Option<DnsForwarding>,
+    ) -> Result<Self, String> {
         config.validate()?;
-        let udp = UdpSocket::bind((config.listen, config.dns_port))
-            .map_err(|e| format!("DNS UDP : {e}"))?;
+        // Shared with the relay workers: a reply must come back from the
+        // port the client queried, so workers answer on this socket.
+        let udp = Arc::new(
+            UdpSocket::bind((config.listen, config.dns_port))
+                .map_err(|e| format!("DNS UDP : {e}"))?,
+        );
         let dns = udp.local_addr().map_err(|e| e.to_string())?;
         let tcp = TcpListener::bind(dns).map_err(|e| format!("DNS TCP : {e}"))?;
         let web = TcpListener::bind((config.listen, config.http_port))
@@ -49,6 +76,9 @@ impl Server {
             .name("nx2station-listeners".into())
             .spawn(move || {
                 let mut workers: Vec<JoinHandle<()>> = Vec::new();
+                // Owned by this single listener thread, no lock needed:
+                // relay workers never touch the guard.
+                let mut guard = RelayGuard::default();
                 let mut buf = [0; 4096];
                 'serve: while !cancel.load(Ordering::Relaxed) {
                     // Bound each batch so UDP traffic cannot starve TCP or shutdown.
@@ -56,19 +86,107 @@ impl Server {
                         match udp.recv_from(&mut buf) {
                             Ok((n, peer)) => {
                                 let packet = &buf[..n];
-                                let response = dns::respond(packet, config.answer);
-                                // Only a reply that was actually sent counts as an answer.
-                                let (result, category) = match &response {
-                                    Ok(r) => match udp.send_to(r, peer) {
-                                        Ok(_) => {
-                                            let (result, category) = dns_result(r);
-                                            (result.to_owned(), category)
+                                // Decision order, the name decoded once: a
+                                // hosted name keeps today's answer, the first
+                                // matching rule relays on a worker, and
+                                // everything else keeps today's REFUSED.
+                                let relay = forwarding.as_ref().and_then(|f| {
+                                    let (name, _, _) = dns::question(packet).ok()?;
+                                    let allowed = !dns::is_local(&name)
+                                        && f.rules
+                                            .read()
+                                            .unwrap_or_else(|p| p.into_inner())
+                                            .iter()
+                                            .any(|rule| dns::rule_matches(rule, &name));
+                                    allowed.then(|| (name, f.upstream.clone()))
+                                });
+                                match relay {
+                                    Some((name, upstream)) => {
+                                        let id = u16::from_be_bytes([packet[0], packet[1]]);
+                                        if workers.len() >= MAX_CLIENTS {
+                                            // No worker slot: answer SERVFAIL rather
+                                            // than silently drop the query.
+                                            let _ = udp.send_to(&dns::servfail(packet), peer);
+                                            history.push(Entry::device(
+                                                peer,
+                                                Category::Other,
+                                                "DNS UDP",
+                                                "",
+                                                "REFUS",
+                                                "Limite de connexions",
+                                            ));
+                                        } else if guard.seen(peer.ip(), id, &name) {
+                                            // The same (peer, id, name) inside the
+                                            // window is a resolver loop pointing
+                                            // back at us, not a client retry.
+                                            let _ = udp.send_to(&dns::servfail(packet), peer);
+                                            servfail_to(
+                                                &history,
+                                                peer,
+                                                "DNS UDP",
+                                                packet,
+                                                "Boucle de relais",
+                                            );
+                                        } else {
+                                            let socket = udp.clone();
+                                            let h = history.clone();
+                                            let query = packet.to_vec();
+                                            let count = client_count.clone();
+                                            match thread::Builder::new()
+                                                .name("nx2station-relay".into())
+                                                .spawn(move || {
+                                                    count.fetch_add(1, Ordering::Relaxed);
+                                                    let _active = ActiveClient(count);
+                                                    relay_query(
+                                                        &socket,
+                                                        peer,
+                                                        &query,
+                                                        upstream.as_ref(),
+                                                        &h,
+                                                    );
+                                                }) {
+                                                Ok(t) => workers.push(t),
+                                                Err(e) => {
+                                                    // Without a worker the query can
+                                                    // only fail closed.
+                                                    let _ =
+                                                        udp.send_to(&dns::servfail(packet), peer);
+                                                    servfail_to(
+                                                        &history,
+                                                        peer,
+                                                        "DNS UDP",
+                                                        packet,
+                                                        "Amont indisponible",
+                                                    );
+                                                    history.push(Entry::server(
+                                                        "DNS UDP",
+                                                        &e.to_string(),
+                                                    ));
+                                                }
+                                            }
                                         }
-                                        Err(e) => (e.to_string(), Category::Other),
-                                    },
-                                    Err(e) => (e.clone(), Category::Other),
-                                };
-                                log_dns(&history, peer, "DNS UDP", packet, &result, category);
+                                    }
+                                    None => {
+                                        // Today's answer path, unchanged: hosted
+                                        // names answered, the rest REFUSED, invalid
+                                        // packets only logged.
+                                        let response = dns::respond(packet, config.answer);
+                                        // Only a reply that was actually sent counts as an answer.
+                                        let (result, category) = match &response {
+                                            Ok(r) => match udp.send_to(r, peer) {
+                                                Ok(_) => {
+                                                    let (result, category) = dns_result(r);
+                                                    (result.to_owned(), category)
+                                                }
+                                                Err(e) => (e.to_string(), Category::Other),
+                                            },
+                                            Err(e) => (e.clone(), Category::Other),
+                                        };
+                                        log_dns(
+                                            &history, peer, "DNS UDP", packet, &result, category,
+                                        );
+                                    }
+                                }
                             }
                             Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                             Err(e) => {
@@ -210,6 +328,60 @@ fn log_dns(
     h.push(Entry::device(
         peer, category, protocol, &name, &kind, result,
     ));
+}
+/// Log the row of a SERVFAIL built from `packet`, once the caller has
+/// delivered it back to `peer`: `reason` is the stored result, the
+/// question name decoded as in `log_dns`.
+fn servfail_to(h: &History, peer: SocketAddr, protocol: &str, packet: &[u8], reason: &str) {
+    log_dns(h, peer, protocol, packet, reason, Category::Other);
+}
+/// Relay one query and answer the original peer with the upstream reply,
+/// verbatim, from the shared socket.
+fn relay_query(
+    socket: &UdpSocket,
+    peer: SocketAddr,
+    query: &[u8],
+    upstream: &dyn Upstream,
+    h: &History,
+) {
+    match upstream.udp(query) {
+        Ok(reply) => match socket.send_to(&reply, peer) {
+            // Only a reply that was actually sent counts as an answer.
+            Ok(_) => log_dns(h, peer, "DNS UDP", query, "Transmis", Category::DnsSuccess),
+            Err(e) => log_dns(h, peer, "DNS UDP", query, &e.to_string(), Category::Other),
+        },
+        // A failing or absent upstream fails closed instead of leaving
+        // the query unanswered.
+        Err(_) => {
+            let _ = socket.send_to(&dns::servfail(query), peer);
+            servfail_to(h, peer, "DNS UDP", query, "Amont indisponible");
+        }
+    }
+}
+/// Memory of relayed queries, keyed by (peer, query id, name). A client
+/// retrying comes with a fresh id, and a loop arrives from the
+/// resolver's address, so only a real repetition can hit: the same key
+/// inside the window means the same query was forwarded to the same
+/// place twice.
+#[derive(Default)]
+struct RelayGuard {
+    entries: HashMap<(IpAddr, u16, String), Instant>,
+}
+impl RelayGuard {
+    /// Mark the key and answer whether it was already seen inside the
+    /// window. A full map clears entirely rather than grow unbounded.
+    fn seen(&mut self, peer: IpAddr, id: u16, name: &str) -> bool {
+        let now = Instant::now();
+        self.entries
+            .retain(|_, at| now.duration_since(*at) < RELAY_WINDOW);
+        if self.entries.len() >= RELAY_CAP {
+            self.entries.clear();
+        }
+        let key = (peer, id, name.to_owned());
+        let hit = self.entries.contains_key(&key);
+        self.entries.insert(key, now);
+        hit
+    }
 }
 fn interrupted(stop: &AtomicBool, until: Instant) -> io::Result<()> {
     if stop.load(Ordering::Relaxed) || Instant::now() >= until {
@@ -369,5 +541,39 @@ struct ActiveClient(Arc<AtomicUsize>);
 impl Drop for ActiveClient {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guard_hits_only_on_a_repetition_of_the_same_key() {
+        let mut guard = RelayGuard::default();
+        let client = IpAddr::from([192, 168, 1, 5]);
+        // The first sight of a key relays...
+        assert!(!guard.seen(client, 42, "api.github.com"));
+        // ...and its repetition inside the window is a loop.
+        assert!(guard.seen(client, 42, "api.github.com"));
+        // A loop arrives from a different peer (the resolver's address):
+        // that first copy relays once, the second is cut.
+        let resolver = IpAddr::from([192, 168, 1, 9]);
+        assert!(!guard.seen(resolver, 42, "api.github.com"));
+        assert!(guard.seen(resolver, 42, "api.github.com"));
+        // A genuine retry comes with a fresh id and still relays.
+        assert!(!guard.seen(client, 43, "api.github.com"));
+    }
+    #[test]
+    fn a_full_guard_map_clears_entirely_instead_of_growing() {
+        let mut guard = RelayGuard::default();
+        let peer = IpAddr::from([10, 0, 0, 1]);
+        assert!(!guard.seen(peer, 0, "a.example"));
+        for i in 1..=RELAY_CAP as u16 {
+            let _ = guard.seen(peer, i, "a.example");
+        }
+        // The map reached the cap and cleared, so even a key seen before
+        // the fill relays again rather than the map growing unbounded.
+        assert!(!guard.seen(peer, 0, "a.example"));
     }
 }
