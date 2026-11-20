@@ -282,6 +282,9 @@ impl App {
         let own = SocketAddr::new(IpAddr::V4(cfg.listen), cfg.dns_port);
         DnsForwarding {
             rules: self.dns_rules.clone(),
+            // A fresh empty banned list: the app owns no live ban list
+            // yet, so nothing is sinkholed.
+            banned: Arc::new(RwLock::new(Vec::new())),
             upstream: Arc::new(HostUpstream::new(Some(own), self.upstream_override.clone())),
         }
     }

@@ -30,12 +30,14 @@ pub trait Upstream: Send + Sync {
     fn udp(&self, query: &[u8]) -> io::Result<Vec<u8>>;
     fn tcp(&self, query: &[u8]) -> io::Result<Vec<u8>>;
 }
-/// Live forwarding state: the rule list shared with the app and the
-/// upstream allowed queries are relayed to. Passing `None` to
-/// `Server::start` keeps the refuse-all behavior of today.
+/// Live forwarding state: the rule list and the banned list shared with
+/// the app, and the upstream allowed queries are relayed to. Passing
+/// `None` to `Server::start` keeps the refuse-all behavior of today.
 #[derive(Clone)]
 pub struct DnsForwarding {
     pub rules: Arc<RwLock<Vec<DnsRule>>>,
+    /// Banned names, answered with the sinkhole ahead of the rules.
+    pub banned: Arc<RwLock<Vec<DnsRule>>>,
     pub upstream: Arc<dyn Upstream>,
 }
 
@@ -89,19 +91,12 @@ impl Server {
                         match udp.recv_from(&mut buf) {
                             Ok((n, peer)) => {
                                 let packet = &buf[..n];
-                                // The name and record type are decoded
-                                // once, then the decision shared with the
-                                // DNS-over-TCP handler, so the two paths
-                                // cannot drift.
-                                let relay = forwarding.as_ref().and_then(|f| {
-                                    let (name, qtype, _) = dns::question(packet).ok()?;
-                                    match decide(&name, &f.rules) {
-                                        Decision::Rule => Some((name, qtype, f.upstream.clone())),
-                                        Decision::Local | Decision::Refuse => None,
-                                    }
-                                });
-                                match relay {
-                                    Some((name, qtype, upstream)) => {
+                                // The routing shared with the
+                                // DNS-over-TCP handler, so the two
+                                // paths cannot drift.
+                                let routed = route(packet, forwarding.as_ref());
+                                match routed {
+                                    Routed::Relay(name, qtype, upstream) => {
                                         let id = u16::from_be_bytes([packet[0], packet[1]]);
                                         if workers.len() >= MAX_CLIENTS {
                                             // No worker slot: answer SERVFAIL rather
@@ -175,7 +170,28 @@ impl Server {
                                             }
                                         }
                                     }
-                                    None => {
+                                    Routed::Banned => {
+                                        // A banned name: the sinkhole answer,
+                                        // sent from the shared socket. Nothing is
+                                        // relayed, so there is no loop key and the
+                                        // guard is never consulted. An undecodable
+                                        // packet cannot normally reach here (the
+                                        // name was decoded to decide); it keeps the
+                                        // error row of today's answer path.
+                                        let response = dns::sinkhole(packet);
+                                        // Only a reply that was actually sent counts as an answer.
+                                        let (result, category) = match &response {
+                                            Ok(r) => match udp.send_to(r, peer) {
+                                                Ok(_) => ("Banni".to_owned(), Category::Other),
+                                                Err(e) => (e.to_string(), Category::Other),
+                                            },
+                                            Err(e) => (e.clone(), Category::Other),
+                                        };
+                                        log_dns(
+                                            &history, peer, "DNS UDP", packet, &result, category,
+                                        );
+                                    }
+                                    Routed::Answer => {
                                         // Today's answer path, unchanged: hosted
                                         // names answered, the rest REFUSED, invalid
                                         // packets only logged.
@@ -385,17 +401,33 @@ fn relay_query(
 enum Decision {
     /// A hosted name: today's local answer.
     Local,
+    /// A banned name: the sinkhole answer, never relayed.
+    Banned,
     /// The first matching rule: relay to the upstream.
     Rule,
     /// Everything else: today's REFUSED.
     Refuse,
 }
 /// Decide how a decoded name is answered: a hosted name keeps today's
-/// local answer, the first matching rule relays to the upstream, and
-/// everything else keeps today's REFUSED.
-fn decide(name: &str, rules: &Arc<RwLock<Vec<DnsRule>>>) -> Decision {
+/// local answer (the shipped banned lists contain the ctest/conntest
+/// hosts, so Local must keep winning over Banned), a banned name is
+/// answered with the sinkhole ahead of the rules, the first matching
+/// rule relays to the upstream, and everything else keeps today's
+/// REFUSED.
+fn decide(
+    name: &str,
+    rules: &Arc<RwLock<Vec<DnsRule>>>,
+    banned: &Arc<RwLock<Vec<DnsRule>>>,
+) -> Decision {
     if dns::is_local(name) {
         Decision::Local
+    } else if banned
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .any(|rule| dns::rule_matches(rule, name))
+    {
+        Decision::Banned
     } else if rules
         .read()
         .unwrap_or_else(|p| p.into_inner())
@@ -405,6 +437,36 @@ fn decide(name: &str, rules: &Arc<RwLock<Vec<DnsRule>>>) -> Decision {
         Decision::Rule
     } else {
         Decision::Refuse
+    }
+}
+/// What one decoded query is routed to, computed once and shared by the
+/// UDP loop and the DNS-over-TCP handler so the two paths cannot
+/// drift.
+enum Routed {
+    /// Relay to the upstream: the loop-key parts and the upstream.
+    Relay(String, u16, Arc<dyn Upstream>),
+    /// A banned name: the sinkhole answer, never relayed.
+    Banned,
+    /// Today's answer path: hosted names answered, the rest REFUSED,
+    /// invalid packets only logged.
+    Answer,
+}
+/// Decode one query and route it through the decision shared by both
+/// paths: a rule-matching name relays, a banned name is answered with
+/// the sinkhole, and everything else - no forwarding at all, an
+/// undecodable packet, a hosted name, no matching rule - keeps today's
+/// answer path.
+fn route(packet: &[u8], forwarding: Option<&DnsForwarding>) -> Routed {
+    let Some(f) = forwarding else {
+        return Routed::Answer;
+    };
+    let Ok((name, qtype, _)) = dns::question(packet) else {
+        return Routed::Answer;
+    };
+    match decide(&name, &f.rules, &f.banned) {
+        Decision::Rule => Routed::Relay(name, qtype, f.upstream.clone()),
+        Decision::Banned => Routed::Banned,
+        Decision::Local | Decision::Refuse => Routed::Answer,
     }
 }
 /// Which relay path a query arrived on. Part of the loop key: a stub
@@ -589,20 +651,13 @@ fn handle(
             }
             let mut packet = vec![0; len];
             read_exact(&mut stream, &mut packet, stop, until)?;
-            // The decision shared with the UDP loop: a hosted name keeps
-            // today's answer, the first matching rule relays once, and
-            // everything else keeps today's REFUSED.
-            let relay = forwarding.and_then(|f| {
-                let (name, qtype, _) = dns::question(&packet).ok()?;
-                match decide(&name, &f.rules) {
-                    Decision::Rule => Some((name, qtype, f.upstream.clone())),
-                    Decision::Local | Decision::Refuse => None,
-                }
-            });
+            // The routing shared with the UDP loop, so the two paths
+            // cannot drift.
+            let routed = route(&packet, forwarding);
             // The reply to frame and the row to log, delivered through
             // the single write path below.
-            let (response, result, category) = match relay {
-                Some((name, qtype, upstream)) => {
+            let (response, result, category) = match routed {
+                Routed::Relay(name, qtype, upstream) => {
                     // The same loop memory as the UDP relay: a repeated
                     // (peer, transport, id, type, name) inside the window
                     // is a resolver pointing back at us, not a client
@@ -632,9 +687,20 @@ fn handle(
                         }
                     }
                 }
+                // A banned name: the framed sinkhole reply. Nothing is
+                // relayed, so there is no loop key and the guard is
+                // never consulted. An undecodable packet cannot
+                // normally reach here (the name was decoded to
+                // decide); it keeps today's invalid-data error, exactly
+                // like `respond` below.
+                Routed::Banned => {
+                    let reply = dns::sinkhole(&packet)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    (reply, "Banni", Category::Other)
+                }
                 // Today's answer path, unchanged: hosted names answered,
                 // the rest REFUSED, invalid packets reported as an error.
-                None => {
+                Routed::Answer => {
                     let response = dns::respond(&packet, address)
                         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                     let (result, category) = dns_result(&response);

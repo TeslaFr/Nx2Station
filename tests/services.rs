@@ -401,12 +401,28 @@ fn rule(pattern: &str, subdomains: bool) -> DnsRule {
     }
 }
 /// Forwarding state over one upstream: the rule list is shared with the
-/// server exactly as the app will share it.
+/// server exactly as the app will share it. The banned list stays
+/// empty; the tests written for it use `forwarding_banned`.
 fn forwarding(rules: Vec<DnsRule>, upstream: Arc<dyn Upstream>) -> DnsForwarding {
+    forwarding_banned(rules, Vec::new(), upstream)
+}
+/// The same forwarding state with a banned list, shared with the
+/// server the same way as the rules.
+fn forwarding_banned(
+    rules: Vec<DnsRule>,
+    banned: Vec<DnsRule>,
+    upstream: Arc<dyn Upstream>,
+) -> DnsForwarding {
     DnsForwarding {
         rules: Arc::new(RwLock::new(rules)),
+        banned: Arc::new(RwLock::new(banned)),
         upstream,
     }
+}
+/// One banned entry for `pattern`: an ordinary rule that also covers
+/// every subdomain, as a shipped ban blocks a whole zone.
+fn ban(pattern: &str) -> DnsRule {
+    rule(pattern, true)
 }
 /// Scripted replies for one transport: each call pops one scripted
 /// reply, echoes the default once the script runs out, or fails when a
@@ -988,4 +1004,164 @@ fn dns_tcp_repeated_relay_of_the_same_key_is_cut_as_a_loop() {
         .find(|e| e.result == "Boucle de relais")
         .unwrap();
     assert_eq!(cut.protocol, "DNS TCP");
+}
+#[test]
+fn banned_names_answer_the_sinkhole_ahead_of_user_rules() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    // A user rule matches the same name: the ban is decided first, so
+    // the query never relays.
+    let rules = vec![rule("*.nintendo.net", false)];
+    let banned = vec![ban("nintendo.net")];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding_banned(rules, banned, upstream.clone())),
+    )
+    .unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut b = [0; 1024];
+    // The A query of a banned name: the sinkhole, rcode 0, one record.
+    udp.send_to(&query_for("telemetry.nintendo.net"), server.dns_addr())
+        .unwrap();
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(b[3] & 15, 0, "{:?}", &b[..n]);
+    assert_eq!(b[7], 1, "{:?}", &b[..n]);
+    assert_eq!(&b[n - 4..n], &[0, 0, 0, 0]);
+    // The AAAA query of the same name: the unspecified address.
+    udp.send_to(
+        &query_typed(42, "telemetry.nintendo.net", 28),
+        server.dns_addr(),
+    )
+    .unwrap();
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(b[3] & 15, 0, "{:?}", &b[..n]);
+    assert_eq!(b[7], 1, "{:?}", &b[..n]);
+    assert_eq!(&b[n - 16..n], &[0; 16]);
+    // Any other record type: a clean empty answer, rcode 0, no records.
+    udp.send_to(
+        &query_typed(42, "telemetry.nintendo.net", 16),
+        server.dns_addr(),
+    )
+    .unwrap();
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(b[3] & 15, 0, "{:?}", &b[..n]);
+    assert_eq!(b[7], 0, "{:?}", &b[..n]);
+    // The exact same A query again: nothing was relayed, so the relay
+    // guard holds no key and the sinkhole answers a second time.
+    udp.send_to(&query_for("telemetry.nintendo.net"), server.dns_addr())
+        .unwrap();
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(b[3] & 15, 0, "{:?}", &b[..n]);
+    assert_eq!(&b[n - 4..n], &[0, 0, 0, 0]);
+    server.stop();
+    // The rule matched too, but the ban won: the upstream was never
+    // called.
+    assert_eq!(upstream.calls(), 0);
+    let rows = h.snapshot();
+    assert_eq!(rows.len(), 4);
+    for row in &rows {
+        assert_eq!(row.target, "telemetry.nintendo.net");
+        assert_eq!(row.result, "Banni");
+        assert_eq!(row.category, Category::Other);
+    }
+}
+#[test]
+fn hosted_names_stay_local_even_though_banned() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    // 90DNS's own list contains the ctest hosts: a hosted name keeps
+    // its local answer even when it is banned.
+    let banned = vec![ban("ctest.cdn.nintendo.net")];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding_banned(Vec::new(), banned, upstream.clone())),
+    )
+    .unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    udp.send_to(&query(), server.dns_addr()).unwrap();
+    let mut b = [0; 1024];
+    let n = udp.recv(&mut b).unwrap();
+    // Today's local web-server answer, not the sinkhole.
+    assert_eq!(&b[n - 4..n], &[192, 168, 50, 2]);
+    server.stop();
+    assert_eq!(upstream.calls(), 0);
+    let rows = h.snapshot();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].result, "A local");
+    assert_eq!(rows[0].category, Category::DnsSuccess);
+}
+#[test]
+fn banned_answers_over_dns_tcp_mirror_udp() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    let banned = vec![ban("nintendo.net")];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding_banned(Vec::new(), banned, upstream.clone())),
+    )
+    .unwrap();
+    let mut tcp = TcpStream::connect(server.dns_addr()).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let reply = framed_exchange(&mut tcp, &query_for("telemetry.nintendo.net"));
+    drop(tcp);
+    wait_for_entries(&h, 1);
+    server.stop();
+    // The framed sinkhole answer: rcode 0, one A record, 0.0.0.0.
+    assert_eq!(reply[3] & 15, 0, "{:?}", reply);
+    assert_eq!(reply[7], 1, "{:?}", reply);
+    assert_eq!(&reply[reply.len() - 4..], &[0, 0, 0, 0]);
+    // Never relayed over either transport.
+    assert_eq!(upstream.calls(), 0);
+    let entries = h.snapshot();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].target, "telemetry.nintendo.net");
+    assert_eq!(entries[0].result, "Banni");
+    assert_eq!(entries[0].category, Category::Other);
+    assert_eq!(entries[0].protocol, "DNS TCP");
+}
+#[test]
+fn unbanned_names_keep_their_behavior() {
+    let h = History::default();
+    let upstream = FakeUpstream::echoing(ECHO);
+    // A banned list is present but matches nothing here: the rules and
+    // today's REFUSED keep their meaning.
+    let rules = vec![rule("api.github.com", false)];
+    let banned = vec![ban("nintendo.net")];
+    let mut server = Server::start(
+        config(),
+        h.clone(),
+        Some(forwarding_banned(rules, banned, upstream.clone())),
+    )
+    .unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    // A rule-matching name still relays, verbatim.
+    udp.send_to(&query_for("api.github.com"), server.dns_addr())
+        .unwrap();
+    let mut b = [0; 1024];
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(&b[..n], ECHO);
+    // An unknown name still keeps today's REFUSED.
+    udp.send_to(&query_for("example.com"), server.dns_addr())
+        .unwrap();
+    let n = udp.recv(&mut b).unwrap();
+    assert_eq!(b[3] & 15, 5, "{:?}", &b[..n]);
+    server.stop();
+    assert_eq!(upstream.calls(), 1);
+    let rows = h.snapshot();
+    assert_eq!(rows.len(), 2);
+    let row = |target: &str| {
+        rows.iter()
+            .find(|e| e.target == target)
+            .unwrap_or_else(|| panic!("no history row for {target}"))
+    };
+    assert_eq!(row("api.github.com").result, "Transmis");
+    assert_eq!(row("api.github.com").category, Category::DnsSuccess);
+    assert_eq!(row("example.com").result, "REFUSED");
+    assert_eq!(row("example.com").category, Category::DnsRefused);
 }
