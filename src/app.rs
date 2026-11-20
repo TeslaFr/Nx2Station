@@ -50,6 +50,10 @@ pub struct App {
     /// Domain being allowed in the dialog opened from a refused DNS row
     /// of a traffic window, with the pattern typed so far.
     allowing: Option<AllowState>,
+    /// Whether the DNS rules dialog is open.
+    rules_open: bool,
+    /// State of the add area in the rules dialog.
+    rules_add: AllowState,
     neighbors: Neighbors,
     quitting: bool,
     path: Option<PathBuf>,
@@ -79,9 +83,11 @@ pub struct App {
     /// the bool is the update-first flag chosen in the Scripts menu.
     pending_run: Option<(Script, Ipv4Addr, bool)>,
 }
-/// State of the allow dialog opened from a refused DNS row: the rule
-/// pattern typed so far and whether it should cover every subdomain.
-#[derive(Debug, PartialEq)]
+/// State of a rule-entry form: the pattern typed so far and whether it
+/// should cover every subdomain. Held by the allow dialog opened from a
+/// refused DNS row of a traffic window and by the add area of the rules
+/// dialog.
+#[derive(Debug, Default, PartialEq)]
 struct AllowState {
     text: String,
     subdomains: bool,
@@ -214,6 +220,8 @@ impl App {
             new_name: String::new(),
             naming: None,
             allowing: None,
+            rules_open: false,
+            rules_add: AllowState::default(),
             neighbors: Neighbors::default(),
             history,
             server: None,
@@ -523,9 +531,14 @@ impl App {
     /// persists the result. Shared by the allow dialog and the rules
     /// editor.
     fn add_rule(&mut self, pattern: &str, subdomains: bool) -> Result<(), String> {
+        let pattern = pattern.trim().to_owned();
         let rule = DnsRule {
-            pattern: pattern.trim().to_owned(),
-            subdomains,
+            // A wildcard pattern ignores the subdomains flag, so it is
+            // cleared here: the duplicate key below would otherwise
+            // count ("*.x.com", true) and ("*.x.com", false) as two
+            // distinct rules that match identically.
+            subdomains: subdomains && !pattern.contains('*'),
+            pattern,
         };
         dns::validate_rule(&rule.pattern).map_err(|_| "Règle DNS invalide.")?;
         // Scoped: the write guard must be released before persist()
@@ -538,6 +551,90 @@ impl App {
             rules.push(rule);
         }
         self.persist()
+    }
+    /// The rules editor opened from the devices heading row: one row per
+    /// live rule with its Remove button, and the add area below. Both
+    /// write the shared list the relay reads on every query and persist;
+    /// the dialog stays open across edits, and only Annuler, Escape or a
+    /// backdrop click closes it.
+    fn rules_dialog(&mut self, ctx: &egui::Context) {
+        if !self.rules_open {
+            return;
+        }
+        let language = self.language;
+        // A snapshot read under a short lock; the edits below happen
+        // outside it.
+        let rules: Vec<DnsRule> = self
+            .dns_rules
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let add = &mut self.rules_add;
+        let (mut save, mut cancel) = (false, false);
+        let mut remove = None;
+        let modal = egui::Modal::new(egui::Id::unique("dns_rules")).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(language.text("Règles DNS", "DNS rules"));
+                ui.label(rules.len().to_string());
+            });
+            for (index, rule) in rules.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(&rule.pattern);
+                    // The mark only makes sense when the flag is set.
+                    if rule.subdomains {
+                        ui.label(language.text(" • sous-domaines", " • subdomains"));
+                    }
+                    if ui.button(language.text("Retirer", "Remove")).clicked() {
+                        remove = Some(index);
+                    }
+                });
+            }
+            // The same field row as the allow dialog: no prefill, Enter
+            // saves, and the checkbox appears only while the pattern is
+            // a plain domain, because a wildcard ignores the flag.
+            let field = ui.add(egui::TextEdit::singleline(&mut add.text).desired_width(240.0));
+            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                save = true;
+            }
+            // Ready to type as soon as the dialog opens.
+            if ui.memory(|memory| memory.focused().is_none()) {
+                field.request_focus();
+            }
+            if dns::is_plain_domain(&add.text) {
+                ui.checkbox(
+                    &mut add.subdomains,
+                    language.text("Inclure tous les sous-domaines", "Include all subdomains"),
+                );
+            }
+            ui.horizontal(|ui| {
+                save |= ui.button(language.text("Enregistrer", "Save")).clicked();
+                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+            });
+        });
+        if let Some(index) = remove {
+            // Scoped: the write guard must be released before persist()
+            // re-reads the list.
+            self.dns_rules
+                .write()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(index);
+            self.error = self.persist().err();
+        }
+        if save {
+            // Taken out so add_rule can borrow the app; restored on a
+            // refusal so the typed pattern stays for the user to fix.
+            let add = std::mem::take(&mut self.rules_add);
+            match self.add_rule(&add.text, add.subdomains) {
+                // Ready for the next entry; the dialog stays open.
+                Ok(()) => self.error = None,
+                Err(e) => {
+                    self.error = Some(e);
+                    self.rules_add = add;
+                }
+            }
+        } else if cancel || modal.should_close() {
+            self.rules_open = false;
+        }
     }
     /// The per-row Scripts menu, listing only the visible scripts. Disabled
     /// while a run is active. Each script offers a plain Run and an
@@ -688,6 +785,16 @@ impl App {
             ui.label(rows.len().to_string());
             if ui.button(language.text("Effacer", "Clear")).clicked() {
                 self.history.clear();
+            }
+            if ui
+                .button(language.text("Règles DNS", "DNS rules"))
+                .clicked()
+            {
+                self.rules_open = !self.rules_open;
+                // Every opening starts from an empty add area.
+                if self.rules_open {
+                    self.rules_add = AllowState::default();
+                }
             }
         });
         ui.horizontal(|ui| {
@@ -1048,6 +1155,8 @@ impl eframe::App for App {
         // The Allow buttons live in traffic viewports: their dialog is
         // shown once they have all reported the row the user picked.
         self.allow_dialog(&ctx);
+        // The rules dialog is opened from the devices heading row above.
+        self.rules_dialog(&ctx);
     }
 }
 fn source_label(language: Language, source: Source) -> String {
@@ -1512,6 +1621,8 @@ mod tests {
                 new_name: String::new(),
                 naming: None,
                 allowing: None,
+                rules_open: false,
+                rules_add: AllowState::default(),
                 // Tests never read the system neighbour table.
                 neighbors: Neighbors::fixed(BTreeMap::new()),
                 server: None,
@@ -2538,6 +2649,41 @@ mod tests {
         assert_eq!(app.error, None);
     }
     #[test]
+    fn add_rule_normalizes_wildcard_rules_to_subdomains_false() {
+        let (mut app, _) = app();
+        let path = temp_settings("rules-wildcard");
+        app.path = Some(path.clone());
+        // A wildcard ignores the subdomains flag, so a pattern with a
+        // `*` is stored with the flag cleared.
+        app.add_rule("*.x.com", true).unwrap();
+        assert_eq!(
+            *app.dns_rules.read().unwrap(),
+            [DnsRule {
+                pattern: "*.x.com".into(),
+                subdomains: false
+            }]
+        );
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved.dns_rules,
+            [SavedRule {
+                pattern: "*.x.com".into(),
+                subdomains: false
+            }]
+        );
+        // The two flag values of the same wildcard match identically,
+        // so the duplicate check must treat them as one rule...
+        assert_eq!(
+            app.add_rule("*.x.com", false).unwrap_err(),
+            "Cette règle existe déjà."
+        );
+        // ...while a plain domain keeps the flag the caller chose.
+        app.add_rule("example.org", true).unwrap();
+        assert!(app.dns_rules.read().unwrap()[1].subdomains);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn an_unparsable_refused_row_has_no_allow_button() {
         let (mut app, _) = app();
         // A refused row whose name could not be decoded cannot become a
@@ -2556,6 +2702,211 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "Autoriser").is_none());
         assert_eq!(app.allowing, None);
+    }
+    /// Clicks the heading-row button that opens the rules dialog and
+    /// returns the frame with the dialog painted.
+    fn open_rules_dialog(app: &mut App, ctx: &egui::Context) -> egui::FullOutput {
+        pointer_frame(app, ctx, vec![]);
+        let out = pointer_frame(app, ctx, vec![]);
+        click(app, ctx, find(&out, "Règles DNS").unwrap().center());
+        pointer_frame(app, ctx, vec![])
+    }
+    #[test]
+    fn the_heading_button_opens_the_rules_dialog() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The button sits beside Clear, in the devices heading row.
+        let clear = find(&out, "Effacer").unwrap();
+        let rules = find(&out, "Règles DNS").unwrap();
+        assert!(
+            rules.left() > clear.right(),
+            "the rules button must sit beside Clear"
+        );
+        click(&mut app, &ctx, rules.center());
+        assert!(app.rules_open);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        for text in ["Règles DNS", "Enregistrer", "Annuler"] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        // No rules yet: no row, hence no Remove button.
+        assert!(find(&out, "Retirer").is_none());
+    }
+    #[test]
+    fn rules_dialog_lists_every_rule_and_remove_persists_the_shorter_list() {
+        let (mut app, _) = app();
+        let path = temp_settings("rules-remove");
+        app.path = Some(path.clone());
+        *app.dns_rules.write().unwrap() = vec![
+            DnsRule {
+                pattern: "example.org".into(),
+                subdomains: true,
+            },
+            DnsRule {
+                pattern: "*.nintendo.net".into(),
+                subdomains: false,
+            },
+        ];
+        let ctx = egui::Context::default();
+        // Closed, the count is not painted yet.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "2").is_none());
+        let out = open_rules_dialog(&mut app, &ctx);
+        // The rule count sits in the title...
+        assert!(find(&out, "2").is_some());
+        // ...each row shows its pattern, the mark only when the flag is
+        // set, so the wildcard row carries none.
+        assert!(find(&out, "example.org").is_some());
+        assert!(find(&out, "*.nintendo.net").is_some());
+        assert_eq!(find_all(&out, " • sous-domaines").len(), 1);
+        // The Remove button of the example.org row.
+        let row = find(&out, "example.org").unwrap();
+        let remove = find_all(&out, "Retirer")
+            .into_iter()
+            .find(|button| button.top() < row.bottom() && button.bottom() > row.top())
+            .unwrap();
+        click(&mut app, &ctx, remove.center());
+        // The rule is gone from the live list and the saved file, and
+        // the dialog stays open with the remaining rule.
+        assert!(app.rules_open);
+        assert_eq!(app.error, None);
+        assert_eq!(
+            *app.dns_rules.read().unwrap(),
+            [DnsRule {
+                pattern: "*.nintendo.net".into(),
+                subdomains: false
+            }]
+        );
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved.dns_rules,
+            [SavedRule {
+                pattern: "*.nintendo.net".into(),
+                subdomains: false
+            }]
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "example.org").is_none());
+        assert!(find(&out, " • sous-domaines").is_none());
+        assert!(find(&out, "2").is_none());
+        assert!(find(&out, "*.nintendo.net").is_some());
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn adding_a_rule_from_the_rules_dialog_with_no_traffic_persists_it() {
+        let (mut app, _) = app();
+        let path = temp_settings("rules-preauth");
+        app.path = Some(path.clone());
+        // Pre-authorization: no traffic entry anywhere, the device
+        // table is empty and the dialog is the only way to the rule.
+        let ctx = egui::Context::default();
+        let out = open_rules_dialog(&mut app, &ctx);
+        // The add area starts empty.
+        assert!(find(&out, "example.org").is_none());
+        type_text(&mut app, &ctx, "example.org");
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "example.org").is_some());
+        // The checkbox appears for a plain domain and carries the flag.
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Inclure tous les sous-domaines")
+                .unwrap()
+                .center(),
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        assert_eq!(app.error, None);
+        assert_eq!(
+            *app.dns_rules.read().unwrap(),
+            [DnsRule {
+                pattern: "example.org".into(),
+                subdomains: true
+            }]
+        );
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved.dns_rules,
+            [SavedRule {
+                pattern: "example.org".into(),
+                subdomains: true
+            }]
+        );
+        // A successful save keeps the dialog open, listing the new rule
+        // with its subdomain mark.
+        assert!(app.rules_open);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, " • sous-domaines").is_some());
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn cancel_closes_the_rules_dialog_without_saving() {
+        let (mut app, _) = app();
+        let path = temp_settings("rules-cancel");
+        app.path = Some(path.clone());
+        let ctx = egui::Context::default();
+        open_rules_dialog(&mut app, &ctx);
+        // A pattern worth saving, then Cancel instead. The checkbox the
+        // plain domain brings up moves the buttons, so find Annuler in
+        // the frame that already shows it.
+        type_text(&mut app, &ctx, "example.org");
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Annuler").unwrap().center());
+        assert!(!app.rules_open);
+        assert!(app.dns_rules.read().unwrap().is_empty());
+        assert_eq!(app.error, None);
+        // No file was ever written.
+        assert!(!path.exists());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Enregistrer").is_none());
+        assert!(find(&out, "Annuler").is_none());
+        // Reopening starts from an empty add area again.
+        let out = open_rules_dialog(&mut app, &ctx);
+        assert!(find(&out, "example.org").is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+    #[test]
+    fn the_rules_dialog_checkbox_hides_for_wildcard_patterns() {
+        let (mut app, _) = app();
+        let path = temp_settings("rules-wildcard-ui");
+        app.path = Some(path.clone());
+        let ctx = egui::Context::default();
+        open_rules_dialog(&mut app, &ctx);
+        // A plain domain shows the checkbox; tick it for the flag.
+        type_text(&mut app, &ctx, "example.org");
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Inclure tous les sous-domaines")
+                .unwrap()
+                .center(),
+        );
+        // A wildcard pattern covers whole labels and ignores the flag,
+        // so typing one hides the checkbox again...
+        for _ in 0.."example.org".len() {
+            backspace(&mut app, &ctx);
+        }
+        type_text(&mut app, &ctx, "*.x.com");
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "*.x.com").is_some());
+        assert!(find(&out, "Inclure tous les sous-domaines").is_none());
+        // ...and the flag chosen for the plain domain is dead data for
+        // the wildcard: saving stores it cleared.
+        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        assert_eq!(app.error, None);
+        assert_eq!(
+            *app.dns_rules.read().unwrap(),
+            [DnsRule {
+                pattern: "*.x.com".into(),
+                subdomains: false
+            }]
+        );
+        assert!(app.rules_open, "a successful save keeps the dialog open");
+        std::fs::remove_file(path).unwrap();
     }
     /// Rectangles outlined with the window border stroke.
     fn borders(out: &egui::FullOutput) -> Vec<egui::Rect> {
