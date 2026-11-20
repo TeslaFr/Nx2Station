@@ -60,7 +60,11 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub force_standalone: bool,
     /// DNS names allowed through to the real upstream resolver.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "read_rules",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub dns_rules: Vec<SavedRule>,
     /// Manual upstream DNS server; empty means the system's own resolvers.
     #[serde(default)]
@@ -141,6 +145,20 @@ fn read_language<'de, D: serde::Deserializer<'de>>(
 fn read_devices<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<SavedDevice>, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(entries) => entries
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+// The same leniency for a hand-edited rule list: a malformed entry is
+// dropped rather than failing the whole settings parse, and a non-array
+// is read as empty.
+fn read_rules<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<SavedRule>, D::Error> {
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::Array(entries) => entries
             .into_iter()
@@ -587,6 +605,31 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(reloaded.dns_rules, saved.dns_rules);
         assert_eq!(reloaded.upstream_override, saved.upstream_override);
+    }
+    #[test]
+    fn malformed_saved_dns_rules_do_not_discard_the_other_settings() {
+        // A hand-edited rule list gets the same leniency as devices: the
+        // malformed entries are dropped, the rest of the file loads.
+        let settings: Settings = serde_json::from_str(
+            r#"{"listen":"192.168.1.27","answer":"192.168.1.27","language":"fr","devices":[{"ip":"192.168.1.60","name":"Switch","added":true}],"dns_rules":[{"pattern":5},{"pattern":"github.com","subdomains":true},{"pattern":"example.net","subdomains":"yes"},7]}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.network.listen.to_string(), "192.168.1.27");
+        assert_eq!(settings.language, Some(Language::Fr));
+        assert_eq!(settings.devices.len(), 1);
+        assert_eq!(settings.devices[0].name.as_deref(), Some("Switch"));
+        assert_eq!(
+            settings.dns_rules,
+            [SavedRule {
+                pattern: "github.com".into(),
+                subdomains: true
+            }]
+        );
+        // A non-array rule list is tolerated as empty, like devices.
+        let settings: Settings =
+            serde_json::from_str(r#"{"answer":"192.168.1.27","dns_rules":"junk"}"#).unwrap();
+        assert!(settings.dns_rules.is_empty());
+        assert_eq!(settings.network.answer.to_string(), "192.168.1.27");
     }
     #[test]
     fn malformed_saved_devices_do_not_discard_the_other_settings() {

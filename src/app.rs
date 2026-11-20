@@ -1211,13 +1211,18 @@ fn restore_devices(history: &History, saved: Vec<SavedDevice>) -> BTreeMap<Ipv4A
 }
 /// Rebuilds the forwarding rules from the settings file, which may have
 /// been edited by hand: patterns are trimmed, invalid ones are dropped,
-/// and the first entry wins for a repeated (pattern, subdomains) pair.
+/// a wildcard ignores the subdomains flag whatever the file says, and
+/// the first entry wins for a repeated (pattern, subdomains) pair.
 fn restore_rules(saved: Vec<SavedRule>) -> Vec<DnsRule> {
     let mut rules = Vec::new();
     for rule in saved {
         let candidate = DnsRule {
             pattern: rule.pattern.trim().to_owned(),
-            subdomains: rule.subdomains,
+            // A wildcard pattern ignores the subdomains flag, so it is
+            // cleared here as in add_rule: the duplicate key below must
+            // not count a flagged wildcard and its flag-less twin as
+            // two rules that match identically.
+            subdomains: rule.subdomains && !rule.pattern.contains('*'),
         };
         if dns::validate_rule(&candidate.pattern).is_err() || rules.contains(&candidate) {
             continue;
@@ -2331,7 +2336,9 @@ mod tests {
         };
         // Hand-edited junk: invalid patterns are dropped, a repeated
         // (pattern, subdomains) pair keeps its first entry, and the
-        // surrounding whitespace is trimmed away.
+        // surrounding whitespace is trimmed away. A wildcard ignores the
+        // subdomains flag whatever the file says, so a flagged wildcard
+        // loads normalized and its flag-less twin counts as a duplicate.
         assert_eq!(
             restore_rules(vec![
                 saved("  github.com  ", false),
@@ -2342,6 +2349,8 @@ mod tests {
                 saved("github.com", true),
                 saved("example.net", true),
                 saved("example.net", true),
+                saved("*.nintendo.net", true),
+                saved("*.nintendo.net", false),
             ]),
             [
                 DnsRule {
@@ -2355,6 +2364,10 @@ mod tests {
                 DnsRule {
                     pattern: "example.net".into(),
                     subdomains: true
+                },
+                DnsRule {
+                    pattern: "*.nintendo.net".into(),
+                    subdomains: false
                 },
             ]
         );
