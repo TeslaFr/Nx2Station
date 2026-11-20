@@ -71,7 +71,7 @@ Nintendo's official instructions cover [manual Wi-Fi setup](https://www.nintendo
 
 ### 4. Understand the isolation limits
 
-The PC acts as a local DNS responder that redirects the supported Nintendo test domains to itself, then answers their HTTP requests. Other domains are refused, except names allowed by a DNS rule, which are relayed through the host machine's own resolver (see [Controlled DNS forwarding](#controlled-dns-forwarding)).
+The PC acts as a local DNS responder that redirects the supported Nintendo test domains to itself, then answers their HTTP requests. Other domains are refused, except names allowed by a DNS rule, which are relayed through the host machine's own resolver (see [Controlled DNS forwarding](#controlled-dns-forwarding)), and names on the built-in ban list, which receive the sinkhole answer (see [Banned domains](#banned-domains)).
 
 **DNS alone is not a firewall and does not guarantee Internet isolation.** It does not block connections to known IP addresses or other network paths. An unused gateway prevents normal IPv4 routing but does not guarantee isolation for every protocol.
 
@@ -85,10 +85,10 @@ Yes: **Automatic / DHCP** can assign the console's address while DNS remains man
 
 **Stop** stops both services. **Devices** lists one row per device that contacted the application, identified by its IP address, with four counters:
 
-- **DNS refusals:** queries for domains outside the local answers and the rules, answered `REFUSED`.
+- **DNS refusals:** queries for domains outside the local answers, the ban list and the rules, answered `REFUSED`.
 - **DNS successes:** queries answered with the advertised IP, plus allowed names relayed upstream (result `Forwarded`).
 - **HTTP:** requests that received a response, whatever its status.
-- **Others:** everything else, such as `NODATA` answers, invalid packets, errors, timeouts, and refused connections.
+- **Others:** everything else, such as banned answers (result `Banned`), `NODATA` answers, invalid packets, errors, timeouts, and refused connections.
 
 Errors that no device caused are counted on a **server** row. At most 256 devices are listed; later ones share an **other devices** row. Counters are not capped. **Clear** resets the counters and the history; both disappear when the application quits.
 
@@ -153,7 +153,7 @@ scripts:
 
 ## Protocol behavior
 
-DNS supports UDP and TCP. A queries for these domains and their subdomains return the advertised IPv4 address; AAAA and unsupported record types receive an empty answer. Other domains are refused, except names a DNS rule allows: those are relayed to the host machine's resolver and answered with the upstream's reply, verbatim (see [Controlled DNS forwarding](#controlled-dns-forwarding)).
+DNS supports UDP and TCP. A queries for these domains and their subdomains return the advertised IPv4 address; AAAA and unsupported record types receive an empty answer. Names on the built-in ban list are answered with the sinkhole answer, ahead of any rule (see [Banned domains](#banned-domains)). Other domains are refused, except names a DNS rule allows: those are relayed to the host machine's resolver and answered with the upstream's reply, verbatim (see [Controlled DNS forwarding](#controlled-dns-forwarding)).
 
 - `ctest.p01.ctest.srv.nintendo.net`
 - `ctest-ipv6.p01.ctest.srv.nintendo.net`
@@ -162,9 +162,23 @@ DNS supports UDP and TCP. A queries for these domains and their subdomains retur
 
 HTTP accepts the exact hostnames above. `GET /` returns `200 OK`, `X-Organization: Nintendo`, and body `ok`. `HEAD /` returns the same headers without a body. Other paths or hosts return 404; unsupported methods return 405. Connections are limited to 64 clients, requests to three seconds, and HTTP headers to 8 KiB.
 
+## Banned domains
+
+The DNS responder also blocks a built-in list of Nintendo domains, maintained by [90DNS](https://gitlab.com/a/90dns), ahead of your own rules: a banned name is never relayed and never receives a real address. Its sinkhole answer is `0.0.0.0` for A queries, `::` for AAAA queries, and a clean empty answer (rcode 0) for every other record type. Each entry is a plain domain that blocks its whole zone, subdomains included: `nintendo.com` also covers `www.nintendo.com`. The traffic window shows the result `Banned`, counted in **Others**.
+
+Every decoded name is answered in this order: the four Nintendo test hosts above keep their local rewritten answer, even though 90DNS's own list contains the ctest and conntest names; then a banned name receives the sinkhole answer; then the first matching DNS rule relays to the upstream (see [Controlled DNS forwarding](#controlled-dns-forwarding)); every other name is refused (`REFUSED`).
+
+The list is kept in `banned-domains.txt` in the configuration directory, next to `settings.json` (for example `~/.config/nx2station/banned-domains.txt` on Linux): one domain per line, with `#` comments. The application writes the file itself, but a hand edit is read too: at startup every line is trimmed and lowercased, and anything that is not a plain domain is ignored. When the file is missing or holds nothing usable, the application falls back to the 90DNS list embedded in the binary at build time (43 domains), so blocking works from the very first run.
+
+At every startup, a background thread conditionally fetches 90DNS's Unbound configuration (`https://gitlab.com/a/90dns/-/raw/master/Unbound/90dns.conf`), sending the ETag stored in `settings.json` (`banned_etag`). A 304 means the upstream is unchanged: the file on disk is kept exactly as it is, so hand edits survive. When the upstream changes, the fresh domains are written to the file, under a short header naming the source and the license, and the live list is swapped at once. Every failure, such as no network, a fetch or write error, or a body that is not UTF-8 or holds no valid domain, keeps the current list, so a failed update is never worse than no update.
+
+The new ETag reaches `settings.json` on the next interface pass. One known edge: if the update completes while the window is hidden and the application is quit before any pass, the ETag is not stored and the next launch fetches the list unconditionally, receiving the same content. The list itself is not lost in that case: the updated file was already written to disk.
+
+The list comes from [90DNS](https://gitlab.com/a/90dns) and is used under its [license](https://gitlab.com/a/90dns/-/blob/master/LICENSE); the embedded fallback is an extraction of the same Unbound configuration, dated 2026-11-20.
+
 ## Controlled DNS forwarding
 
-By default, the DNS responder answers only the four Nintendo test domains above and refuses every other name. **DNS rules** optionally let chosen names through instead: a matching query is relayed to the DNS resolver of the PC running the application, and the upstream's reply is returned to the device unchanged. The Nintendo test hosts stay local whatever the rules say: they keep their rewritten answer and are never forwarded.
+By default, the DNS responder answers only the four Nintendo test domains above, sinkholes the names on the built-in ban list (see [Banned domains](#banned-domains)), and refuses every other name. **DNS rules** optionally let chosen names through instead: a matching query is relayed to the DNS resolver of the PC running the application, and the upstream's reply is returned to the device unchanged. The Nintendo test hosts stay local whatever the rules say: they keep their rewritten answer and are never forwarded.
 
 Rules are stored in `settings.json` (`dns_rules`) and take effect immediately, without restarting the services: the server re-reads the shared rule list for every query. A rule is one of three shapes:
 

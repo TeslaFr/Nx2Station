@@ -71,7 +71,7 @@ Les instructions officielles Nintendo expliquent la [connexion Wi-Fi manuelle](h
 
 ### 4. Comprendre les limites d'isolation
 
-Le PC agit comme un DNS local « menteur » : les domaines de test Nintendo pris en charge renvoient vers le PC, qui répond aussi à leurs requêtes HTTP. Les autres domaines sont refusés, sauf ceux qu'une règle DNS autorise : ces noms sont alors transmis au résolveur de la machine hôte (voir [Transfert DNS contrôlé](#transfert-dns-contrôlé)).
+Le PC agit comme un DNS local « menteur » : les domaines de test Nintendo pris en charge renvoient vers le PC, qui répond aussi à leurs requêtes HTTP. Les autres domaines sont refusés, sauf ceux qu'une règle DNS autorise : ces noms sont alors transmis au résolveur de la machine hôte (voir [Transfert DNS contrôlé](#transfert-dns-contrôlé)), et sauf ceux de la liste de blocage intégrée, qui reçoivent la réponse de blocage (voir [Domaines bannis](#domaines-bannis)).
 
 **Le DNS seul n'est pas un pare-feu et ne garantit pas l'absence d'accès à Internet.** Il ne bloque pas les connexions vers des adresses IP connues ni les autres chemins réseau. Une passerelle inutilisée empêche le routage IPv4 normal, mais ne garantit pas l'isolation de tous les protocoles.
 
@@ -85,10 +85,10 @@ Oui : **Automatique / DHCP** peut attribuer l'adresse de la console tout en cons
 
 **Arrêter** arrête les deux services. **Équipements** affiche une ligne par équipement ayant contacté l'application, identifié par son adresse IP, avec quatre compteurs :
 
-- **Refus DNS :** requêtes vers des domaines hors des réponses locales et des règles, auxquelles l'application répond `REFUSED`.
+- **Refus DNS :** requêtes vers des domaines hors des réponses locales, de la liste de blocage et des règles, auxquelles l'application répond `REFUSED`.
 - **Succès DNS :** requêtes auxquelles l'application répond avec l'IP annoncée, plus les noms autorisés transmis à l'amont (résultat `Transmis`).
 - **HTTP :** requêtes ayant reçu une réponse, quel que soit son statut.
-- **Autres :** tout le reste, par exemple les réponses `NODATA`, les paquets invalides, les erreurs, les délais dépassés et les connexions refusées.
+- **Autres :** tout le reste, par exemple les réponses de blocage (résultat `Banni`), les réponses `NODATA`, les paquets invalides, les erreurs, les délais dépassés et les connexions refusées.
 
 Les erreurs qui ne viennent d'aucun équipement sont comptées sur une ligne **serveur**. Le tableau liste au plus 256 équipements ; les suivants partagent une ligne **autres équipements**. Les compteurs ne sont pas plafonnés. **Effacer** remet à zéro les compteurs et l'historique ; les deux disparaissent à la fermeture de l'application.
 
@@ -153,7 +153,7 @@ scripts:
 
 ## Comportement des protocoles
 
-Le DNS utilise UDP et TCP. Les requêtes A pour les domaines suivants et leurs sous-domaines reçoivent l'IPv4 annoncée ; AAAA et les types non disponibles reçoivent une réponse vide. Les autres domaines sont refusés, sauf ceux qu'une règle DNS autorise : ces noms sont transmis au résolveur de la machine hôte et répondus avec la réponse de l'amont, sans modification (voir [Transfert DNS contrôlé](#transfert-dns-contrôlé)).
+Le DNS utilise UDP et TCP. Les requêtes A pour les domaines suivants et leurs sous-domaines reçoivent l'IPv4 annoncée ; AAAA et les types non disponibles reçoivent une réponse vide. Les noms de la liste de blocage intégrée reçoivent la réponse de blocage avant toute règle (voir [Domaines bannis](#domaines-bannis)). Les autres domaines sont refusés, sauf ceux qu'une règle DNS autorise : ces noms sont transmis au résolveur de la machine hôte et répondus avec la réponse de l'amont, sans modification (voir [Transfert DNS contrôlé](#transfert-dns-contrôlé)).
 
 - `ctest.p01.ctest.srv.nintendo.net`
 - `ctest-ipv6.p01.ctest.srv.nintendo.net`
@@ -162,9 +162,23 @@ Le DNS utilise UDP et TCP. Les requêtes A pour les domaines suivants et leurs s
 
 Le HTTP accepte les noms exacts ci-dessus. `GET /` répond `200 OK`, `X-Organization: Nintendo`, corps `ok`. `HEAD /` renvoie les mêmes en-têtes sans corps. Les autres chemins ou hôtes répondent 404 ; les méthodes non prises en charge répondent 405. Les connexions sont limitées à 64 clients, les requêtes à trois secondes et les en-têtes HTTP à 8 Kio.
 
+## Domaines bannis
+
+Le répondeur DNS bloque aussi une liste intégrée de domaines Nintendo, tenue par [90DNS](https://gitlab.com/a/90dns), avant vos propres règles : un nom banni n'est jamais transmis et ne reçoit jamais de vraie adresse. La réponse de blocage est `0.0.0.0` pour une requête A, `::` pour une requête AAAA, et une réponse vide propre (rcode 0) pour tout autre type d'enregistrement. Chaque entrée est un domaine simple qui bloque toute sa zone, sous-domaines compris : `nintendo.com` couvre aussi `www.nintendo.com`. La fenêtre de trafic affiche le résultat `Banni`, compté dans **Autres**.
+
+Chaque nom décodé est traité dans cet ordre : les quatre hôtes de test Nintendo ci-dessus gardent leur réponse locale réécrite, même si la liste de 90DNS contient elle-même les noms ctest et conntest ; puis un nom banni reçoit la réponse de blocage ; puis la première règle DNS qui correspond transmet à l'amont (voir [Transfert DNS contrôlé](#transfert-dns-contrôlé)) ; tout autre nom est refusé (`REFUSED`).
+
+La liste est conservée dans `banned-domains.txt`, dans le répertoire de configuration à côté de `settings.json` (par exemple `~/.config/nx2station/banned-domains.txt` sous Linux) : un domaine par ligne, avec des commentaires `#`. L'application écrit elle-même ce fichier, mais une modification manuelle est aussi lue : au démarrage, les espaces et la casse de chaque ligne sont ignorés, et tout ce qui n'est pas un domaine simple est écarté. Quand le fichier est absent ou ne contient rien d'utilisable, l'application revient à la liste 90DNS intégrée au binaire à la compilation (43 domaines) : le blocage fonctionne dès le premier lancement.
+
+À chaque démarrage, un thread en arrière-plan récupère de façon conditionnelle la configuration Unbound de 90DNS (`https://gitlab.com/a/90dns/-/raw/master/Unbound/90dns.conf`), en envoyant l'ETag enregistré dans `settings.json` (`banned_etag`). Un 304 signifie que l'amont n'a pas changé : le fichier sur le disque est conservé tel quel, donc les modifications manuelles survivent. Quand l'amont change, les domaines frais sont écrits dans le fichier, sous un court en-tête nommant la source et la licence, et la liste active est remplacée immédiatement. Tout échec, comme l'absence de réseau, une erreur de récupération ou d'écriture, ou un corps non UTF-8 ou sans domaine valide, conserve la liste en cours : un échec de mise à jour n'est jamais pire que pas de mise à jour.
+
+Le nouvel ETag n'atteint `settings.json` qu'au prochain passage de l'interface. Un cas connu : si la mise à jour se termine alors que la fenêtre est masquée et que l'application est quittée avant tout passage, l'ETag n'est pas enregistré et le prochain lancement récupère la liste sans condition, puis reçoit le même contenu. La liste elle-même n'est pas perdue pour autant : le fichier mis à jour était déjà écrit sur le disque.
+
+La liste provient de [90DNS](https://gitlab.com/a/90dns) et est utilisée sous sa [licence](https://gitlab.com/a/90dns/-/blob/master/LICENSE) ; la liste intégrée est une extraction de la même configuration Unbound (43 domaines, extraite le 2026-11-20).
+
 ## Transfert DNS contrôlé
 
-Par défaut, le répondeur DNS n'accepte que les quatre domaines de test Nintendo ci-dessus et refuse tous les autres noms. Des **règles DNS** peuvent laisser passer certains noms : la requête correspondante est transmise au résolveur DNS du PC qui exécute l'application, et la réponse de l'amont est renvoyée à l'équipement sans modification. Les hôtes de test Nintendo restent locaux quelles que soient les règles : ils gardent leur réponse réécrite et ne sont jamais transmis.
+Par défaut, le répondeur DNS n'accepte que les quatre domaines de test Nintendo ci-dessus, bloque les noms de la liste de blocage intégrée (voir [Domaines bannis](#domaines-bannis)) et refuse tous les autres noms. Des **règles DNS** peuvent laisser passer certains noms : la requête correspondante est transmise au résolveur DNS du PC qui exécute l'application, et la réponse de l'amont est renvoyée à l'équipement sans modification. Les hôtes de test Nintendo restent locaux quelles que soient les règles : ils gardent leur réponse réécrite et ne sont jamais transmis.
 
 Les règles sont enregistrées dans `settings.json` (`dns_rules`) et prennent effet immédiatement, sans redémarrer les services : le serveur relit la liste partagée à chaque requête. Une règle prend l'une de trois formes :
 

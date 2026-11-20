@@ -430,6 +430,7 @@ const ERROR_TEXT: &[(&str, &str)] = &[
     ("Transmis", "Forwarded"),
     ("Boucle de relais", "Relay loop"),
     ("Amont indisponible", "Upstream unavailable"),
+    ("Banni", "Banned"),
     ("Règle DNS invalide.", "Invalid DNS rule."),
     ("Cette règle existe déjà.", "This rule already exists."),
     (
@@ -684,6 +685,11 @@ mod tests {
             Language::En.message("ctest.cdn.nintendo.net"),
             "ctest.cdn.nintendo.net"
         );
+    }
+    #[test]
+    fn banned_results_translate() {
+        assert_eq!(Language::En.message("Banni"), "Banned");
+        assert_eq!(Language::Fr.message("Banni"), "Banni");
     }
     #[test]
     fn relay_results_and_dns_rule_errors_translate() {
