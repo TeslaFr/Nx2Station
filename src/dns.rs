@@ -14,6 +14,71 @@ pub fn is_local(name: &str) -> bool {
         .any(|host| name == *host || name.ends_with(&format!(".{host}")))
 }
 
+/// A user-defined forwarding rule. A plain pattern (no `*`) matches only the
+/// literal name, or every subdomain when `subdomains` is set; a `*` label
+/// matches exactly one label and the flag is then ignored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DnsRule {
+    pub pattern: String,
+    pub subdomains: bool,
+}
+
+pub fn rule_matches(rule: &DnsRule, name: &str) -> bool {
+    let pattern = rule.pattern.to_ascii_lowercase();
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if pattern.contains('*') {
+        // A wildcard label covers exactly one label: the two shapes must line
+        // up label by label, so `*.github.com` never reaches two labels deep.
+        let pattern_labels: Vec<&str> = pattern.split('.').collect();
+        let name_labels: Vec<&str> = name.split('.').collect();
+        pattern_labels.len() == name_labels.len()
+            && pattern_labels
+                .iter()
+                .zip(&name_labels)
+                .all(|(p, n)| *p == "*" || *p == *n)
+    } else if rule.subdomains {
+        name == pattern || name.ends_with(&format!(".{pattern}"))
+    } else {
+        name == pattern
+    }
+}
+
+/// Validate a rule pattern. Labels follow the same alphabet as `question`,
+/// with `*` allowed only as an entire label of its own.
+pub fn validate_rule(pattern: &str) -> Result<(), String> {
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        return Err("Motif vide".into());
+    }
+    if pattern.len() > 253 {
+        return Err("Motif trop long".into());
+    }
+    for label in pattern.split('.') {
+        if label.is_empty() {
+            return Err("Label DNS invalide".into());
+        }
+        if label == "*" {
+            continue;
+        }
+        if label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err("Label non pris en charge".into());
+        }
+    }
+    Ok(())
+}
+
+/// True when the pattern is a valid plain domain with no wildcard, which
+/// drives the subdomains checkbox in the UI.
+pub fn is_plain_domain(pattern: &str) -> bool {
+    validate_rule(pattern).is_ok() && !pattern.trim().contains('*')
+}
+
 /// Decode a single question. Compression is bounded to prevent pointer cycles.
 pub fn question(packet: &[u8]) -> Result<(String, u16, u16), String> {
     if packet.len() < 12 || packet.len() > 4096 || packet[2] & 0xf8 != 0 || packet[4..6] != [0, 1] {
@@ -94,4 +159,87 @@ pub fn respond(packet: &[u8], address: Ipv4Addr) -> Result<Vec<u8>, String> {
         out.extend(address.octets());
     }
     Ok(out)
+}
+
+/// Build a SERVFAIL reply echoing the header of `packet`, with QR set and
+/// rcode 2. The question is copied back when it can be decoded; an
+/// undecodable packet gets a header-only reply.
+pub fn servfail(packet: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; 12];
+    let n = packet.len().min(12);
+    out[..n].copy_from_slice(&packet[..n]);
+    out[2] = 0x80 | (out[2] & 1);
+    out[3] = 0x02;
+    if let Ok((name, kind, class)) = question(packet) {
+        for label in name.split('.') {
+            out.push(label.len() as u8);
+            out.extend(label.as_bytes());
+        }
+        out.push(0);
+        out.extend(kind.to_be_bytes());
+        out.extend(class.to_be_bytes());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_match_literals_subdomains_and_wildcards() {
+        let rule = |p: &str, s: bool| DnsRule {
+            pattern: p.into(),
+            subdomains: s,
+        };
+        assert!(rule_matches(&rule("github.com", false), "github.com"));
+        assert!(rule_matches(&rule("GitHub.com", false), "github.com."));
+        assert!(!rule_matches(&rule("github.com", false), "api.github.com"));
+        assert!(rule_matches(&rule("github.com", true), "a.b.github.com"));
+        assert!(!rule_matches(&rule("github.com", true), "evilgithub.com"));
+        assert!(rule_matches(&rule("*.github.com", false), "api.github.com"));
+        assert!(!rule_matches(&rule("*.github.com", false), "github.com"));
+        assert!(rule_matches(&rule("*.*.x.com", false), "a.b.x.com"));
+        assert!(!rule_matches(&rule("*.*.x.com", false), "a.x.com"));
+        assert!(!rule_matches(
+            &rule("*.github.com", false),
+            "a.b.github.com"
+        ));
+    }
+
+    #[test]
+    fn rule_validation_and_plain_domain_detection() {
+        for ok in ["github.com", "*.github.com", "a_b.example.net", "*.*.x.com"] {
+            assert!(validate_rule(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "  ",
+            "*github.com",
+            "a*.b.com",
+            "-lead.com",
+            "a..b",
+            &"a".repeat(64),
+            &format!("{}.com", "a".repeat(250)),
+        ] {
+            assert!(validate_rule(bad).is_err(), "{bad}");
+        }
+        assert!(is_plain_domain("github.com"));
+        assert!(!is_plain_domain("*.github.com"));
+    }
+
+    #[test]
+    fn servfail_echoes_the_header_with_rcode_two() {
+        // A minimal valid query for a.b; assert QR bit, rcode 2, id echoed,
+        // and that a 4-byte packet yields a 12-byte header-only reply.
+        let mut query = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        query.extend([1, b'a', 1, b'b', 0, 0, 1, 0, 1]);
+        let reply = servfail(&query);
+        assert_eq!(reply.len(), query.len());
+        assert_eq!(&reply[..2], &query[..2]);
+        assert_eq!(reply[2] & 0x80, 0x80);
+        assert_eq!(reply[3] & 0x0f, 2);
+        assert_eq!(&reply[12..], &query[12..]);
+        assert_eq!(servfail(&query[..4]).len(), 12);
+    }
 }
