@@ -170,7 +170,9 @@ pub fn servfail(packet: &[u8]) -> Vec<u8> {
     out[..n].copy_from_slice(&packet[..n]);
     out[2] = 0x80 | (out[2] & 1);
     out[3] = 0x02;
+    out[4..12].fill(0);
     if let Ok((name, kind, class)) = question(packet) {
+        out[4..6].copy_from_slice(&[0, 1]);
         for label in name.split('.') {
             out.push(label.len() as u8);
             out.extend(label.as_bytes());
@@ -241,5 +243,20 @@ mod tests {
         assert_eq!(reply[3] & 0x0f, 2);
         assert_eq!(&reply[12..], &query[12..]);
         assert_eq!(servfail(&query[..4]).len(), 12);
+    }
+
+    #[test]
+    fn servfail_zeroes_the_record_counts() {
+        // EDNS-style query with ARCOUNT=1 in the header: the reply must not
+        // leak it (nor ANCOUNT/NSCOUNT), and QDCOUNT must match what follows.
+        let mut query = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 1];
+        query.extend([1, b'a', 1, b'b', 0, 0, 1, 0, 1]);
+        query.extend([0, 0, 41, 0, 4, 0, 0, 0, 0]); // OPT record
+        let reply = servfail(&query);
+        assert_eq!(&reply[4..6], &[0, 1]); // QDCOUNT: question copied
+        assert_eq!(&reply[6..12], &[0, 0, 0, 0, 0, 0]);
+        // Header-only reply for an undecodable packet: no question at all.
+        let short = servfail(&[0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(&short[4..12], &[0, 0, 0, 0, 0, 0, 0, 0]);
     }
 }
