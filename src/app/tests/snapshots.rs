@@ -339,7 +339,7 @@ fn populate(app: &mut App) {
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn ui_snapshots() {
     type Stage = fn(&mut App, &Arc<FakeRunner>, &egui::Context);
-    let stages: [(&str, [usize; 2], Stage); 11] = [
+    let stages: [(&str, [usize; 2], Stage); 12] = [
         ("1-empty", [1000, 650], |_, _, _| {}),
         ("2-running", [1000, 650], |app, _, _| populate(app)),
         ("3-advanced-error", [1000, 650], |app, _, _| {
@@ -403,8 +403,15 @@ fn ui_snapshots() {
             populate(app);
             app.close_asking = true;
         }),
+        ("5e-hidden-domains", [1000, 650], |app, _, _| {
+            app.hidden.banned = true;
+            app.hide_domain_unsaved("telemetry.example.net");
+            app.hide_domain_unsaved("*.tracker.example");
+            app.open_hidden_dialog();
+        }),
         ("6-traffic", [1000, 650], |app, _, ctx| {
             populate(app);
+            app.hidden.banned = true;
             app.open_traffic(ctx, Source::Device(Ipv4Addr::new(192, 168, 1, 20).into()));
         }),
         ("7-minimum-console", [720, 480], |app, runner, _| {

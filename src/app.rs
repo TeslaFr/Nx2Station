@@ -130,6 +130,14 @@ pub struct App {
     ban_open: bool,
     /// What the toast's action undoes, set when the toast carries one.
     undo: Option<Undo>,
+    /// What the traffic windows leave out.
+    hidden: Hidden,
+    /// The hidden-domains editor is open.
+    hidden_open: bool,
+    /// Its add / edit area, and the row being edited if any.
+    hidden_add: AllowState,
+    hidden_editing: Option<usize>,
+    hidden_error: Option<String>,
     /// The remembered answer to the close question; None asks.
     close_action: Option<i18n::CloseAction>,
     /// The close question is showing.
@@ -180,6 +188,44 @@ enum QuickFilter {
 struct TrafficView {
     text: String,
     quick: QuickFilter,
+    /// Also list the lines of hidden domains.
+    show_hidden: bool,
+}
+/// What the traffic windows leave out: the domains the user hid and,
+/// unless asked otherwise, everything on the 90DNS block list.
+#[derive(Clone, Debug, Default)]
+struct Hidden {
+    rules: Vec<DnsRule>,
+    banned: bool,
+}
+impl Hidden {
+    fn covers(&self, entry: &Entry) -> bool {
+        (self.banned && entry.category == Category::Banned)
+            || self
+                .rules
+                .iter()
+                .any(|rule| dns::rule_matches(rule, &entry.target))
+    }
+    /// The domain is hidden by a rule of its own, which the eye of
+    /// its row can therefore lift.
+    fn exactly(&self, domain: &str) -> bool {
+        self.rules
+            .iter()
+            .any(|rule| !rule.subdomains && rule.pattern.eq_ignore_ascii_case(domain))
+    }
+}
+/// What a traffic window asks the app to do, collected during its
+/// pass and applied once every window has been shown.
+#[derive(Debug, Default)]
+struct TrafficAsk {
+    /// Open the allow dialog for this refused domain.
+    allow: Option<String>,
+    /// Hide this domain from the traffic windows.
+    hide: Option<String>,
+    /// Show this domain again.
+    unhide: Option<String>,
+    /// Open the hidden-domains editor.
+    manage: bool,
 }
 /// What a toast action can put back.
 enum Undo {
@@ -416,6 +462,14 @@ impl App {
             advanced_open: false,
             ban_open: false,
             undo: None,
+            hidden: Hidden {
+                rules: restore_rules(settings.hidden_domains),
+                banned: !settings.show_banned_traffic,
+            },
+            hidden_open: false,
+            hidden_add: AllowState::default(),
+            hidden_editing: None,
+            hidden_error: None,
             close_action: settings.close_action,
             close_asking: false,
             close_remember: false,
@@ -511,6 +565,16 @@ impl App {
             zoom: self.zoom,
             hide_hinted: self.hide_hinted,
             close_action: self.close_action,
+            hidden_domains: self
+                .hidden
+                .rules
+                .iter()
+                .map(|rule| SavedRule {
+                    pattern: rule.pattern.clone(),
+                    subdomains: rule.subdomains,
+                })
+                .collect(),
+            show_banned_traffic: !self.hidden.banned,
         })
         .map_err(|e| e.to_string())?;
         std::fs::write(path, data).map_err(|e| format!("Enregistrement des paramètres : {e}"))
@@ -1236,6 +1300,7 @@ impl App {
         // The header buttons only raise flags: applying them after the
         // card keeps the two closures from borrowing the app at once.
         let (mut open_rules, mut open_add, mut reset) = (false, false, false);
+        let mut open_hidden = false;
         crate::ui::card_with_actions(
             ui,
             &title,
@@ -1248,6 +1313,13 @@ impl App {
                         .clicked()
                     {
                         reset = true;
+                        ui.close();
+                    }
+                    if ui
+                        .button(language.text("Domaines masqués…", "Hidden domains…"))
+                        .clicked()
+                    {
+                        open_hidden = true;
                         ui.close();
                     }
                 });
@@ -1406,6 +1478,9 @@ impl App {
         }
         if reset {
             self.confirm_clear = true;
+        }
+        if open_hidden {
+            self.open_hidden_dialog();
         }
     }
     /// The add-device dialog, with labelled fields: the permanent
@@ -1769,6 +1844,8 @@ impl App {
     fn traffic_windows(&mut self, ctx: &egui::Context) {
         let language = self.language;
         let mut closed = Vec::new();
+        let hidden = self.hidden.clone();
+        let mut asks = Vec::new();
         for (&source, view) in &mut self.traffic {
             let label = source_label(language, source);
             let name = device_ip(source)
@@ -1788,12 +1865,15 @@ impl App {
             // The button only names the domain to allow; the dialog
             // itself is a ctx-level layer shown by the main window pass
             // once every viewport has reported its clicks.
-            let mut allow = None;
+            let mut ask = TrafficAsk::default();
             let close =
                 ctx.show_viewport_immediate(traffic_viewport(source), builder, |ui, class| {
-                    traffic_ui(ui, class, language, &title, &entries, view, &mut allow)
+                    traffic_ui(
+                        ui, class, language, &title, &entries, &hidden, view, &mut ask,
+                    )
                 });
-            if let Some(text) = allow {
+            asks.push((ask.hide, ask.unhide, ask.manage));
+            if let Some(text) = ask.allow {
                 self.allowing = Some(AllowState {
                     text,
                     subdomains: false,
@@ -1809,6 +1889,235 @@ impl App {
         }
         for source in closed {
             self.traffic.remove(&source);
+        }
+        for (hide, unhide, manage) in asks {
+            if let Some(domain) = hide {
+                let _ = self.hide_domain(&domain, false);
+            }
+            if let Some(domain) = unhide {
+                self.hidden
+                    .rules
+                    .retain(|rule| rule.subdomains || !rule.pattern.eq_ignore_ascii_case(&domain));
+                let _ = self.persist();
+            }
+            if manage {
+                self.open_hidden_dialog();
+                // The editor belongs to the main window: bring it
+                // forward so it never opens behind the traffic.
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+            }
+        }
+    }
+    fn open_hidden_dialog(&mut self) {
+        self.hidden_open = true;
+        self.hidden_add = AllowState::default();
+        self.hidden_editing = None;
+        self.hidden_error = None;
+    }
+    /// Hide a domain (or a pattern) from the traffic windows. The
+    /// same patterns as the DNS rules, checked the same way.
+    fn hide_domain(&mut self, pattern: &str, subdomains: bool) -> Result<(), String> {
+        let pattern = pattern.trim().to_owned();
+        let rule = DnsRule {
+            subdomains: subdomains && !pattern.contains('*'),
+            pattern,
+        };
+        dns::validate_rule(&rule.pattern).map_err(|_| "Domaine invalide.")?;
+        if self.hidden.rules.contains(&rule) {
+            return Err("Ce domaine est déjà masqué.".into());
+        }
+        self.hidden.rules.push(rule);
+        // The list is a display preference: it applies at once even
+        // if the settings file cannot be written.
+        let _ = self.persist();
+        Ok(())
+    }
+    /// The hidden-domains editor: what the traffic windows leave out,
+    /// with the 90DNS switch, and rows to edit, remove or add.
+    fn hidden_dialog(&mut self, ctx: &egui::Context) {
+        if !self.hidden_open {
+            return;
+        }
+        let language = self.language;
+        let rules = self.hidden.rules.clone();
+        let (mut save, mut close, mut stop_editing) = (false, false, false);
+        let (mut remove, mut edit) = (None, None);
+        let mut banned = self.hidden.banned;
+        let editing = self.hidden_editing;
+        let add = &mut self.hidden_add;
+        let modal = egui::Modal::new(egui::Id::unique("hidden_domains")).show(ctx, |ui| {
+            ui.set_max_width(480.0);
+            ui.heading(RichText::new(language.text("Domaines masqués", "Hidden domains")).strong());
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(language.text(
+                    "Leurs lignes n'apparaissent plus dans les fenêtres de trafic. Les réponses DNS et les compteurs ne changent pas.",
+                    "Their lines no longer show in the traffic windows. DNS answers and counters do not change.",
+                ))
+                .small()
+                .color(crate::ui::palette(ui).muted),
+            );
+            ui.add_space(4.0);
+            ui.checkbox(
+                &mut banned,
+                language.text(
+                    "Masquer les domaines de la liste de blocage 90DNS",
+                    "Hide the domains of the 90DNS block list",
+                ),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "{} ({})",
+                    language.text("Domaines masqués à la main", "Domains hidden by hand"),
+                    rules.len()
+                ))
+                .strong(),
+            );
+            if rules.is_empty() {
+                ui.label(
+                    RichText::new(language.text(
+                        "Aucun pour l'instant : l'œil d'une ligne de trafic en ajoute un.",
+                        "None yet: the eye of a traffic line adds one.",
+                    ))
+                    .color(crate::ui::palette(ui).muted),
+                );
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("hidden_list")
+                .max_height(180.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (index, rule) in rules.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&rule.pattern).monospace());
+                            if rule.subdomains {
+                                ui.label(
+                                    RichText::new(language.text(
+                                        "• sous-domaines inclus",
+                                        "• subdomains included",
+                                    ))
+                                    .small()
+                                    .color(crate::ui::palette(ui).muted),
+                                );
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let cross = crate::ui::icon_button(ui, crate::ui::Icon::Cross)
+                                        .on_hover_text(
+                                            language.text("Afficher à nouveau", "Show again"),
+                                        );
+                                    if cross.clicked() {
+                                        remove = Some(index);
+                                    }
+                                    if ui.button(language.text("Modifier", "Edit")).clicked() {
+                                        edit = Some(index);
+                                    }
+                                },
+                            );
+                        });
+                    }
+                });
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(if editing.is_some() {
+                    language.text("Modifier le domaine", "Edit the domain")
+                } else {
+                    language.text("Masquer un domaine", "Hide a domain")
+                })
+                .strong(),
+            );
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut add.text)
+                        .desired_width(240.0)
+                        .hint_text(language.text(
+                            "exemple.com ou *.exemple.com",
+                            "example.com or *.example.com",
+                        )),
+                );
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    save = true;
+                }
+                if ui.memory(|memory| memory.focused().is_none()) {
+                    field.request_focus();
+                }
+                if editing.is_some() {
+                    save |= ui.button(language.text("Enregistrer", "Save")).clicked();
+                    stop_editing |= ui.button(language.text("Annuler", "Cancel")).clicked();
+                } else {
+                    save |= ui.button(language.text("Masquer", "Hide")).clicked();
+                }
+            });
+            if dns::is_plain_domain(&add.text) {
+                ui.checkbox(
+                    &mut add.subdomains,
+                    language.text("Inclure tous les sous-domaines", "Include all subdomains"),
+                );
+            }
+            if let Some(error) = self.hidden_error.clone() {
+                ui.label(
+                    RichText::new(language.message(&error))
+                        .small()
+                        .color(crate::ui::palette(ui).error),
+                );
+            }
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close |= ui.button(language.text("Fermer", "Close")).clicked();
+            });
+        });
+        if banned != self.hidden.banned {
+            self.hidden.banned = banned;
+            let _ = self.persist();
+        }
+        if let Some(index) = remove {
+            self.hidden.rules.remove(index);
+            self.hidden_editing = None;
+            self.hidden_add = AllowState::default();
+            let _ = self.persist();
+        } else if let Some(index) = edit {
+            let rule = &self.hidden.rules[index];
+            self.hidden_add = AllowState {
+                text: rule.pattern.clone(),
+                subdomains: rule.subdomains,
+            };
+            self.hidden_editing = Some(index);
+            self.hidden_error = None;
+        } else if stop_editing {
+            self.hidden_editing = None;
+            self.hidden_add = AllowState::default();
+            self.hidden_error = None;
+        } else if save {
+            let add = std::mem::take(&mut self.hidden_add);
+            // An edit replaces its row: take it out first so the
+            // unchanged pattern is not refused as a duplicate, and put
+            // it back if the new text is refused.
+            let previous = self
+                .hidden_editing
+                .map(|index| (index, self.hidden.rules.remove(index)));
+            match self.hide_domain(&add.text, add.subdomains) {
+                Ok(()) => {
+                    if let Some((index, _)) = previous
+                        && let Some(rule) = self.hidden.rules.pop()
+                    {
+                        self.hidden.rules.insert(index, rule);
+                        let _ = self.persist();
+                    }
+                    self.hidden_editing = None;
+                    self.hidden_error = None;
+                }
+                Err(error) => {
+                    if let Some((index, rule)) = previous {
+                        self.hidden.rules.insert(index, rule);
+                    }
+                    self.hidden_error = Some(error);
+                    self.hidden_add = add;
+                }
+            }
+        } else if close || modal.should_close() {
+            self.hidden_open = false;
         }
     }
     /// One-time hint after the first hide with a working tray: the
@@ -2803,6 +3112,9 @@ impl eframe::App for App {
         self.clear_confirm_dialog(&ctx);
         // Settings: opened from the header's gear button.
         self.settings_dialog(&ctx);
+        // The hidden-domains editor, from the card menu or a traffic
+        // window.
+        self.hidden_dialog(&ctx);
         // The close question, from the window's close button.
         self.close_dialog(&ctx);
         // A zoom chosen in Settings is applied after the frame; any
@@ -3016,14 +3328,18 @@ fn matches(entry: &Entry, language: Language, lowercase_filter: &str) -> bool {
 /// Content of one traffic window. Returns true when it must be closed.
 /// `allow` receives the name of a refused DNS row the user chose to
 /// allow, for the dialog the main window shows afterwards.
+// One window's whole context: grouping these would only move the
+// list into a struct built at the single call site.
+#[allow(clippy::too_many_arguments)]
 fn traffic_ui(
     ui: &mut egui::Ui,
     class: egui::ViewportClass,
     language: Language,
     title: &str,
     entries: &[Entry],
+    hidden: &Hidden,
     view: &mut TrafficView,
-    allow: &mut Option<String>,
+    ask: &mut TrafficAsk,
 ) -> bool {
     // Without native multi-window support egui embeds the viewport in a
     // regular egui window of the main one, which brings its own frame.
@@ -3096,7 +3412,15 @@ fn traffic_ui(
                 }
             }
         }
-        // The quick filters count over every entry, before both
+        // Hidden domains leave the window entirely, counts included,
+        // unless the user asks to see them.
+        let hidden_count = entries.iter().filter(|entry| hidden.covers(entry)).count();
+        let listed: Vec<&Entry> = entries
+            .iter()
+            .filter(|entry| view.show_hidden || !hidden.covers(entry))
+            .collect();
+        let entries = listed;
+        // The quick filters count over every listed entry, before both
         // filters: they tell what there is to see, whatever the
         // search says.
         let refused = entries
@@ -3148,6 +3472,24 @@ fn traffic_ui(
                     view.quick = value;
                 }
             }
+            // What is left out, and the way to its list.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button(language.text("Domaines masqués…", "Hidden domains…"))
+                    .clicked()
+                {
+                    ask.manage = true;
+                }
+                if hidden_count > 0 {
+                    let label = format!(
+                        "{} · {hidden_count}",
+                        language.text("Afficher les masqués", "Show hidden")
+                    );
+                    if ui.selectable_label(view.show_hidden, label).clicked() {
+                        view.show_hidden = !view.show_hidden;
+                    }
+                }
+            });
         });
         ui.horizontal(|ui| {
             // Ctrl+F lands in the search; Escape empties it.
@@ -3169,6 +3511,7 @@ fn traffic_ui(
         let lowercase = view.text.to_lowercase();
         let shown: Vec<&Entry> = entries
             .iter()
+            .copied()
             .rev()
             .filter(|entry| {
                 let quick_ok = match view.quick {
@@ -3198,7 +3541,7 @@ fn traffic_ui(
             .column(egui_extras::Column::remainder().at_least(120.0))
             .column(egui_extras::Column::initial(50.0).at_least(40.0))
             .column(egui_extras::Column::initial(140.0).at_least(100.0))
-            .column(egui_extras::Column::exact(80.0))
+            .column(egui_extras::Column::exact(112.0))
             .resizable(false)
             .min_scrolled_height(100.0);
         table
@@ -3233,6 +3576,8 @@ fn traffic_ui(
                         Category::Other => (colors.error, Some(crate::ui::Icon::Warn)),
                     };
                     let mut allow_here = None;
+                    let mut hide_here = None;
+                    let mut unhide_here = None;
                     body.row(26.0, |mut row| {
                         row.col(|ui| {
                             // Local time at a glance, the UTC stamp one
@@ -3272,6 +3617,17 @@ fn traffic_ui(
                                     allow_here = Some(entry.target.clone());
                                     ui.close();
                                 }
+                                if dns::is_plain_domain(&entry.target)
+                                    && !hidden.covers(entry)
+                                    && ui
+                                        .button(
+                                            language.text("Masquer ce domaine", "Hide this domain"),
+                                        )
+                                        .clicked()
+                                {
+                                    hide_here = Some(entry.target.clone());
+                                    ui.close();
+                                }
                             });
                         });
                         row.col(|ui| {
@@ -3298,12 +3654,54 @@ fn traffic_ui(
                                     .small_button(language.text("Autoriser", "Allow"))
                                     .clicked()
                             {
-                                *allow = Some(entry.target.clone());
+                                allow_here = Some(entry.target.clone());
+                            }
+                            // The eye: hide the domain of this line, or
+                            // show it again when a rule of its own
+                            // hides it.
+                            if dns::is_plain_domain(&entry.target) {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if !hidden.covers(entry) {
+                                            let eye = crate::ui::sized_icon_button(
+                                                ui,
+                                                crate::ui::Icon::EyeOff,
+                                                22.0,
+                                            )
+                                            .on_hover_text(
+                                                language
+                                                    .text("Masquer ce domaine", "Hide this domain"),
+                                            );
+                                            if eye.clicked() {
+                                                hide_here = Some(entry.target.clone());
+                                            }
+                                        } else if hidden.exactly(&entry.target) {
+                                            let eye = crate::ui::sized_icon_button(
+                                                ui,
+                                                crate::ui::Icon::Eye,
+                                                22.0,
+                                            )
+                                            .on_hover_text(
+                                                language.text("Afficher à nouveau", "Show again"),
+                                            );
+                                            if eye.clicked() {
+                                                unhide_here = Some(entry.target.clone());
+                                            }
+                                        }
+                                    },
+                                );
                             }
                         });
                     });
                     if let Some(text) = allow_here {
-                        *allow = Some(text);
+                        ask.allow = Some(text);
+                    }
+                    if let Some(text) = hide_here {
+                        ask.hide = Some(text);
+                    }
+                    if let Some(text) = unhide_here {
+                        ask.unhide = Some(text);
                     }
                 }
             });
@@ -3506,6 +3904,115 @@ mod tests {
             ..Config::default()
         };
         app.server = Some(Server::start(network, app.history.clone(), None).unwrap());
+    }
+    #[test]
+    fn hidden_domains_leave_the_traffic_window_until_asked_back() {
+        let (mut app, _) = app();
+        let path = temp_settings("hidden-domains");
+        app.path = Some(path.clone());
+        // The real default: the 90DNS traffic is hidden.
+        app.hidden.banned = true;
+        push(
+            &app,
+            20,
+            4000,
+            Category::DnsRefused,
+            "noisy.example",
+            "REFUSED",
+        );
+        push(
+            &app,
+            20,
+            4000,
+            Category::DnsRefused,
+            "useful.example",
+            "REFUSED",
+        );
+        push(&app, 20, 4000, Category::Banned, "ads.example", "Banni");
+        let ctx = egui::Context::default();
+        let source = Source::Device(Ipv4Addr::new(192, 168, 1, 20).into());
+        app.open_traffic(&ctx, source);
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The banned line is out, and counted as hidden.
+        assert!(find(&out, "ads.example").is_none());
+        assert!(find(&out, "Tout · 2").is_some());
+        assert!(find(&out, "Afficher les masqués · 1").is_some());
+        // Hiding a domain by hand: saved, and its line goes away.
+        app.hide_domain("noisy.example", false).unwrap();
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "noisy.example").is_none());
+        assert!(find(&out, "useful.example").is_some());
+        assert!(find(&out, "Afficher les masqués · 2").is_some());
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.hidden_domains.len(), 1);
+        assert!(!saved.show_banned_traffic);
+        // The same domain twice, or nonsense, is refused.
+        assert!(app.hide_domain("noisy.example", false).is_err());
+        assert!(app.hide_domain("pas un domaine", false).is_err());
+        // Asking for the hidden lines brings all three back.
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Afficher les masqués · 2").unwrap().center(),
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "noisy.example").is_some());
+        assert!(find(&out, "ads.example").is_some());
+        assert!(find(&out, "Tout · 3").is_some());
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn the_hidden_domains_editor_edits_removes_and_switches_the_ban_list() {
+        let (mut app, _) = app();
+        app.hidden.banned = true;
+        app.hide_domain_unsaved("a.example");
+        app.hide_domain_unsaved("b.example");
+        app.open_hidden_dialog();
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        for text in [
+            "Domaines masqués",
+            "Masquer les domaines de la liste de blocage 90DNS",
+            "Domaines masqués à la main (2)",
+            "a.example",
+            "b.example",
+            "Masquer un domaine",
+        ] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        // Edit the first row: its pattern lands in the field, and
+        // saving replaces it in place.
+        let edit = find_all(&out, "Modifier")[0];
+        click(&mut app, &ctx, edit.center());
+        assert_eq!(app.hidden_editing, Some(0));
+        assert_eq!(app.hidden_add.text, "a.example");
+        app.hidden_add.text = "c.example".into();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        let patterns = |app: &App| -> Vec<String> {
+            app.hidden
+                .rules
+                .iter()
+                .map(|rule| rule.pattern.clone())
+                .collect()
+        };
+        assert_eq!(patterns(&app), ["c.example", "b.example"]);
+        assert_eq!(app.hidden_editing, None);
+        // The 90DNS switch.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Masquer les domaines de la liste de blocage 90DNS")
+                .unwrap()
+                .center(),
+        );
+        assert!(!app.hidden.banned);
     }
     #[test]
     fn closing_asks_while_the_services_run_and_remembers_the_answer() {
@@ -3750,6 +4257,12 @@ mod tests {
                 theme: crate::ui::theme::ThemeChoice::default(),
                 zoom: 1.0,
                 hide_hinted: false,
+                // Tests see every line unless they hide some themselves.
+                hidden: Hidden::default(),
+                hidden_open: false,
+                hidden_add: AllowState::default(),
+                hidden_editing: None,
+                hidden_error: None,
                 notice: None,
                 toast: None,
                 settings_open: false,
@@ -3816,6 +4329,15 @@ mod tests {
     }
     fn app() -> (App, mpsc::Sender<Action>) {
         fake_app(Arc::new(FakeRunner::default()))
+    }
+    impl App {
+        /// A hidden domain put in place without touching the disk.
+        fn hide_domain_unsaved(&mut self, pattern: &str) {
+            self.hidden.rules.push(DnsRule {
+                pattern: pattern.into(),
+                subdomains: false,
+            });
+        }
     }
 
     #[test]
@@ -5576,7 +6098,7 @@ mod tests {
             ..Default::default()
         };
         let mut view = TrafficView::default();
-        let mut allow = None;
+        let mut allow = TrafficAsk::default();
         let mut drive = |ctx_events: Vec<egui::Event>| {
             let mut closed = false;
             let mut out = ctx.run_ui(input(ctx_events), |ui| {
@@ -5586,6 +6108,7 @@ mod tests {
                     Language::Fr,
                     "Trafic",
                     &[],
+                    &Hidden::default(),
                     &mut view,
                     &mut allow,
                 );
@@ -5899,7 +6422,7 @@ mod tests {
             ..Default::default()
         };
         let mut view = TrafficView::default();
-        let mut allow = None;
+        let mut allow = TrafficAsk::default();
         let mut drive = |events: Vec<egui::Event>| {
             let mut closed = false;
             let mut out = ctx.run_ui(input(events), |ui| {
@@ -5909,6 +6432,7 @@ mod tests {
                     Language::Fr,
                     "Trafic",
                     &[],
+                    &Hidden::default(),
                     &mut view,
                     &mut allow,
                 );
@@ -5955,7 +6479,7 @@ mod tests {
                 ..Default::default()
             };
             let mut view = TrafficView::default();
-            let mut allow = None;
+            let mut allow = TrafficAsk::default();
             let mut out = ctx.run_ui(input, |ui| {
                 traffic_ui(
                     ui,
@@ -5963,6 +6487,7 @@ mod tests {
                     Language::Fr,
                     "Trafic",
                     &[],
+                    &Hidden::default(),
                     &mut view,
                     &mut allow,
                 );

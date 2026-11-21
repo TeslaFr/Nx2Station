@@ -82,6 +82,17 @@ pub struct Settings {
     /// once the user ticked "don't ask again"; absent, it asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close_action: Option<CloseAction>,
+    /// Domains the user hid from the traffic windows.
+    #[serde(
+        default,
+        deserialize_with = "read_rules",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub hidden_domains: Vec<SavedRule>,
+    /// Show the traffic of the 90DNS block list too; hidden by
+    /// default, it is noise the user can do nothing about.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_banned_traffic: bool,
 }
 /// The remembered answer to "hide or quit?".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

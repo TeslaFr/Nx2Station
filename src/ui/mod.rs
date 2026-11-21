@@ -78,6 +78,10 @@ pub enum Icon {
     Info,
     /// The closing cross.
     Cross,
+    /// An open eye: shown, or show again.
+    Eye,
+    /// A struck eye: hide.
+    EyeOff,
 }
 impl Icon {
     fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
@@ -163,6 +167,34 @@ impl Icon {
                     color.gamma_multiply(0.15),
                 );
             }
+            Self::Eye | Self::EyeOff => {
+                // An almond outline around a pupil; the struck variant
+                // adds a diagonal.
+                let (half_w, half_h) = (6.0, 3.6);
+                let lid = |sign: f32| -> Vec<egui::Pos2> {
+                    (0..=8)
+                        .map(|i| {
+                            let t = i as f32 / 8.0;
+                            let x = -half_w + 2.0 * half_w * t;
+                            let y = sign * half_h * (1.0 - (2.0 * t - 1.0).powi(2));
+                            center + egui::vec2(x, y)
+                        })
+                        .collect()
+                };
+                let thin = egui::Stroke::new(1.3, color);
+                painter.add(egui::Shape::line(lid(-1.0), thin));
+                painter.add(egui::Shape::line(lid(1.0), thin));
+                painter.circle_filled(center, 1.7, color);
+                if self == Self::EyeOff {
+                    painter.line_segment(
+                        [
+                            center + egui::vec2(-5.0, 5.0),
+                            center + egui::vec2(5.0, -5.0),
+                        ],
+                        stroke,
+                    );
+                }
+            }
             Self::Info => {
                 // A quiet i: a dot above a short bar.
                 painter.circle_filled(center + egui::vec2(0.0, -3.5), 1.3, color);
@@ -226,7 +258,11 @@ impl Icon {
 /// A square icon button of the header, hover-highlighted like any
 /// button but drawn by hand, so no font has to carry the glyph.
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+    sized_icon_button(ui, icon, 28.0)
+}
+/// The same button at another size, for the tighter table rows.
+pub fn sized_icon_button(ui: &mut egui::Ui, icon: Icon, side: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
     let visuals = ui.style().interact(&response);
     ui.painter().rect(
         rect.expand(visuals.expansion),
