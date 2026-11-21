@@ -34,6 +34,10 @@ pub struct App {
     config: Config,
     language: Language,
     language_override: Option<Language>,
+    /// Theme and zoom chosen in Settings, persisted in the settings
+    /// file; the Ctrl +/- shortcuts change the zoom too.
+    theme: crate::ui::theme::ThemeChoice,
+    zoom: f32,
     listen: String,
     answer: String,
     history: History,
@@ -41,6 +45,18 @@ pub struct App {
     tray: Option<Tray>,
     actions: Receiver<Action>,
     error: Option<String>,
+    /// One-time hint shown after the first hide, until dismissed.
+    notice: Option<String>,
+    /// Brief confirmation shown at the bottom of the window.
+    toast: Option<crate::ui::Toast>,
+    /// Whether the settings window is open.
+    settings_open: bool,
+    /// The dialog changed the zoom: apply it to the context after the
+    /// frame, so the end-of-frame sync does not read it back first.
+    zoom_pending: bool,
+    /// Whether the one-time hide hint has been shown; persisted so it
+    /// appears once, ever.
+    hide_hinted: bool,
     /// Open traffic windows, each with its own filter text.
     traffic: BTreeMap<Source, String>,
     /// Devices saved in the settings because they were added or named.
@@ -175,13 +191,19 @@ enum RowAction {
 }
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let path = i18n::config_path();
         let (settings, mut error) = match i18n::load_settings() {
             Ok(settings) => (settings, None),
             Err(error) => (Settings::default(), Some(error)),
         };
         let language = settings.language.unwrap_or_else(i18n::system_language);
+        // The theme follows the desktop by default, with the shared
+        // typography and spacing applied to both light and dark.
+        crate::ui::theme::apply_appearance(
+            &cc.egui_ctx,
+            settings.theme,
+            settings.zoom.clamp(0.5, 3.0),
+        );
         let config = settings.network;
         // The saved rules are validated once at startup; the live list then
         // lives in the App and is read by the server on every query.
@@ -250,6 +272,13 @@ impl App {
             config,
             language,
             language_override: settings.language,
+            theme: settings.theme,
+            zoom: settings.zoom.clamp(0.5, 3.0),
+            hide_hinted: settings.hide_hinted,
+            notice: None,
+            toast: None,
+            settings_open: false,
+            zoom_pending: false,
             devices: restore_devices(&history, settings.devices),
             new_device: String::new(),
             new_name: String::new(),
@@ -281,9 +310,12 @@ impl App {
             pending_run: None,
         }
     }
-    fn change_language(&mut self, language: Language) {
+    /// Apply a language picked from the dropdown: `None` returns to
+    /// the system's language and clears the stored preference.
+    fn set_language_choice(&mut self, choice: Option<Language>) {
+        let language = choice.unwrap_or_else(i18n::system_language);
         self.language = language;
-        self.language_override = Some(language);
+        self.language_override = choice;
         if let Some(tray) = &self.tray {
             tray.set_language(language);
         }
@@ -356,6 +388,9 @@ impl App {
             banned_etag: self.banned_etag.clone(),
             confirmed_sources: self.confirmed_sources.clone(),
             force_standalone: self.force_standalone,
+            theme: self.theme,
+            zoom: self.zoom,
+            hide_hinted: self.hide_hinted,
         })
         .map_err(|e| e.to_string())?;
         std::fs::write(path, data).map_err(|e| format!("Enregistrement des paramètres : {e}"))
@@ -1023,14 +1058,139 @@ impl App {
             self.traffic.remove(&source);
         }
     }
+    /// One-time hint after the first hide with a working tray: the
+    /// window goes away but the services keep running.
+    fn record_hide_hint(&mut self) {
+        if !self.hide_hinted {
+            self.hide_hinted = true;
+            self.notice = Some(
+                self.language
+                    .text(
+                        "NX2 Station continue dans la zone de notification ; les services restent actifs.",
+                        "NX2 Station keeps running in the notification area; the services stay up.",
+                    )
+                    .into(),
+            );
+            let _ = self.persist();
+        }
+    }
     fn hide(&mut self, ctx: &egui::Context) {
         if self.tray.as_ref().is_some_and(Tray::can_hide) {
+            // The ✕ and Alt+F4 only hide the window: say so once, the
+            // next time the window comes back, so nobody believes the
+            // services stopped.
+            self.record_hide_hint();
             // No egui pass runs while hidden, so child windows could not be
             // kept alive: close them together with the main window.
             self.traffic.clear();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
             self.error=Some("La zone de notification est indisponible. La fenêtre reste accessible ; utilisez le bouton de réduction du système ou Quitter.".into());
+        }
+    }
+    /// The language dropdown: each language written in its own tongue,
+    /// plus an entry that returns to the desktop's language. The
+    /// current choice is what shows, never the other one.
+    fn language_choice(&mut self, ui: &mut egui::Ui) -> egui::Response {
+        let language = self.language;
+        let selected = match self.language_override {
+            Some(Language::Fr) => "Français",
+            Some(Language::En) => "English",
+            None => language.text("Langue du système", "System language"),
+        };
+        let mut choice = self.language_override;
+        let combo = egui::ComboBox::from_id_salt("language")
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut choice, Some(Language::Fr), "Français");
+                ui.selectable_value(&mut choice, Some(Language::En), "English");
+                ui.separator();
+                ui.selectable_value(
+                    &mut choice,
+                    None,
+                    language.text("Langue du système", "System language"),
+                );
+            });
+        if choice != self.language_override {
+            self.set_language_choice(choice);
+        }
+        combo.response
+    }
+    /// The settings window opened from the header's gear button:
+    /// appearance, scripts and about, all in one place.
+    fn settings_dialog(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let language = self.language;
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.heading(language.text("Paramètres", "Settings"));
+            ui.add_space(8.0);
+            ui.label(RichText::new(language.text("Apparence", "Appearance")).strong());
+            ui.horizontal(|ui| {
+                ui.label(language.text("Langue", "Language"));
+                self.language_choice(ui);
+            });
+            ui.horizontal(|ui| {
+                ui.label(language.text("Thème", "Theme"));
+                let mut theme = self.theme;
+                for (value, fr, en) in [
+                    (crate::ui::theme::ThemeChoice::System, "Système", "System"),
+                    (crate::ui::theme::ThemeChoice::Light, "Clair", "Light"),
+                    (crate::ui::theme::ThemeChoice::Dark, "Sombre", "Dark"),
+                ] {
+                    ui.selectable_value(&mut theme, value, language.text(fr, en));
+                }
+                if theme != self.theme {
+                    self.theme = theme;
+                    crate::ui::theme::apply_appearance(ctx, theme, self.zoom);
+                    let _ = self.persist();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(language.text("Taille du texte", "Text size"));
+                let mut zoom = self.zoom;
+                for (value, label) in [(0.9, "90 %"), (1.0, "100 %"), (1.25, "125 %"), (1.5, "150 %")] {
+                    ui.selectable_value(&mut zoom, value, label);
+                }
+                if (zoom - self.zoom).abs() > 0.01 {
+                    self.zoom = zoom;
+                    // Applied once the frame is over: reading the
+                    // context's zoom right away would see the old
+                    // value and undo the choice.
+                    self.zoom_pending = true;
+                    let _ = self.persist();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new(language.text("Scripts", "Scripts")).strong());
+            let label = language.text(
+                "Toujours télécharger des runtimes dédiés (ignorer Node.js / Python installés)",
+                "Always download dedicated runtimes (ignore installed Node.js / Python)",
+            );
+            if ui.checkbox(&mut self.force_standalone, label).changed() {
+                let _ = self.persist();
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new(language.text("À propos", "About")).strong());
+            ui.label(format!(
+                "NX2 Station {} · {}",
+                env!("CARGO_PKG_VERSION"),
+                language.text("Licence MIT", "MIT license")
+            ));
+            ui.small(language.text(
+                "Notices tierces : THIRD_PARTY_NOTICES.md",
+                "Third-party notices: THIRD_PARTY_NOTICES.md",
+            ));
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close |= ui.button(language.text("Fermer", "Close")).clicked();
+            });
+        });
+        if close || modal.should_close() {
+            self.settings_open = false;
         }
     }
 }
@@ -1075,53 +1235,80 @@ impl eframe::App for App {
         let ctx = root.ctx().clone();
         let language = self.language;
         let window = root.max_rect();
+        let maximized = ctx.input(|i| i.viewport().maximized).unwrap_or(false);
         let header = egui::Panel::top("header").show(root, |ui| {
-            ui.add_space(12.0);
+            ui.add_space(10.0);
             let buttons = ui
                 .horizontal(|ui| {
                     ui.heading("NX2 Station");
-                    ui.label(language.text("Réseau local Nintendo", "Nintendo local network"));
+                    ui.label(
+                        RichText::new(env!("CARGO_PKG_VERSION"))
+                            .small()
+                            .weak(),
+                    );
+                    ui.label(
+                        RichText::new(language.text(
+                            "Réseau local Nintendo",
+                            "Nintendo local network",
+                        ))
+                        .small()
+                        .weak(),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut rects = Vec::new();
+                        // Window buttons grouped at the far right: ✕
+                        // hides to the notification area, like Alt+F4.
+                        for kind in [
+                            crate::ui::WindowButton::Close,
+                            crate::ui::WindowButton::Maximize,
+                            crate::ui::WindowButton::Minimize,
+                        ] {
+                            let response = kind.show(ui, maximized);
+                            if kind.clicked(&response, &ctx, maximized) {
+                                self.hide(&ctx);
+                            }
+                            rects.push(response.rect);
+                        }
+                        ui.add_space(8.0);
                         let quit = ui.button(language.text("Quitter", "Quit"));
                         if quit.clicked() {
                             self.quit(&ctx);
                         }
-                        let hide = ui.button(language.text("Masquer", "Hide"));
-                        if hide.clicked() {
-                            self.hide(&ctx);
+                        rects.push(quit.rect);
+                        let settings = crate::ui::icon_button(ui, crate::ui::Icon::Gear)
+                            .on_hover_text(language.text("Paramètres", "Settings"));
+                        if settings.clicked() {
+                            self.settings_open = !self.settings_open;
                         }
-                        let choose_language = ui
-                            .button(language.other().code())
-                            .on_hover_text(language.text("Passer en anglais", "Switch to French"));
-                        if choose_language.clicked() {
-                            self.change_language(language.other());
-                            ctx.request_repaint();
-                        }
-                        [quit.rect, hide.rect, choose_language.rect]
+                        rects.push(settings.rect);
+                        let choice = self.language_choice(ui);
+                        rects.push(choice.rect);
+                        rects
                     })
                     .inner
                 })
                 .inner;
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             buttons
         });
         // Cover the entire header, including its margins and empty space,
-        // while leaving the header buttons outside the native drag hit areas.
-        for (index, rect) in header_drag_regions(header.response.rect, header.inner)
+        // while leaving the header buttons outside the native drag hit
+        // areas. A double click on the free space maximizes, like any
+        // title bar.
+        for (index, rect) in header_drag_regions(header.response.rect, &header.inner)
             .into_iter()
             .enumerate()
         {
-            let drag = root
-                .interact(
-                    rect,
-                    root.scope_id().with(("window_drag", index)),
-                    egui::Sense::drag(),
-                )
-                .on_hover_cursor(egui::CursorIcon::Grab)
-                .on_hover_text(language.text(
-                    "Faire glisser pour déplacer la fenêtre",
-                    "Drag to move the window",
-                ));
+            let drag = root.interact(
+                rect,
+                root.scope_id().with(("window_drag", index)),
+                // Click-and-drag: the drag moves the window, the double
+                // click maximizes it, like any native title bar.
+                egui::Sense::click_and_drag(),
+            );
+            if drag.double_clicked() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            }
             if drag.drag_started() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
@@ -1164,6 +1351,7 @@ impl eframe::App for App {
             });
             ui.small(language.text("DNS et HTTP locaux uniquement. La configuration réseau du PC et du routeur reste manuelle.", "Local DNS and HTTP only. PC and router network settings are configured manually."));
             if let Some(error)=self.error.clone(){ui.horizontal_wrapped(|ui|{ui.colored_label(Color32::from_rgb(255,181,104),language.message(&error));if ui.small_button(language.text("Effacer le message", "Dismiss")).clicked(){self.error=None;}});}
+            if let Some(notice)=self.notice.clone(){ui.horizontal_wrapped(|ui|{ui.colored_label(crate::ui::palette(ui).muted,language.message(&notice));if ui.small_button(language.text("Effacer le message", "Dismiss")).clicked(){self.notice=None;}});}
             ui.separator();
             // Script runtimes: reuse a compatible system Node when present, or
             // force the private downloaded one. Independent of DNS/HTTP, so it
@@ -1208,6 +1396,28 @@ impl eframe::App for App {
             self.devices_ui(ui);
         });
         paint_window_border(root, window);
+        // A brief confirmation floats above the bottom edge, without
+        // stealing the focus and without shifting the layout.
+        self.toast = self.toast.take().filter(crate::ui::Toast::shown);
+        if let Some(toast) = &self.toast {
+            let text = language.message(&toast.text);
+            let mut frame = egui::Frame::NONE;
+            frame.fill = root.visuals().panel_fill;
+            frame.stroke = root.visuals().widgets.noninteractive.bg_stroke;
+            frame.inner_margin = egui::Margin::symmetric(14, 8);
+            frame.corner_radius = egui::CornerRadius::same(6);
+            egui::Area::new(egui::Id::unique("toast"))
+                .order(egui::Order::Tooltip)
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
+                .interactable(false)
+                .show(&ctx, |ui| {
+                    frame.show(ui, |ui| ui.label(text.clone()));
+                });
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        // The window has no system decorations: thin drag zones along
+        // its edges let the user resize it, with the matching cursor.
+        crate::ui::resize_handles(root, window);
         // Background bookkeeping from the update thread, before the
         // dialogs render: a finished ban-list update only stores its
         // ETag here.
@@ -1221,6 +1431,22 @@ impl eframe::App for App {
         self.allow_dialog(&ctx);
         // The rules dialog is opened from the devices heading row above.
         self.rules_dialog(&ctx);
+        // Settings: opened from the header's gear button.
+        self.settings_dialog(&ctx);
+        // A zoom chosen in Settings is applied after the frame; any
+        // other change came from the Ctrl +/- shortcuts, whose result
+        // is adopted and persisted, so the chosen size survives a
+        // restart either way.
+        if self.zoom_pending {
+            self.zoom_pending = false;
+            ctx.set_zoom_factor(self.zoom);
+        } else {
+            let zoom = ctx.zoom_factor();
+            if (zoom - self.zoom).abs() > 0.01 {
+                self.zoom = zoom;
+                let _ = self.persist();
+            }
+        }
     }
 }
 fn source_label(language: Language, source: Source) -> String {
@@ -1398,7 +1624,7 @@ fn traffic_ui(
         close |= button.clicked();
         if !embedded {
             // The window has no system title bar, like the main one.
-            for (index, rect) in header_drag_regions(strip.response.rect, [button.rect])
+            for (index, rect) in header_drag_regions(strip.response.rect, &[button.rect])
                 .into_iter()
                 .enumerate()
             {
@@ -1486,15 +1712,12 @@ fn traffic_ui(
     close
 }
 /// Subtract button rectangles from the header to avoid intercepting clicks.
-fn header_drag_regions<const N: usize>(
-    header: egui::Rect,
-    buttons: [egui::Rect; N],
-) -> Vec<egui::Rect> {
+fn header_drag_regions(header: egui::Rect, buttons: &[egui::Rect]) -> Vec<egui::Rect> {
     let mut regions = vec![header];
     for button in buttons {
         let mut remaining = Vec::new();
         for region in regions {
-            let cut = region.intersect(button);
+            let cut = region.intersect(*button);
             if !cut.is_positive() {
                 remaining.push(region);
                 continue;
@@ -1727,6 +1950,13 @@ mod tests {
                 config,
                 language: Language::Fr,
                 language_override: None,
+                theme: crate::ui::theme::ThemeChoice::default(),
+                zoom: 1.0,
+                hide_hinted: false,
+                notice: None,
+                toast: None,
+                settings_open: false,
+                zoom_pending: false,
                 history: History::default(),
                 devices: BTreeMap::new(),
                 new_device: String::new(),
@@ -1986,7 +2216,8 @@ mod tests {
                 _ => None,
             }
         }
-        for button in ["Masquer", "Quitter"] {
+        // The text Quit button: leaving the app, not hiding it.
+        {
             let (mut app, _) = app();
             let ctx = egui::Context::default();
             pointer_frame(&mut app, &ctx, vec![]);
@@ -1994,7 +2225,7 @@ mod tests {
             let pos = output
                 .shapes
                 .iter()
-                .find_map(|s| find_text(&s.shape, button))
+                .find_map(|s| find_text(&s.shape, "Quitter"))
                 .unwrap();
             let down = pointer_frame(
                 &mut app,
@@ -2003,13 +2234,113 @@ mod tests {
             );
             let released = pointer_frame(&mut app, &ctx, vec![pointer_button(pos, false)]);
             assert!(!has_window_drag(&down) && !has_window_drag(&released));
-            if button == "Quitter" {
-                assert!(app.quitting);
-            } else {
-                assert!(app.error.is_some());
-                assert!(!app.quitting);
-            }
+            assert!(app.quitting);
         }
+        // The drawn ✕ of the title bar hides instead of quitting.
+        {
+            let (mut app, _) = app();
+            let ctx = egui::Context::default();
+            pointer_frame(&mut app, &ctx, vec![]);
+            let output = pointer_frame(&mut app, &ctx, vec![]);
+            let close = output
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.commands.clone())
+                .unwrap_or_default();
+            let _ = close;
+            // The buttons are painted shapes without text, so click the
+            // far right of the header, where ✕ sits.
+            let pos = egui::pos2(988.0, 22.0);
+            let down = pointer_frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(pos), pointer_button(pos, true)],
+            );
+            let released = pointer_frame(&mut app, &ctx, vec![pointer_button(pos, false)]);
+            assert!(!has_window_drag(&down) && !has_window_drag(&released));
+            assert!(!app.quitting, "✕ must hide, not quit");
+            assert!(app.error.is_some(), "no tray: hiding shows a banner");
+        }
+        // Minimize and Maximize send their viewport command, and never
+        // a drag. The buttons are 36 px wide at the far right: ✕ at
+        // ~974, □ at ~930, – at ~886, each centred in its square.
+        for (x, expect_maximized) in [(886.0, false), (930.0, true)] {
+            let (mut app, _) = app();
+            let ctx = egui::Context::default();
+            pointer_frame(&mut app, &ctx, vec![]);
+            let pos = egui::pos2(x, 22.0);
+            let down = pointer_frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(pos), pointer_button(pos, true)],
+            );
+            let released = pointer_frame(&mut app, &ctx, vec![pointer_button(pos, false)]);
+            assert!(!has_window_drag(&down) && !has_window_drag(&released));
+            assert!(
+                released
+                    .viewport_output
+                    .values()
+                    .flat_map(|v| &v.commands)
+                    .any(|c| if expect_maximized {
+                        matches!(c, egui::ViewportCommand::Maximized(true))
+                    } else {
+                        matches!(c, egui::ViewportCommand::Minimized(true))
+                    }),
+                "missing the viewport command for x={x}"
+            );
+        }
+    }
+    #[test]
+    fn a_double_click_on_the_header_maximizes_instead_of_dragging() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let pos = egui::pos2(500.0, 22.0);
+        let commands = |out: &egui::FullOutput| {
+            out.viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .any(|c| matches!(c, egui::ViewportCommand::Maximized(true)))
+        };
+        let mut saw = false;
+        for _ in 0..2 {
+            let down = pointer_frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(pos), pointer_button(pos, true)],
+            );
+            let up = pointer_frame(&mut app, &ctx, vec![pointer_button(pos, false)]);
+            saw |= commands(&down) || commands(&up);
+        }
+        assert!(saw, "a double click on the header must maximize");
+    }
+    #[test]
+    fn the_first_hide_shows_the_notification_area_hint_once() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        // No tray available: hiding fails and never counts as a hint.
+        let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| app.hide(ctx));
+        assert!(app.error.is_some());
+        assert!(!app.hide_hinted);
+        app.error = None;
+        // The tray exists on a real desktop only: call the hint path
+        // directly, as hide() does under the availability check.
+        app.record_hide_hint();
+        assert!(app.hide_hinted);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "NX2 Station continue dans la zone de notification ; les services restent actifs.").is_some());
+        assert_eq!(
+            find_all(&out, "Effacer le message").len(),
+            1,
+            "the hint is dismissable"
+        );
+        click(&mut app, &ctx, find(&out, "Effacer le message").unwrap().center());
+        assert!(app.notice.is_none());
+        // The second hide shows nothing: the hint was seen once, ever.
+        app.record_hide_hint();
+        assert!(app.notice.is_none());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "NX2 Station continue dans la zone de notification ; les services restent actifs.").is_none());
     }
     #[test]
     fn language_switch_preserves_running_services_and_saves_preference() {
@@ -2031,7 +2362,7 @@ mod tests {
         };
         app.server = Some(Server::start(network, app.history.clone(), None).unwrap());
         let dns = app.server.as_ref().unwrap().dns_addr();
-        app.change_language(Language::En);
+        app.set_language_choice(Some(Language::En));
         assert_eq!(app.language, Language::En);
         assert!(app.server.as_ref().unwrap().is_running());
         assert_eq!(app.server.as_ref().unwrap().dns_addr(), dns);
@@ -2042,7 +2373,7 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
-    fn language_button_is_left_of_hide_and_changes_the_whole_ui() {
+    fn the_language_dropdown_switches_the_whole_ui_and_can_return_to_the_system() {
         fn text_pos(shape: &egui::epaint::Shape, wanted: &str) -> Option<egui::Pos2> {
             match shape {
                 egui::epaint::Shape::Text(t) if t.galley.job.text == wanted => {
@@ -2067,50 +2398,98 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         let find =
             |out: &egui::FullOutput, text| out.shapes.iter().find_map(|s| text_pos(&s.shape, text));
-        let toggle = find(&out, "EN").unwrap();
-        assert!(toggle.x < find(&out, "Masquer").unwrap().x);
-        let down = pointer_frame(
-            &mut app,
-            &ctx,
-            vec![
-                egui::Event::PointerMoved(toggle),
-                pointer_button(toggle, true),
-            ],
-        );
-        let up = pointer_frame(&mut app, &ctx, vec![pointer_button(toggle, false)]);
-        assert!(!has_window_drag(&down) && !has_window_drag(&up));
+        // With no stored preference, the dropdown shows the system
+        // entry, which reads "Langue du système" in French.
+        let toggle = find(&out, "Langue du système").unwrap();
+        assert!(toggle.x < find(&out, "Quitter").unwrap().x);
+        click(&mut app, &ctx, toggle);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // Every language is written in its own tongue, whatever the
+        // interface's current language.
+        for label in ["Français", "English", "Langue du système"] {
+            assert!(find(&out, label).is_some(), "Missing entry: {label}");
+        }
+        click(&mut app, &ctx, find(&out, "English").unwrap());
         assert_eq!(app.language, Language::En);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         for label in [
-            "Hide",
             "Quit",
             "Devices",
             "Listen address",
             "Advertised PC IP",
             "Save settings",
-            "FR",
         ] {
             assert!(
                 find(&out, label).is_some(),
                 "Missing English label: {label}"
             );
         }
-        assert!(find(&out, "Masquer").is_none());
-        let toggle = find(&out, "FR").unwrap();
-        assert!(toggle.x < find(&out, "Hide").unwrap().x);
-        pointer_frame(
-            &mut app,
-            &ctx,
-            vec![
-                egui::Event::PointerMoved(toggle),
-                pointer_button(toggle, true),
-            ],
-        );
-        pointer_frame(&mut app, &ctx, vec![pointer_button(toggle, false)]);
-        assert_eq!(app.language, Language::Fr);
+        assert!(find(&out, "Quitter").is_none());
         let saved: Settings =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(saved.language, Some(Language::Fr));
+        assert_eq!(saved.language, Some(Language::En));
+        // The dropdown now shows the current language, and the system
+        // entry is back within reach.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let toggle = find(&out, "English").unwrap();
+        click(&mut app, &ctx, toggle);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "System language").is_some());
+        click(&mut app, &ctx, find(&out, "System language").unwrap());
+        // The preference is cleared: back to the system's language.
+        assert_eq!(app.language_override, None);
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.language, None);
+        assert_eq!(app.language, i18n::system_language());
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn the_settings_window_changes_the_theme_and_the_text_size() {
+        let (mut app, _) = app();
+        let path = temp_settings("settings-theme");
+        app.path = Some(path.clone());
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        // The gear is painted, not text: reach it just left of the
+        // Quit button of the header.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let quitter = find(&out, "Quitter").unwrap();
+        let gear = egui::pos2(quitter.left() - 34.0, quitter.center().y);
+        click(&mut app, &ctx, gear);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        for text in [
+            "Paramètres",
+            "Apparence",
+            "Thème",
+            "Taille du texte",
+            "Système",
+            "Clair",
+            "Sombre",
+            "Fermer",
+        ] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        click(&mut app, &ctx, find(&out, "Clair").unwrap().center());
+        assert_eq!(app.theme, crate::ui::theme::ThemeChoice::Light);
+        assert!(
+            ctx.options(|o| o.theme_preference == egui::ThemePreference::Light),
+            "the choice must reach egui's theme preference"
+        );
+        // A bigger text size is applied and persisted.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "125 %").unwrap().center());
+        assert!((app.zoom - 1.25).abs() < 0.01);
+        // The context takes the new factor at the next pass.
+        pointer_frame(&mut app, &ctx, vec![]);
+        assert!((ctx.zoom_factor() - 1.25).abs() < 0.01);
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.theme, crate::ui::theme::ThemeChoice::Light);
+        assert!((saved.zoom - 1.25).abs() < 0.01);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Fermer").unwrap().center());
+        assert!(!app.settings_open);
         std::fs::remove_file(path).unwrap();
     }
     #[test]

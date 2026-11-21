@@ -27,12 +27,6 @@ impl Language {
     pub fn text<'a>(self, french: &'a str, english: &'a str) -> &'a str {
         if self == Self::Fr { french } else { english }
     }
-    pub fn other(self) -> Self {
-        if self == Self::Fr { Self::En } else { Self::Fr }
-    }
-    pub fn code(self) -> &'static str {
-        self.text("FR", "EN")
-    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -73,6 +67,20 @@ pub struct Settings {
     /// stored, so the next startup fetches unconditionally.
     #[serde(default)]
     pub banned_etag: String,
+    /// Theme preference; the default follows the desktop's.
+    #[serde(default)]
+    pub theme: crate::ui::theme::ThemeChoice,
+    /// Interface zoom factor chosen in Settings; the Ctrl +/- shortcuts
+    /// change it too and their result is persisted back.
+    #[serde(default = "default_zoom")]
+    pub zoom: f32,
+    /// Whether the one-time "still running in the notification area"
+    /// hint has been shown after the first hide.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_hinted: bool,
+}
+fn default_zoom() -> f32 {
+    1.0
 }
 /// A device remembered across sessions because the user added or named it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

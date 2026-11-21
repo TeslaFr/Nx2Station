@@ -1,0 +1,344 @@
+//! The interface's visual system: theme, semantic colours, typography
+//! and spacing, all defined once here and used by role everywhere.
+
+pub mod theme;
+
+use eframe::egui::{self, Color32};
+
+pub use theme::palette;
+
+/// One outlined, rounded panel holding a titled group of controls: the
+/// building block of the main window.
+pub fn card<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let mut frame = egui::Frame::NONE;
+    frame.stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    frame.fill = ui.visuals().faint_bg_color;
+    frame.inner_margin = egui::Margin::same(16);
+    frame.corner_radius = egui::CornerRadius::same(6);
+    frame
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.heading(egui::RichText::new(title).size(16.0).strong());
+            ui.add_space(8.0);
+            body(ui)
+        })
+}
+
+/// A small filled circle telling the service state at a glance; always
+/// shown next to its text, never alone.
+pub fn state_dot(ui: &mut egui::Ui, color: Color32) -> egui::Rect {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4.0, color);
+    rect
+}
+
+/// Every pictogram of the interface, painted with plain lines and
+/// rectangles: the bundled fonts carry no gear, play or stop glyph,
+/// and a painted icon looks the same in both themes and on every
+/// platform.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    /// The settings gear.
+    Gear,
+    /// The start triangle.
+    Play,
+    /// The stop square.
+    Stop,
+}
+impl Icon {
+    fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+        let stroke = egui::Stroke::new(1.5, color);
+        match self {
+            Self::Gear => {
+                // One circle with eight teeth and a hole.
+                let radius = 5.5;
+                painter.circle_stroke(center, radius, stroke);
+                painter.circle_stroke(center, 1.5, stroke);
+                for i in 0..8 {
+                    let angle = i as f32 * std::f32::consts::TAU / 8.0;
+                    let dir = egui::vec2(angle.cos(), angle.sin());
+                    let from = center + dir * (radius - 0.5);
+                    let to = center + dir * (radius + 2.5);
+                    painter.line_segment([from, to], stroke);
+                }
+            }
+            Self::Play => {
+                let half = 5.0;
+                let points = [
+                    center + egui::vec2(-half * 0.6, half),
+                    center + egui::vec2(half, 0.0),
+                    center + egui::vec2(-half * 0.6, -half),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    points.to_vec(),
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            }
+            Self::Stop => {
+                let half = 4.5;
+                painter.rect_filled(
+                    egui::Rect::from_center_size(center, egui::vec2(half * 2.0, half * 2.0)),
+                    egui::CornerRadius::same(1),
+                    color,
+                );
+            }
+        }
+    }
+}
+
+/// A square icon button of the header, hover-highlighted like any
+/// button but drawn by hand, so no font has to carry the glyph.
+pub fn icon_button(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+    let visuals = ui.style().interact(&response);
+    ui.painter().rect(
+        rect.expand(visuals.expansion),
+        visuals.corner_radius,
+        visuals.bg_fill,
+        visuals.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    icon.paint(&ui.painter(), rect.center(), ui.visuals().text_color());
+    response
+}
+
+/// The one main action of the screen: Start or Stop, taller and
+/// filled with a dimmed accent, its triangle or square painted beside
+/// the label so the fonts need no glyph.
+pub fn primary_button(
+    ui: &mut egui::Ui,
+    text: String,
+    icon: Icon,
+    accent: Color32,
+) -> egui::Response {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui.ctx().fonts_mut(|fonts| {
+        fonts.layout_job(egui::text::LayoutJob::simple(
+            text,
+            font,
+            ui.visuals().text_color(),
+            f32::INFINITY,
+        ))
+    });
+    let icon_room = 18.0;
+    let padding = egui::vec2(14.0, 7.0);
+    let size = egui::vec2(
+        galley.size().x + icon_room + padding.x * 2.0,
+        galley.size().y + padding.y * 2.0,
+    );
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    // The accent itself paints the icon; its dimmed twin fills the
+    // button, so both themes keep a readable label.
+    let fill = accent.gamma_multiply(0.30);
+    let background = if response.hovered() {
+        accent.gamma_multiply(0.45)
+    } else {
+        fill
+    };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(4),
+        background,
+        ui.visuals().widgets.inactive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    icon.paint(&ui.painter(), rect.left_center() + egui::vec2(padding.x + 4.0, 0.0), accent);
+    let text_pos = rect.left_center() + egui::vec2(padding.x + icon_room, -galley.size().y / 2.0);
+    ui.painter().galley(text_pos, galley, ui.visuals().text_color());
+    response
+}
+
+/// A monospace counter, right-aligned: comparable at a glance across
+/// rows, zero attenuated, a non-zero refusal in the warning colour.
+pub fn counter(ui: &mut egui::Ui, count: u64, emphasize: bool) -> egui::Response {
+    let colors = palette(ui);
+    let color = if count == 0 {
+        colors.muted
+    } else if emphasize {
+        colors.warning
+    } else {
+        ui.visuals().text_color()
+    };
+    let text = egui::RichText::new(count.to_string()).monospace().color(color);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.label(text)
+    })
+    .inner
+}
+
+/// A short-lived confirmation shown at the bottom of the window,
+/// without stealing the focus: "Paramètres enregistrés", "Règle
+/// ajoutée"… The caller drops it when its time is up.
+pub struct Toast {
+    pub text: String,
+    pub until: std::time::Instant,
+}
+impl Toast {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            until: std::time::Instant::now() + std::time::Duration::from_secs(4),
+        }
+    }
+    pub fn shown(&self) -> bool {
+        std::time::Instant::now() < self.until
+    }
+}
+
+/// The three window buttons of the custom title bar, drawn by hand so
+/// they look the same on every platform and in both themes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WindowButton {
+    Minimize,
+    Maximize,
+    Close,
+}
+impl WindowButton {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Minimize => "–",
+            Self::Maximize => "□",
+            Self::Close => "✕",
+        }
+    }
+    /// One clickable square of the title bar, its glyph painted with
+    /// plain lines and rectangles, never a font.
+    pub fn show(self, ui: &mut egui::Ui, maximized: bool) -> egui::Response {
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(36.0, 28.0), egui::Sense::click());
+        let response = if self == Self::Close {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response
+        };
+        let color = if response.hovered() {
+            match self {
+                Self::Close => palette(ui).error,
+                _ => ui.visuals().text_color(),
+            }
+        } else {
+            ui.visuals().text_color()
+        };
+        let painter = ui.painter_at(rect);
+        let thickness = 1.5;
+        let c = rect.center();
+        match self {
+            Self::Minimize => {
+                let half = rect.width() * 0.2;
+                painter.line_segment(
+                    [egui::pos2(c.x - half, c.y), egui::pos2(c.x + half, c.y)],
+                    egui::Stroke::new(thickness, color),
+                );
+            }
+            Self::Maximize => {
+                let half = 5.0;
+                let small = egui::Rect::from_center_size(c, egui::vec2(half * 2.0, half * 2.0));
+                painter.rect_stroke(
+                    small,
+                    egui::CornerRadius::ZERO,
+                    egui::Stroke::new(thickness, color),
+                    egui::StrokeKind::Inside,
+                );
+                if maximized {
+                    // The restore variant: a second outline peeking
+                    // from behind the top edge.
+                    let offset = egui::vec2(3.0, -3.0);
+                    painter.rect_stroke(
+                        small.translate(offset),
+                        egui::CornerRadius::ZERO,
+                        egui::Stroke::new(thickness, color),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.line_segment(
+                        [
+                            egui::pos2(small.left() + offset.x, small.top() + half + 1.0),
+                            egui::pos2(small.right(), small.top() + half + 1.0),
+                        ],
+                        egui::Stroke::new(thickness + 1.0, color),
+                    );
+                }
+            }
+            Self::Close => {
+                let half = rect.width() * 0.15;
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x - half, c.y - half),
+                        egui::pos2(c.x + half, c.y + half),
+                    ],
+                    egui::Stroke::new(thickness, color),
+                );
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x - half, c.y + half),
+                        egui::pos2(c.x + half, c.y - half),
+                    ],
+                    egui::Stroke::new(thickness, color),
+                );
+            }
+        }
+        response
+    }
+    pub fn clicked(self, response: &egui::Response, ctx: &egui::Context, maximized: bool) -> bool {
+        if !response.clicked() {
+            return false;
+        }
+        match self {
+            Self::Minimize => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+            Self::Maximize => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            }
+            Self::Close => return true,
+        }
+        false
+    }
+}
+
+/// The resizable edges of a window without system decorations: thin
+/// drag zones along the border, with the matching resize cursor.
+/// Returns nothing but sends `BeginResize` when a drag starts.
+pub fn resize_handles(ui: &egui::Ui, window: egui::Rect) {
+    let maximized = ui.input(|i| i.viewport().maximized).unwrap_or(false);
+    if maximized {
+        return;
+    }
+    for (direction, rect) in [
+        (egui::ResizeDirection::North, egui::Rect::from_min_max(egui::pos2(window.left(), window.top()), egui::pos2(window.right(), window.top() + 4.0))),
+        (egui::ResizeDirection::South, egui::Rect::from_min_max(egui::pos2(window.left(), window.bottom() - 4.0), egui::pos2(window.right(), window.bottom()))),
+        (egui::ResizeDirection::West, egui::Rect::from_min_max(egui::pos2(window.left(), window.top()), egui::pos2(window.left() + 4.0, window.bottom()))),
+        (egui::ResizeDirection::East, egui::Rect::from_min_max(egui::pos2(window.right() - 4.0, window.top()), egui::pos2(window.right(), window.bottom()))),
+        (egui::ResizeDirection::NorthWest, egui::Rect::from_min_max(window.left_top(), egui::pos2(window.left() + 8.0, window.top() + 8.0))),
+        (egui::ResizeDirection::NorthEast, egui::Rect::from_min_max(egui::pos2(window.right() - 8.0, window.top()), egui::pos2(window.right(), window.top() + 8.0))),
+        (egui::ResizeDirection::SouthWest, egui::Rect::from_min_max(egui::pos2(window.left(), window.bottom() - 8.0), egui::pos2(window.left() + 8.0, window.bottom()))),
+        (egui::ResizeDirection::SouthEast, egui::Rect::from_min_max(egui::pos2(window.right() - 8.0, window.bottom() - 8.0), window.right_bottom())),
+    ] {
+        let response = ui
+            .interact(
+                rect,
+                ui.scope_id().with(("resize", direction as u8)),
+                egui::Sense::drag(),
+            )
+            .on_hover_cursor(match direction {
+                egui::ResizeDirection::North | egui::ResizeDirection::South => {
+                    egui::CursorIcon::ResizeVertical
+                }
+                egui::ResizeDirection::East | egui::ResizeDirection::West => {
+                    egui::CursorIcon::ResizeHorizontal
+                }
+                egui::ResizeDirection::NorthWest | egui::ResizeDirection::SouthEast => {
+                    egui::CursorIcon::ResizeNwSe
+                }
+                egui::ResizeDirection::NorthEast | egui::ResizeDirection::SouthWest => {
+                    egui::CursorIcon::ResizeNeSw
+                }
+            });
+        if response.drag_started() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+        }
+    }
+}

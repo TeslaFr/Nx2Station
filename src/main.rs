@@ -8,6 +8,7 @@ mod privileges;
 mod runner;
 mod startup;
 mod tray;
+mod ui;
 mod upstream;
 fn main() -> std::process::ExitCode {
     let log = match startup::StartupLog::open_default() {
