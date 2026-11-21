@@ -104,7 +104,7 @@ impl Language {
     /// context before a bar (`filter|Refused`). A text a file lacks
     /// shows as the English file has it, and failing that as the key
     /// without its context.
-    pub fn text<'a>(self, key: &'a str) -> &'a str {
+    pub fn text(self, key: &str) -> &str {
         let found = |language: Self| {
             language
                 .table()
