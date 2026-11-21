@@ -199,13 +199,6 @@ pub enum WindowButton {
     Close,
 }
 impl WindowButton {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Minimize => "–",
-            Self::Maximize => "□",
-            Self::Close => "✕",
-        }
-    }
     /// One clickable square of the title bar, its glyph painted with
     /// plain lines and rectangles, never a font.
     pub fn show(self, ui: &mut egui::Ui, maximized: bool) -> egui::Response {

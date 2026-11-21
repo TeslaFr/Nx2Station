@@ -93,6 +93,14 @@ pub struct App {
     /// The override editor's own text buffer: unlike the live setting
     /// above, it may hold refused text until the user fixes it.
     override_edit: String,
+    /// Field-level messages shown under their own control, set at
+    /// commit time (focus loss or Enter), never per keystroke.
+    listen_error: Option<String>,
+    answer_error: Option<String>,
+    upstream_error: Option<String>,
+    /// Set by a refused start: the next pass focuses the field.
+    focus_answer: bool,
+    focus_listen: bool,
     /// The live banned-domains list, shared with the server like the
     /// rule list above: the relay re-reads it on every query, and the
     /// startup update thread swaps it in place.
@@ -301,6 +309,11 @@ impl App {
             dns_rules,
             upstream_override,
             override_edit,
+            listen_error: None,
+            answer_error: None,
+            upstream_error: None,
+            focus_answer: false,
+            focus_listen: false,
             banned,
             banned_etag: settings.banned_etag,
             ban_dirty,
@@ -419,6 +432,28 @@ impl App {
         }
         self.server.take();
         self.error = None;
+        // Each field explains itself where it is: a bad address shows
+        // under its own control and takes the focus, never a banner.
+        match self.listen.trim().parse::<Ipv4Addr>() {
+            Ok(ip) if !(ip.is_multicast() || ip.is_broadcast()) => self.listen_error = None,
+            _ => self.listen_error = Some("Adresse d'écoute IPv4 invalide.".into()),
+        }
+        match self.answer.trim().parse::<Ipv4Addr>() {
+            Ok(ip) if !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast()) => {
+                self.answer_error = None;
+            }
+            _ => {
+                self.answer_error = Some(
+                    "L'IP de ce PC doit être une adresse IPv4 unicast accessible depuis la console."
+                        .into(),
+                );
+            }
+        }
+        if self.listen_error.is_some() || self.answer_error.is_some() {
+            self.focus_listen = self.listen_error.is_some();
+            self.focus_answer = self.answer_error.is_some();
+            return;
+        }
         match self.parse_config().and_then(|cfg| {
             let forwarding = self.forwarding(&cfg);
             Server::start(cfg.clone(), self.history.clone(), Some(forwarding))
@@ -1116,6 +1151,313 @@ impl App {
         }
         combo.response
     }
+    /// The Services card: the state and its one main action, the
+    /// address to give the console, the advanced network options folded
+    /// away, and the values to type on the console.
+    fn services_card(&mut self, ui: &mut egui::Ui) {
+        let language = self.language;
+        let active = self.active();
+        let colors = crate::ui::palette(ui);
+        // The state line: dot and label on the left, the one main
+        // action on the right, standing out.
+        ui.horizontal(|ui| {
+            crate::ui::state_dot(ui, if active { colors.success } else { colors.muted });
+            ui.label(
+                RichText::new(if active {
+                    language.text("Actifs", "Running")
+                } else {
+                    language.text("Arrêtés", "Stopped")
+                })
+                .size(18.0),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (fr, en, icon) = if active {
+                    ("Arrêter", "Stop", crate::ui::Icon::Stop)
+                } else {
+                    ("Démarrer DNS + HTTP", "Start DNS + HTTP", crate::ui::Icon::Play)
+                };
+                let button = crate::ui::primary_button(
+                    ui,
+                    language.text(fr, en).to_owned(),
+                    icon,
+                    colors.success,
+                );
+                if button.clicked() {
+                    self.toggle();
+                }
+            });
+        });
+        // The detail line replaces the read-only port rows: the ports
+        // always, the listening address and connection count while
+        // running.
+        let mut detail = format!("DNS {DNS_PORT} (UDP/TCP) · HTTP {HTTP_PORT}");
+        if let Some(server) = &self.server {
+            detail.push_str(&format!(
+                " · {} {}",
+                language.text("écoute", "listening on"),
+                server.dns_addr()
+            ));
+            detail.push_str(&format!(
+                " · {} {}",
+                server.active_connections(),
+                language.text("connexion(s)", "connection(s)")
+            ));
+        }
+        ui.label(RichText::new(detail).small().color(colors.muted));
+        ui.add_space(4.0);
+        // The essential settings, editable only while stopped: an
+        // explanation replaces the bare disabled fields.
+        ui.add_enabled_ui(!active, |ui| {
+            egui::Grid::new("services_fields")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label(language.text("IP de ce PC", "This PC's IP"));
+                    ui.vertical(|ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.answer)
+                                .desired_width(180.0)
+                                .id_salt("answer_ip"),
+                        );
+                        if self.focus_answer {
+                            response.request_focus();
+                        }
+                        if response.has_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        {
+                            response.surrender_focus();
+                        }
+                        if response.changed() {
+                            self.answer = self.answer.trim().to_owned();
+                            self.focus_answer = false;
+                        }
+                        if self.commit_now(&response) {
+                            self.commit_answer();
+                        }
+                        ui.label(
+                            RichText::new(language.text(
+                                "Adresse à saisir comme DNS primaire sur la console",
+                                "Enter it as the primary DNS on the console",
+                            ))
+                            .small()
+                            .color(colors.muted),
+                        );
+                        if let Some(error) = self.answer_error.clone() {
+                            ui.label(
+                                RichText::new(language.message(&error))
+                                    .small()
+                                    .color(colors.error),
+                            );
+                        }
+                    });
+                    ui.end_row();
+                });
+            if active {
+                ui.label(
+                    RichText::new(language.text(
+                        "Arrêtez les services pour modifier ces réglages.",
+                        "Stop the services to change these settings.",
+                    ))
+                    .small()
+                    .color(colors.muted),
+                );
+            }
+            // The rare settings, folded away by default.
+            egui::CollapsingHeader::new(language.text(
+                "Options réseau avancées",
+                "Advanced network options",
+            ))
+            .default_open(false)
+            .show(ui, |ui| {
+                egui::Grid::new("advanced_fields")
+                    .num_columns(2)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label(language.text("Écouter sur", "Listen on"));
+                        ui.vertical(|ui| {
+                            let response = ui.add(
+                                egui::TextEdit::singleline(&mut self.listen)
+                                    .desired_width(180.0)
+                                    .hint_text("0.0.0.0")
+                                    .id_salt("listen_addr"),
+                            );
+                            if self.focus_listen {
+                                response.request_focus();
+                            }
+                            if response.changed() {
+                                self.listen = self.listen.trim().to_owned();
+                                self.focus_listen = false;
+                            }
+                            if self.commit_now(&response) {
+                                self.commit_listen();
+                            }
+                            ui.label(
+                                RichText::new(language.text(
+                                    "Toutes les interfaces (0.0.0.0)",
+                                    "All interfaces (0.0.0.0)",
+                                ))
+                                .small()
+                                .color(colors.muted),
+                            );
+                            if let Some(error) = self.listen_error.clone() {
+                                ui.label(
+                                    RichText::new(language.message(&error))
+                                        .small()
+                                        .color(colors.error),
+                                );
+                            }
+                        });
+                        ui.end_row();
+                        ui.label(language.text(
+                            "DNS des domaines autorisés",
+                            "DNS for allowed domains",
+                        ));
+                        ui.vertical(|ui| {
+                            let response = ui.add(
+                                egui::TextEdit::singleline(&mut self.override_edit)
+                                    .desired_width(180.0)
+                                    .hint_text(language.text(
+                                        "Automatique (DNS du PC)",
+                                        "Automatic (the PC's DNS)",
+                                    ))
+                                    .id_salt("upstream_override"),
+                            );
+                            if response.changed() {
+                                self.commit_upstream_live();
+                            }
+                            if self.commit_now(&response) {
+                                self.commit_upstream_live();
+                                self.upstream_error = if self.upstream_is_valid() {
+                                    None
+                                } else {
+                                    Some("Adresse DNS amont invalide.".into())
+                                };
+                            }
+                            ui.label(
+                                RichText::new(language.text(
+                                    "Adresse IP, ip:port ou [adresse]:port pour IPv6 ; vide = automatique",
+                                    "IP address, ip:port or [address]:port for IPv6; empty = automatic",
+                                ))
+                                .small()
+                                .color(colors.muted),
+                            );
+                            if let Some(error) = self.upstream_error.clone() {
+                                ui.label(
+                                    RichText::new(language.message(&error))
+                                        .small()
+                                        .color(colors.error),
+                                );
+                            }
+                        });
+                        ui.end_row();
+                    });
+            });
+        });
+        // The link between the app and the console procedure: the two
+        // values to type, with the address one click away.
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(language.text("Sur la console :", "On the console:"))
+                    .small()
+                    .color(colors.muted),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "{} {} · {} 0.0.0.0",
+                    language.text("DNS primaire", "Primary DNS"),
+                    self.answer.trim(),
+                    language.text("secondaire", "secondary")
+                ))
+                .monospace(),
+            );
+            if ui.button(language.text("Copier", "Copy")).clicked() {
+                ui.ctx().copy_text(self.answer.trim().to_owned());
+                self.toast = Some(crate::ui::Toast::new(
+                    self.language
+                        .text("Adresse copiée.", "Address copied.")
+                        .to_owned(),
+                ));
+            }
+        });
+    }
+    /// A field commits when it loses focus, or when Enter releases it:
+    /// never on a mere keystroke.
+    fn commit_now(&self, response: &egui::Response) -> bool {
+        response.lost_focus()
+            || (response.has_focus() && response.ctx.input(|i| i.key_pressed(egui::Key::Enter)))
+    }
+    /// The live upstream setting accepts only a valid or empty value;
+    /// anything else stays in the editor buffer for the user to fix.
+    fn upstream_is_valid(&self) -> bool {
+        let text = self.override_edit.trim();
+        text.is_empty() || upstream::parse_override(text).is_some()
+    }
+    /// Commit whatever the upstream editor holds, if anything valid:
+    /// the relay client re-reads the shared string on every query, so
+    /// the change applies at once, without a restart.
+    fn commit_upstream_live(&mut self) {
+        let text = self.override_edit.trim().to_owned();
+        self.override_edit = text.clone();
+        if self.upstream_is_valid() {
+            *self.upstream_override.lock().unwrap_or_else(|p| p.into_inner()) = text;
+            let _ = self.persist();
+            if self.upstream_error.is_some() {
+                self.upstream_error = None;
+            }
+        }
+    }
+    /// The answer address, saved at commit time: on focus loss or
+    /// Enter, not per keystroke. A refusal explains itself under the
+    /// field and never touches the live config.
+    fn commit_answer(&mut self) {
+        match self.answer.parse::<Ipv4Addr>() {
+            Ok(ip)
+                if !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast()) =>
+            {
+                self.answer_error = None;
+                self.commit_config();
+            }
+            _ => {
+                self.answer_error = Some(
+                    "L'IP de ce PC doit être une adresse IPv4 unicast accessible depuis la console."
+                        .into(),
+                );
+            }
+        }
+    }
+    /// The listen address, saved at commit time the same way.
+    fn commit_listen(&mut self) {
+        match self.listen.parse::<Ipv4Addr>() {
+            Ok(ip) if !(ip.is_multicast() || ip.is_broadcast()) => {
+                self.listen_error = None;
+                self.commit_config();
+            }
+            _ => {
+                self.listen_error = Some("Adresse d'écoute IPv4 invalide.".into());
+            }
+        }
+    }
+    /// Both fields parsed and the config accepted: save it now, with a
+    /// brief confirmation.
+    fn commit_config(&mut self) {
+        match self.parse_config() {
+            Ok(cfg) => {
+                self.config = cfg;
+                let _ = self.persist();
+                self.toast = Some(crate::ui::Toast::new(
+                    self.language
+                        .text("Paramètres enregistrés", "Settings saved")
+                        .to_owned(),
+                ));
+            }
+            Err(e) => {
+                // A cross-field refusal (answer already checked above):
+                // show it under the listen field, the likeliest culprit.
+                self.listen_error = Some(e);
+            }
+        }
+    }
     /// The settings window opened from the header's gear button:
     /// appearance, scripts and about, all in one place.
     fn settings_dialog(&mut self, ctx: &egui::Context) {
@@ -1329,70 +1671,14 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default().show(root,|ui|{
-            let active=self.active();
-            ui.horizontal(|ui|{
-                let color = if active { Color32::from_rgb(72,211,168) } else { Color32::GRAY };
-                let (indicator, _) = ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::hover());
-                ui.painter().circle_filled(indicator.center(), 4.0, color);
-                ui.label(RichText::new(if active { language.text("DNS + HTTP actifs", "DNS + HTTP running") } else { language.text("Services arrêtés", "Services stopped") }).color(color).size(18.0));
-                if ui.button(if active{language.text("Arrêter", "Stop")}else{language.text("Activer DNS + HTTP", "Start DNS + HTTP")}).clicked(){self.toggle();}
-            });
-            if let Some(s)=&self.server{ui.label(format!("DNS UDP/TCP: {}   •   HTTP: {}   •   {} {}",s.dns_addr(),s.http_addr(),s.active_connections(), language.text("connexion(s)", "connection(s)")));}
-            ui.add_space(8.0);
-            ui.add_enabled_ui(!active,|ui|{
-                egui::Grid::new("settings").num_columns(4).spacing([12.0,8.0]).show(ui,|ui|{
-                    ui.label(language.text("Adresse d'écoute", "Listen address"));ui.add(egui::TextEdit::singleline(&mut self.listen).desired_width(160.0).min_size(egui::vec2(160.0, 0.0)));ui.label(language.text("Port DNS", "DNS port"));ui.label(DNS_PORT.to_string());ui.end_row();
-                    ui.label(language.text("IP du PC annoncée", "Advertised PC IP"));ui.add(egui::TextEdit::singleline(&mut self.answer).desired_width(160.0).min_size(egui::vec2(160.0, 0.0)));ui.label(language.text("Port HTTP", "HTTP port"));ui.label(HTTP_PORT.to_string());ui.end_row();
-                });
-                ui.horizontal(|ui|{
-                    if ui.button(language.text("Enregistrer les paramètres", "Save settings")).clicked(){match self.parse_config(){Ok(cfg)=>{self.config=cfg;self.error=self.persist().err();},Err(e)=>self.error=Some(e)}}
-                    ui.small(language.text("0.0.0.0 = toutes les interfaces. Annoncer l'IP locale accessible par la console.", "0.0.0.0 = all interfaces. Advertise the local IP reachable by the console."));
-                });
-            });
-            ui.small(language.text("DNS et HTTP locaux uniquement. La configuration réseau du PC et du routeur reste manuelle.", "Local DNS and HTTP only. PC and router network settings are configured manually."));
-            if let Some(error)=self.error.clone(){ui.horizontal_wrapped(|ui|{ui.colored_label(Color32::from_rgb(255,181,104),language.message(&error));if ui.small_button(language.text("Effacer le message", "Dismiss")).clicked(){self.error=None;}});}
+            // Global alerts sit above the cards: one line each, closable.
+            // Errors are red, the one-time hide hint stays quiet.
+            if let Some(error)=self.error.clone(){ui.horizontal_wrapped(|ui|{ui.colored_label(crate::ui::palette(ui).error,language.message(&error));if ui.small_button(language.text("Effacer le message", "Dismiss")).clicked(){self.error=None;}});}
             if let Some(notice)=self.notice.clone(){ui.horizontal_wrapped(|ui|{ui.colored_label(crate::ui::palette(ui).muted,language.message(&notice));if ui.small_button(language.text("Effacer le message", "Dismiss")).clicked(){self.notice=None;}});}
-            ui.separator();
-            // Script runtimes: reuse a compatible system Node when present, or
-            // force the private downloaded one. Independent of DNS/HTTP, so it
-            // stays enabled while the services run. Persisted immediately; takes
-            // effect at the next script launch.
-            if ui.checkbox(&mut self.force_standalone, language.text("Toujours utiliser les runtimes privés (télécharger)", "Always use private runtimes (download)")).changed(){self.error=self.persist().err();}
-            // Manual upstream DNS server, independent of DNS/HTTP like the
-            // checkbox above: the relay client re-reads the shared string on
-            // every query, so a change applies at once, without a restart.
-            // The editor works on its own buffer: only a trimmed, valid or
-            // empty value is committed to the live setting and saved, so
-            // refused text never reaches the file or the next query.
-            let changed = ui
-                .horizontal(|ui| {
-                    ui.label(language.text(
-                        "DNS amont (surcharge, vide = auto)",
-                        "Upstream DNS (override, empty = auto)",
-                    ));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.override_edit)
-                            .desired_width(160.0)
-                            .hint_text("auto")
-                            .id_salt("upstream_override"),
-                    )
-                    .on_hover_text(language.text(
-                        "Adresse du résolveur DNS utilisé pour les noms autorisés : adresse IP, ip:port ou [adresse]:port pour IPv6 ; vide = automatique.",
-                        "Address of the DNS resolver used for allowed names: IP address, ip:port or [address]:port for IPv6; empty = automatic.",
-                    ))
-                    .changed()
-                })
-                .inner;
-            if changed {
-                let text = self.override_edit.trim().to_owned();
-                self.override_edit = text.clone();
-                if text.is_empty() || upstream::parse_override(&text).is_some() {
-                    *self.upstream_override.lock().unwrap_or_else(|p| p.into_inner()) = text;
-                    self.error = self.persist().err();
-                } else {
-                    self.error = Some("Adresse DNS amont invalide.".into());
-                }
-            }
+            crate::ui::card(ui, language.text("Services", "Services"), |ui| {
+                self.services_card(ui);
+            });
+            ui.add_space(16.0);
             self.devices_ui(ui);
         });
         paint_window_border(root, window);
@@ -1980,6 +2266,11 @@ mod tests {
                 dns_rules: Arc::new(RwLock::new(Vec::new())),
                 upstream_override: Arc::new(Mutex::new(String::new())),
                 override_edit: String::new(),
+                listen_error: None,
+                answer_error: None,
+                upstream_error: None,
+                focus_answer: false,
+                focus_listen: false,
                 // Tests never spawn the update thread and start from an
                 // empty list, so no test touches the network.
                 banned: Arc::new(RwLock::new(Vec::new())),
@@ -2090,22 +2381,34 @@ mod tests {
             app.answer = IP.into();
             let ctx = egui::Context::default();
             let mut frame = eframe::Frame::_new_kittest();
-            for _ in 0..2 {
-                let input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(width, 650.0),
-                    )),
-                    ..Default::default()
-                };
-                let mut output = ctx.run_ui(input, |root| app.ui(root, &mut frame));
-                output.textures_delta.clear();
-                let mut found = 0;
-                for shape in output.shapes {
-                    check(&shape.shape, shape.clip_rect, &mut found);
-                }
-                assert_eq!(found, 2, "Both IP fields must be rendered");
+            let input = |width| egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 650.0),
+                )),
+                ..Default::default()
+            };
+            // Two warm-up passes settle the layout.
+            let mut output = ctx.run_ui(input(width), |root| app.ui(root, &mut frame));
+            output.textures_delta.clear();
+            let mut output = ctx.run_ui(input(width), |root| app.ui(root, &mut frame));
+            output.textures_delta.clear();
+            // The answer field and the console strip show it at once.
+            let mut found = 0;
+            for shape in &output.shapes {
+                check(&shape.shape, shape.clip_rect, &mut found);
             }
+            assert!(found >= 1, "The answer field must render unclipped");
+            // The listen field lives in the folded advanced options.
+            let advanced = find(&output, "Options réseau avancées").unwrap().center();
+            click(&mut app, &ctx, advanced);
+            let mut output = ctx.run_ui(input(width), |root| app.ui(root, &mut frame));
+            output.textures_delta.clear();
+            let mut found = 0;
+            for shape in &output.shapes {
+                check(&shape.shape, shape.clip_rect, &mut found);
+            }
+            assert!(found >= 2, "The listen field must render unclipped too");
         }
     }
     #[test]
@@ -2414,10 +2717,12 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         for label in [
             "Quit",
+            "Services",
+            "Stopped",
+            "This PC's IP",
             "Devices",
-            "Listen address",
-            "Advertised PC IP",
-            "Save settings",
+            "Start DNS + HTTP",
+            "On the console:",
         ] {
             assert!(
                 find(&out, label).is_some(),
@@ -3543,6 +3848,51 @@ mod tests {
         found
     }
     #[test]
+    fn starting_with_an_invalid_field_shows_the_error_under_itself() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        app.answer = "999.1".into();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The main action stays reachable: a click with a bad field
+        // explains the problem where it is.
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Démarrer DNS + HTTP").unwrap().center(),
+        );
+        assert!(app.server.is_none(), "nothing starts with a bad address");
+        assert!(app.answer_error.is_some());
+        assert!(app.focus_answer);
+        assert_eq!(app.error, None, "no banner for a field refusal");
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(
+            &out,
+            "L'IP de ce PC doit être une adresse IPv4 unicast accessible depuis la console."
+        )
+        .is_some());
+        // Fixing the field and clicking again validates the field:
+        // the start then succeeds or fails on the ports, but never on
+        // the address anymore.
+        app.answer = "192.168.50.2".into();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Démarrer DNS + HTTP").unwrap().center(),
+        );
+        assert!(app.answer_error.is_none());
+        if app.active() {
+            drop(app.server.take());
+        } else {
+            assert!(
+                app.error.is_some(),
+                "a refused start explains itself in the banner"
+            );
+        }
+    }
+    #[test]
     fn main_window_has_a_visible_border() {
         let (mut app, _) = app();
         let ctx = egui::Context::default();
@@ -3731,11 +4081,15 @@ mod tests {
         app.confirmed_sources = vec!["https://x/visible".into()];
         push(&app, 42, 1000, Category::Http, "x", "y");
         let ctx = egui::Context::default();
-        let label = "Toujours utiliser les runtimes privés (télécharger)";
+        let label = "Toujours télécharger des runtimes dédiés (ignorer Node.js / Python installés)";
 
-        // The toggle starts off (reuse a compatible system runtime).
+        // The toggle starts off (reuse a compatible system runtime) and
+        // lives in the settings window now.
         assert!(!app.force_standalone);
         pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let quitter = find(&out, "Quitter").unwrap();
+        click(&mut app, &ctx, egui::pos2(quitter.left() - 34.0, quitter.center().y));
         let out = pointer_frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, find(&out, label).unwrap().center());
         pointer_frame(&mut app, &ctx, vec![]);
@@ -3746,6 +4100,10 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(saved.force_standalone, "the flag must be persisted");
 
+        // The settings window still covers the table: close it before
+        // the launch.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Fermer").unwrap().center());
         // A launch now carries the forced-standalone flag through to the runner.
         let out = open_scripts_menu(&mut app, &ctx);
         click(
@@ -3767,21 +4125,19 @@ mod tests {
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        let label = "DNS amont (surcharge, vide = auto)";
-        // The field lives below the runtimes checkbox, outside the grid
-        // that is locked while the services run.
-        assert!(
-            find(&out, label).unwrap().top()
-                > find(&out, "Toujours utiliser les runtimes privés (télécharger)")
-                    .unwrap()
-                    .top()
+        // The field lives in the folded advanced options of the
+        // Services card; its hint names what empty means.
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Options réseau avancées").unwrap().center(),
         );
-        // Click the empty field, located through its hint, to focus it.
-        click(&mut app, &ctx, find(&out, "auto").unwrap().center());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let hint = find(&out, "Automatique (DNS du PC)").unwrap();
+        click(&mut app, &ctx, hint.center());
         type_text(&mut app, &ctx, "192.168.1.1");
-        // A valid value drives the field (egui paints the first typed
-        // letter one frame late), is shared with the relay client and
-        // saved at once.
+        // A valid value is shared with the relay client and saved at
+        // once, without any error banner.
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "192.168.1.1").is_some());
         assert_eq!(app.error, None);
@@ -3789,46 +4145,66 @@ mod tests {
         let saved: Settings =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.upstream_override, "192.168.1.1");
-        // Garbage is refused: an error is shown, and the live setting
-        // keeps the last valid value - the editor works on its own
-        // buffer, so the junk never becomes the active override.
+        // Garbage is not committed - the editor works on its own
+        // buffer - and no banner appears per keystroke: the error
+        // only shows under the field, once the focus leaves it.
         type_text(&mut app, &ctx, "nope");
-        assert_eq!(app.error.as_deref(), Some("Adresse DNS amont invalide."));
+        assert_eq!(app.error, None, "no banner while typing");
+        assert_eq!(app.upstream_error, None, "no field error while typing");
         assert_eq!(
             *app.upstream_override.lock().unwrap(),
             "192.168.1.1",
             "refused text must never become the live override"
         );
+        // An unrelated save while the junk still sits in the editor
+        // must not write it to the file either.
+        let _ = app.persist();
         let saved: Settings =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.upstream_override, "192.168.1.1");
+        // Leaving the field explains the refusal under itself: Tab
+        // hands the focus over, like clicking another field would.
+        pointer_frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        // The traversal applies on the next pass.
+        pointer_frame(&mut app, &ctx, vec![]);
+        assert!(app.upstream_error.is_some());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Adresse DNS amont invalide.").is_some());
         // The refused text stays in the editor for the user to fix.
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "192.168.1.1nope").is_some());
-        // An unrelated save while the junk still sits in the editor -
-        // the runtimes checkbox just above - must not write it to the
-        // file either.
+        // Fixing it clears the error and saves the fixed value: click
+        // past the end of the field to put the cursor after the text,
+        // then remove the junk.
+        let field = find(&out, "192.168.1.1nope").unwrap();
         click(
             &mut app,
             &ctx,
-            find(&out, "Toujours utiliser les runtimes privés (télécharger)")
-                .unwrap()
-                .center(),
+            egui::pos2(field.right() + 10.0, field.center().y),
         );
-        assert!(app.force_standalone, "the checkbox click must register");
-        assert_eq!(*app.upstream_override.lock().unwrap(), "192.168.1.1");
-        let saved: Settings =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(saved.upstream_override, "192.168.1.1");
+        for _ in 0.."nope".len() {
+            backspace(&mut app, &ctx);
+        }
+        assert_eq!(app.upstream_error, None);
         // Clearing the field returns to automatic discovery and saves.
         // Click past the last character, not the middle of the text, so
         // the cursor lands after it and Backspace deletes the whole
         // string one character at a time.
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        let field = find(&out, "192.168.1.1nope").unwrap();
+        let field = find(&out, "192.168.1.1").unwrap();
         let end = egui::pos2(field.right() + 10.0, field.center().y);
         click(&mut app, &ctx, end);
-        for _ in 0.."192.168.1.1nope".len() {
+        for _ in 0.."192.168.1.1".len() {
             backspace(&mut app, &ctx);
         }
         assert_eq!(app.error, None);
