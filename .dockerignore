@@ -1,0 +1,7 @@
+target
+dist
+docs
+.git
+*.log
+*.md
+!README.md

@@ -308,6 +308,28 @@ git tag v0.2.0
 git push TeslaFr v0.2.0
 ```
 
+## Docker et la page web
+
+NX2 Station fonctionne aussi sans fenêtre, comme un serveur piloté depuis une page web : les mêmes services, équipements, trafic, règles DNS, domaines masqués, scripts et paramètres que l’application de bureau, dans les mêmes douze langues. La page s’adapte à l’écran, du téléphone au moniteur 4K, en clair comme en sombre.
+
+```sh
+docker compose up -d        # construit l’image, puis la démarre
+# puis ouvrir http://<adresse de la machine>:8080
+```
+
+`docker-compose.yml` utilise le réseau de l’hôte (`network_mode: host`), le montage simple et recommandé sous Linux : le programme voit les vraies adresses de la machine et l’adresse propre à chaque console. DNS + HTTP démarrent avec le conteneur ; les paramètres, la liste de blocage, `scripts.yaml` et les environnements des scripts sont dans le volume `/data`.
+
+| Variable | Effet |
+| --- | --- |
+| `NX2_PASSWORD` | Demande ce mot de passe sur la page (HTTP Basic, nom d’utilisateur quelconque). Sans elle, la page est ouverte à quiconque atteint le port 8080 : à garder sur un réseau de confiance. |
+| `NX2_WEB_ADDR` | Adresse d’écoute de la page ; `0.0.0.0:8080` par défaut. |
+| `NX2_ANSWER_IP` | Adresse que les consoles doivent utiliser comme DNS. Nécessaire quand le conteneur a son propre réseau (Docker Desktop sous Windows ou macOS), où rien à l’intérieur ne voit l’adresse de l’hôte. |
+| `NX2_AUTOSTART=0` | Ne démarre pas DNS + HTTP avec le programme. |
+
+Sans le réseau de l’hôte, publiez les ports `53/udp`, `53/tcp`, `80/tcp` et `8080/tcp` et renseignez `NX2_ANSWER_IP` ; le bloc commenté de `docker-compose.yml` montre comment. Toutes les consoles peuvent alors apparaître sous l’adresse de la passerelle Docker, comme un seul équipement.
+
+Le même serveur fonctionne hors de Docker : `cargo build --release --no-default-features --features web --bin nx2-station-web`. Les ports 53 et 80 demandent les privilèges habituels. La page est en HTTP simple : le mot de passe y circule en clair, comme toute authentification Basic sans TLS.
+
 ## Licence et attribution
 
 MIT ; voir [LICENSE](LICENSE) et [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

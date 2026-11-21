@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>NX2 Station</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='60' height='60' x='2' y='2' rx='10' fill='%230E2A22'/%3E%3Cg fill='none' stroke='%2348D3A8' stroke-width='5' stroke-linecap='round'%3E%3Cpath d='M32 27 22 54M32 27l10 27M17 16a17 17 0 0 0 0 23M47 16a17 17 0 0 1 0 23'/%3E%3C/g%3E%3Ccircle cx='32' cy='27' r='5.5' fill='%2348D3A8'/%3E%3C/svg%3E">
+<style>
+/* One scale for every screen: the text grows a little with the width,
+   from a phone to a 4K monitor, and everything else is sized in rem. */
+:root {
+  font-size: clamp(14px, max(12.5px + 0.22vw, 0.62vw), 26px);
+  --bg: #f8f8f8; --card: #ffffff; --line: #d6d6d6; --text: #1f1f1f; --strong: #000000;
+  --muted: #5a5a5a; --field: #ffffff; --button: #e6e6e6; --button-hover: #d8d8d8;
+  --success: #0b7a5a; --warning: #b45309; --error: #b91c1c; --on-accent: #ffffff;
+  --select: #cfe8f7; --shadow: 0 0.5rem 2rem rgba(0,0,0,.18); --tint: 10%;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #1b1b1b; --card: #212121; --line: #3c3c3c; --text: #c8c8c8; --strong: #ffffff;
+  --muted: #a0a0a0; --field: #0c0c0c; --button: #333333; --button-hover: #414141;
+  --success: #48d3a8; --warning: #ffb568; --error: #ff7b72; --on-accent: #06241b;
+  --select: #005a80; --shadow: 0 0.5rem 2rem rgba(0,0,0,.6); --tint: 16%;
+} }
+:root[data-theme="dark"] {
+  --bg: #1b1b1b; --card: #212121; --line: #3c3c3c; --text: #c8c8c8; --strong: #ffffff;
+  --muted: #a0a0a0; --field: #0c0c0c; --button: #333333; --button-hover: #414141;
+  --success: #48d3a8; --warning: #ffb568; --error: #ff7b72; --on-accent: #06241b;
+  --select: #005a80; --shadow: 0 0.5rem 2rem rgba(0,0,0,.6); --tint: 16%;
+}
+* { box-sizing: border-box; }
+html { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 1rem/1.4 Inter, "Segoe UI", system-ui, -apple-system, "Noto Sans", "Noto Sans Arabic",
+    "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans SC", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+.mono { font-family: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace; font-size: .93em; }
+.small { font-size: .86rem; }
+.muted { color: var(--muted); }
+.strong { color: var(--strong); font-weight: 600; }
+h1, h2, h3 { margin: 0; color: var(--strong); font-weight: 600; }
+h1 { font-size: 1.4rem; } h2 { font-size: 1.15rem; } h3 { font-size: 1rem; }
+[hidden] { display: none !important; }
+
+header {
+  position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line);
+  padding: .6rem max(.8rem, env(safe-area-inset-right)) .6rem max(.8rem, env(safe-area-inset-left));
+}
+.bar { display: flex; align-items: center; gap: .6rem; max-width: 76rem; margin: 0 auto; }
+.bar select { flex: 0 1 auto; min-width: 0; max-width: 46vw; }
+.bar .grow { flex: 1 1 auto; }
+.brand { display: flex; align-items: baseline; gap: .5rem; min-width: 0; white-space: nowrap; }
+.brand svg { align-self: center; width: 1.7rem; height: 1.7rem; flex: none; }
+main {
+  max-width: 76rem; margin: 0 auto; display: grid; gap: 1rem;
+  padding: 1rem max(.8rem, env(safe-area-inset-right)) 2rem max(.8rem, env(safe-area-inset-left));
+}
+.card { background: var(--card); border: 1px solid var(--line); border-radius: .45rem; padding: 1.1rem; min-width: 0; }
+.row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.row > .grow { flex: 1 1 auto; min-width: 0; }
+.stack { display: grid; gap: .55rem; }
+.end { margin-inline-start: auto; }
+
+button, select, input { font: inherit; color: inherit; }
+button, .btn {
+  background: var(--button); border: 1px solid transparent; border-radius: .3rem; min-height: 2.1rem;
+  padding: .3rem .85rem; cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap;
+  text-decoration: none; color: var(--strong);
+}
+button:hover:not(:disabled), .btn:hover { background: var(--button-hover); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--success); color: var(--on-accent); font-weight: 600; min-height: 2.5rem; padding-inline: 1.1rem; }
+button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--success); }
+button.accent { background: var(--success); color: var(--on-accent); }
+button.accent:hover:not(:disabled) { filter: brightness(1.08); background: var(--success); }
+button.danger { background: var(--error); color: var(--on-accent); }
+button.danger:hover:not(:disabled) { filter: brightness(1.08); background: var(--error); }
+button.icon { padding: 0; width: 2.1rem; justify-content: center; flex: none; }
+button.chip { background: transparent; }
+button.chip[aria-pressed="true"] { background: var(--select); color: var(--strong); }
+button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--success); text-decoration: underline; }
+button.plain { background: none; border: 0; padding: .2rem 0; min-height: 0; color: var(--text); }
+svg.i { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+:focus-visible { outline: 2px solid var(--success); outline-offset: 2px; }
+input[type="text"], input[type="search"], input[type="password"], select {
+  background: var(--field); border: 1px solid var(--line); border-radius: .3rem; min-height: 2.1rem;
+  padding: .25rem .6rem; min-width: 0; max-width: 100%;
+}
+input[type="text"], input[type="search"] { width: 16rem; }
+label.check { display: flex; gap: .5rem; align-items: flex-start; cursor: pointer; }
+label.check input { margin-top: .25em; width: 1.05rem; height: 1.05rem; flex: none; accent-color: var(--success); }
+@media (pointer: coarse) {
+  button, .btn, select, input[type="text"], input[type="search"] { min-height: 2.75rem; }
+  button.icon { width: 2.75rem; }
+}
+
+.state { display: flex; align-items: center; gap: .55rem; font-size: 1.3rem; color: var(--strong); }
+.dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.on { background: var(--success); } .dot.bad { background: var(--error); }
+.field { display: grid; grid-template-columns: minmax(9rem, 14rem) 1fr; gap: .2rem .9rem; align-items: start; }
+.field > label { padding-top: .4rem; }
+.field .help { grid-column: 2; }
+.ok { color: var(--success); } .warn { color: var(--warning); } .err { color: var(--error); }
+details > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: .35rem; width: fit-content; padding: .2rem 0; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary svg { transition: none; }
+details[open] > summary svg { transform: rotate(90deg); }
+[dir="rtl"] details:not([open]) > summary svg { transform: scaleX(-1); }
+details > .inside { padding-inline-start: 1.4rem; margin-top: .5rem; display: grid; gap: .6rem; }
+
+.banner { display: flex; gap: .6rem; align-items: flex-start; border-radius: .35rem; padding: .6rem .8rem;
+  background: color-mix(in srgb, var(--error) var(--tint), var(--card)); }
+.banner.info { background: color-mix(in srgb, var(--muted) var(--tint), var(--card)); }
+.banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* A table on a wide screen, one small card per row on a narrow one. */
+.table { display: grid; }
+/* Every row borrows the table's columns, so they line up whatever each row holds. */
+.table { column-gap: .8rem; }
+.tr { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: .2rem; padding: .35rem .5rem; border-radius: .25rem; min-width: 0; }
+.tr:nth-child(even) { background: color-mix(in srgb, var(--muted) 7%, transparent); }
+.tr.head { color: var(--strong); font-weight: 600; background: none; position: sticky; top: 0; }
+.tr > * { min-width: 0; overflow-wrap: anywhere; }
+.num { text-align: end; }
+.zero { color: var(--muted); }
+.table.devices { grid-template-columns: minmax(9rem, 1fr) auto repeat(4, minmax(3.6rem, auto)) auto; }
+.devices .actions { display: flex; gap: .4rem; justify-content: flex-end; flex-wrap: wrap; }
+.badge { display: inline-block; font-size: .82rem; color: var(--muted); border: 1px solid var(--line); border-radius: .25rem; padding: 0 .4rem; }
+.special { font-style: italic; color: var(--muted); }
+.traffic .table { grid-template-columns: auto auto auto minmax(8rem, 1fr) auto auto auto; }
+.traffic .actions { display: flex; gap: .35rem; justify-content: flex-end; }
+.result { display: inline-flex; gap: .35rem; align-items: center; }
+.result.refused { color: var(--warning); } .result.success { color: var(--success); }
+.result.banned, .result.error { color: var(--error); } .result.neutral { color: var(--muted); }
+@media (max-width: 52rem) {
+  .tr.head { display: none; }
+  .table.devices, .traffic .table { grid-template-columns: 1fr; column-gap: 0; }
+  .tr { column-gap: .8rem; }
+  .devices .tr { grid-template-columns: repeat(4, 1fr); padding: .7rem .6rem; }
+  .devices .tr > .who { grid-column: 1 / 4; }
+  .devices .tr > .origin { grid-column: 4; text-align: end; }
+  .devices .tr > .actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .devices .num { text-align: start; }
+  .num[data-label]::before { content: attr(data-label); display: block; font: .78rem/1.3 Inter, "Segoe UI", system-ui, sans-serif; color: var(--muted); }
+  .card > .row > h2.grow { flex-basis: 100%; }
+  .traffic .tr { grid-template-columns: 1fr auto; padding: .6rem; }
+  .traffic .tr > .domain { grid-column: 1 / -1; grid-row: 1; font-weight: 600; color: var(--strong); }
+  .traffic .tr > .res { grid-column: 1; grid-row: 2; }
+  .traffic .tr > .actions { grid-column: 2; grid-row: 2 / 4; align-self: center; }
+  .traffic .tr > .time { grid-column: 1; grid-row: 3; }
+  .traffic .tr > .client, .traffic .tr > .service, .traffic .tr > .kind { display: none; }
+  .field { grid-template-columns: 1fr; }
+  .field .help { grid-column: 1; }
+  .field > label { padding-top: 0; }
+  input[type="text"], input[type="search"] { width: 100%; }
+}
+.empty { max-width: 32rem; margin: .5rem auto; display: grid; gap: .45rem; }
+.empty .btn, .empty button { justify-self: start; }
+
+dialog {
+  border: 1px solid var(--line); border-radius: .5rem; background: var(--card); color: var(--text);
+  padding: 1.1rem; width: min(32rem, calc(100vw - 1.6rem)); max-height: calc(100dvh - 1.6rem);
+  box-shadow: var(--shadow); overflow: auto;
+}
+dialog.wide { width: min(74rem, calc(100vw - 1.6rem)); height: min(48rem, calc(100dvh - 1.6rem)); }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+dialog > form, dialog > .body { display: grid; gap: .7rem; }
+dialog.wide > .body { height: 100%; grid-template-rows: auto auto auto 1fr auto; }
+.scroll { overflow: auto; min-height: 4rem; }
+.list { display: grid; gap: .15rem; max-height: 14rem; overflow: auto; }
+.list > div { display: flex; align-items: center; gap: .6rem; padding: .15rem 0; }
+.list > div > .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.buttons { display: flex; gap: .5rem; justify-content: flex-end; flex-wrap: wrap; margin-top: .3rem; }
+@media (max-width: 40rem) {
+  dialog, dialog.wide { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; margin: 0; }
+  .buttons > button { flex: 1 1 auto; justify-content: center; }
+}
+.menu { position: relative; }
+.menu > div {
+  position: absolute; inset-inline-end: 0; top: calc(100% + .25rem); z-index: 6; min-width: 13rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: .4rem; box-shadow: var(--shadow);
+  padding: .3rem; display: grid;
+}
+.menu > div > button { background: none; justify-content: flex-start; white-space: normal; text-align: start; }
+.menu > div > button:hover { background: var(--button); }
+.menu > div > .title { padding: .3rem .85rem; color: var(--muted); font-size: .86rem; }
+
+#console { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); z-index: 4; }
+#console > div { max-width: 76rem; margin: 0 auto; padding: .6rem .8rem; display: grid; gap: .4rem; }
+#console pre { margin: 0; max-height: 11rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#toast {
+  position: fixed; inset-inline: 0; bottom: 1rem; display: flex; justify-content: center; pointer-events: none; z-index: 20;
+}
+#toast > div { background: var(--card); border: 1px solid var(--line); border-radius: .4rem; padding: .5rem .9rem; box-shadow: var(--shadow); max-width: calc(100vw - 2rem); }
+/* A short window (a 480p screen, a phone on its side): less air. */
+@media (max-height: 34rem) {
+  header { padding-block: .3rem; } main { gap: .6rem; padding-top: .6rem; }
+  .card { padding: .7rem; } .stack { gap: .35rem; } #console pre { max-height: 6rem; }
+}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="60" height="60" x="2" y="2" rx="10" fill="#0E2A22"/><g fill="none" stroke="#48D3A8" stroke-width="5" stroke-linecap="round"><path d="M32 27 22 54M32 27l10 27M17 16a17 17 0 0 0 0 23M47 16a17 17 0 0 1 0 23"/></g><circle cx="32" cy="27" r="5.5" fill="#48D3A8"/></svg>
+    <h1>NX2 Station</h1><span class="small muted" id="version"></span>
+  </div>
+  <span class="grow"></span>
+  <select id="language" aria-label="Language"></select>
+  <button class="icon" id="open-settings"></button>
+</div></header>
+<main>
+  <div id="alerts" class="stack" hidden></div>
+  <section class="card stack" id="services"></section>
+  <section class="card stack" id="devices"></section>
+</main>
+<div id="console" hidden></div>
+<div id="toast" hidden><div></div></div>
+<div id="dialogs"></div>
+<script>
+"use strict";
+const LANGUAGES = [["en","English"],["fr","Français"],["es","Español"],["de","Deutsch"],["it","Italiano"],["pt","Português"],["id","Bahasa Indonesia"],["zh","中文"],["hi","हिन्दी"],["bn","বাংলা"],["ar","العربية"],["ur","اردو"]];
+const RTL = ["ar", "ur"];
+const REPO = "https://github.com/TeslaFr/Nx2Station";
+const ICONS = {
+  gear: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.4"/><circle cx="8" cy="17" r="2.4"/>',
+  dots: '<circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/>',
+  cross: '<path d="M6 6l12 12M18 6 6 18"/>',
+  check: '<path d="M5 12.5 10 17 19 7"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
+  play: '<path d="M7 5v14l12-7z" fill="currentColor" stroke="none"/>',
+  eye: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/>',
+  eyeOff: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/><path d="M4 20 20 4"/>',
+  slash: '<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5 17.5 6.5"/>',
+  warn: '<path d="M12 4 21 19H3z"/><path d="M12 10v4M12 16.6v.4"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+};
+const icon = name => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "i"); s.setAttribute("aria-hidden", "true"); s.innerHTML = ICONS[name]; return s; };
+
+/* Build an element: attributes, then children (strings become text). */
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === false || value == null) continue;
+    if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else if (key === "class") el.className = value;
+    else if (key === "value") el.value = value;
+    else if (key === "checked" || key === "disabled" || key === "open" || key === "selected" || key === "hidden") el[key] = !!value;
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat(Infinity)) if (child != null && child !== false) el.append(child);
+  return el;
+}
+
+let S = null;                 // the state the server last sent
+let dict = {}, english = {};  // the page's language, and the fallback
+let code = "en";              // the language in use
+let offline = false;
+const ui = { advanced: false, otherIp: false, menu: null, dialog: null, traffic: null, consoleClosed: false, errors: {} };
+
+const t = key => dict[key] || english[key] || key.split("|").pop();
+const browserLanguage = () => {
+  for (const tag of navigator.languages || [navigator.language || "en"]) {
+    const short = tag.toLowerCase().split("-")[0];
+    const known = LANGUAGES.find(([c]) => c === short || (short === "in" && c === "id"));
+    if (known) return known[0];
+  }
+  return "en";
+};
+async function loadLanguage(next) {
+  if (!Object.keys(english).length) english = await (await fetch("lang/en.json")).json();
+  dict = next === "en" ? english : await (await fetch(`lang/${next}.json`)).json();
+  code = next;
+  document.documentElement.lang = code;
+  document.documentElement.dir = RTL.includes(code) ? "rtl" : "ltr";
+}
+async function api(action, body) {
+  try {
+    const response = await fetch(`api/${action}?lang=${code}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    const answer = await response.json();
+    await refresh();
+    return answer.error || null;
+  } catch (_) { return t("Connection to NX2 Station lost. Retrying…"); }
+}
+let toastTimer = 0;
+function toast(text) {
+  const box = document.getElementById("toast");
+  box.firstElementChild.textContent = text; box.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { box.hidden = true; }, 3500);
+}
+/* Run an action; say its refusal, or the confirmation given. */
+async function act(action, body, done) {
+  const error = await api(action, body);
+  if (error) toast(error); else if (done) toast(done);
+  return !error;
+}
+const copy = (text, done) => navigator.clipboard?.writeText(text).then(() => toast(done), () => {});
+
+async function refresh() {
+  try {
+    const next = await (await fetch(`api/state?lang=${code}`)).json();
+    offline = false;
+    const wanted = next.language || browserLanguage();
+    if (wanted !== code) { await loadLanguage(wanted); S = next; return refresh(); }
+    S = next; render();
+  } catch (_) { offline = true; renderAlerts(); }
+}
+
+/* ---- rendering: each region is rebuilt when what it shows changed,
+   and never while the user is typing in it. ---- */
+const shown = {};
+function region(id, key, build) {
+  const el = document.getElementById(id);
+  const signature = JSON.stringify(key);
+  if (shown[id] === signature) return;
+  if (el.contains(document.activeElement) && ["INPUT", "SELECT"].includes(document.activeElement.tagName) && shown[id] !== undefined) return;
+  shown[id] = signature;
+  el.replaceChildren(...[build()].flat(Infinity).filter(Boolean));
+}
+function render() {
+  if (!S) return;
+  document.documentElement.dataset.theme = S.theme === "system" ? "" : S.theme;
+  if (S.theme === "system") delete document.documentElement.dataset.theme;
+  document.getElementById("version").textContent = S.version;
+  renderHeader(); renderAlerts(); renderServices(); renderDevices(); renderConsole(); renderDialog();
+}
+function renderHeader() {
+  region("language", [code, S.language], () => [
+    ...LANGUAGES.map(([value, name]) => h("option", { value, selected: S.language === value }, name)),
+    h("option", { value: "", selected: !S.language }, `${LANGUAGES.find(([c]) => c === code)[1]} (${t("system")})`),
+  ]);
+  const gear = document.getElementById("open-settings");
+  gear.title = t("Settings"); gear.setAttribute("aria-label", t("Settings"));
+  if (!gear.firstChild) gear.append(icon("gear"));
+}
+function renderAlerts() {
+  const el = document.getElementById("alerts");
+  const items = [];
+  if (offline) items.push(h("div", { class: "banner", role: "alert" }, icon("warn"), h("span", {}, t("Connection to NX2 Station lost. Retrying…"))));
+  if (S && S.error) items.push(h("div", { class: "banner", role: "alert" }, icon("warn"), h("span", {}, S.error),
+    h("button", { class: "icon", title: t("Dismiss"), "aria-label": t("Dismiss"), onclick: () => act("dismiss_error") }, icon("cross"))));
+  el.hidden = !items.length; el.replaceChildren(...items);
+}
+function renderServices() {
+  const local = S.locals.find(l => l.ip === S.answer);
+  const best = S.locals[0];
+  const custom = ui.otherIp || !local;
+  const changed = S.listen !== "0.0.0.0" || S.upstream !== "";
+  region("services", [code, S.running, S.failed, S.listen, S.answer, S.upstream, S.locals, S.listening, S.connections, ui.advanced, ui.otherIp, ui.errors], () => {
+    const detail = [`DNS ${S.dns_port} (UDP/TCP) · HTTP ${S.http_port}`];
+    if (S.running) detail.push(`${t("listening on")} ${S.listening}`, `${S.connections} ${t("connection(s)")}`);
+    const setAnswer = value => act("set_config", { answer: value, listen: S.listen }, t("Settings saved")).then(ok => { if (ok) ui.otherIp = false; });
+    return [
+      h("h2", {}, t("Services")),
+      h("div", { class: "row" },
+        h("div", { class: "state" }, h("span", { class: "dot" + (S.running ? " on" : S.failed ? " bad" : "") }),
+          S.running ? t("Running") : S.failed ? t("Error") : t("Stopped")),
+        S.running
+          ? h("button", { class: "end", style: "min-height:2.5rem", onclick: () => act("stop") }, t("Stop"))
+          : h("button", { class: "primary end", onclick: () => act("start") }, icon("play"), t("Start DNS + HTTP"))),
+      h("div", { class: "small muted" }, detail.join(" · ")),
+      h("div", { class: "field" },
+        h("label", { for: "answer" }, t("This PC's IP")),
+        h("div", { class: "row" },
+          S.locals.length && !S.answer_pinned ? h("select", { id: "answer", disabled: S.running, onchange: e => {
+              if (e.target.value === "") { ui.otherIp = true; shown.services = undefined; render(); } else setAnswer(e.target.value);
+            } },
+            S.locals.map(l => h("option", { value: l.ip, selected: !custom && l.ip === S.answer }, `${l.ip} — ${l.name}`)),
+            h("option", { value: "", selected: custom }, custom && !ui.otherIp ? S.answer : t("Other…"))) : null,
+          custom || !S.locals.length ? h("input", { type: "text", id: S.locals.length && !S.answer_pinned ? "answer-free" : "answer", class: "mono", inputmode: "decimal", value: S.answer, disabled: S.running,
+            onchange: e => setAnswer(e.target.value.trim()) }) : null,
+          local ? h("span", { class: "small ok row", style: "gap:.3rem" }, icon("check"), `${t("interface")} « ${local.name} »`) : null),
+        h("div", { class: "help small muted" }, t("Enter it as the primary DNS on the console")),
+        !local && S.locals.length && !S.answer_pinned ? h("div", { class: "help small warn row" }, t("This address belongs to no interface of this PC."),
+          h("button", { disabled: S.running, onclick: () => setAnswer(best.ip) }, `${t("Use")} ${best.ip}`)) : null),
+      S.running ? h("div", { class: "small muted" }, t("Stop the services to change these settings.")) : null,
+      h("details", { open: ui.advanced, ontoggle: e => { ui.advanced = e.target.open; } },
+        h("summary", {}, icon("chevron"), t("Advanced network options"), changed && !ui.advanced ? h("span", { class: "muted" }, ` · ${t("changed")}`) : null),
+        h("div", { class: "inside" },
+          h("div", { class: "field" },
+            h("label", { for: "listen" }, t("Listen on")),
+            h("input", { type: "text", id: "listen", class: "mono", value: S.listen, placeholder: "0.0.0.0", disabled: S.running,
+              onchange: e => act("set_config", { answer: S.answer, listen: e.target.value.trim() }, t("Settings saved")) }),
+            h("div", { class: "help small muted" }, t("All interfaces (0.0.0.0)"))),
+          h("div", { class: "field" },
+            h("label", { for: "upstream" }, t("DNS for allowed domains")),
+            h("input", { type: "text", id: "upstream", class: "mono", value: S.upstream, placeholder: t("Automatic (the PC's DNS)"),
+              onchange: e => act("set_upstream", { value: e.target.value.trim() }, t("Settings saved")) }),
+            h("div", { class: "help small muted" }, t("IP address, ip:port or [address]:port for IPv6; empty = automatic"))))),
+      h("div", { class: "row" },
+        h("span", { class: "small muted" }, t("On the console:")),
+        h("span", { class: "mono" }, `${t("Primary DNS")} ${S.answer} · ${t("secondary")} 0.0.0.0`),
+        h("button", { onclick: () => copy(S.answer, t("Address copied.")) }, t("Copy"))),
+    ];
+  });
+}
+function menu(id, label, items) {
+  const open = ui.menu === id;
+  return h("span", { class: "menu" },
+    h("button", { class: typeof label === "string" ? "" : "icon", "aria-haspopup": "menu", "aria-expanded": open, title: typeof label === "string" ? null : t("Actions"), "aria-label": typeof label === "string" ? null : t("Actions"),
+      onclick: e => { e.stopPropagation(); ui.menu = open ? null : id; rerender(); } }, label),
+    open ? h("div", { role: "menu" }, items) : null);
+}
+const item = (label, run) => h("button", { role: "menuitem", onclick: () => { ui.menu = null; run(); rerender(); } }, label);
+function rerender() { for (const key of Object.keys(shown)) shown[key] = undefined; render(); }
+document.addEventListener("click", () => { if (ui.menu) { ui.menu = null; rerender(); } });
+
+function renderDevices() {
+  const count = S.devices.filter(d => d.ip).length;
+  const num = (value, label, loud) => h("div", { class: "num mono" + (value === 0 ? " zero" : loud ? " warn" : ""), "data-label": label }, String(value));
+  region("devices", [code, S.devices, S.rules.length, S.scripts, S.running, S.answer, S.run.active, ui.menu], () => [
+    h("div", { class: "row" },
+      h("h2", { class: "grow" }, `${t("Devices")} · ${count}`),
+      h("button", { onclick: () => openDialog("addDevice") }, t("+ Add")),
+      h("button", { onclick: () => openDialog("rules") }, S.rules.length ? `${t("DNS rules")} · ${S.rules.length}` : t("DNS rules")),
+      menu("card", icon("dots"), [
+        item(t("Reset counters"), () => openDialog("reset")),
+        item(t("Hidden domains…"), () => openDialog("hidden")),
+      ])),
+    !S.devices.length ? h("div", { class: "empty" },
+      h("div", { class: "strong" }, t("No device yet.")),
+      S.running ? h("div", { class: "ok row", style: "gap:.3rem" }, icon("check"), t("DNS + HTTP running.")) : h("div", { class: "muted" }, t("1. Start DNS + HTTP.")),
+      h("div", { class: "muted" }, t("2. On the console, set the primary DNS to"), " ", h("span", { class: "mono" }, S.answer), RTL.includes(code) ? "" : "."),
+      h("div", { class: "muted" }, t("3. Run the connection test: the console will show up here.")),
+      h("a", { class: "btn", href: `${REPO}/src/branch/master/${code === "fr" ? "README-FR.md" : "README.md"}`, target: "_blank", rel: "noopener" }, t("Configuration guide")))
+    : [
+      h("div", { class: "table devices" },
+        h("div", { class: "tr head" }, h("div", {}, t("Device")), h("div", {}, t("Origin")),
+          h("div", { class: "num" }, t("Refused")), h("div", { class: "num" }, t("Success")), h("div", { class: "num" }, "HTTP"), h("div", { class: "num" }, t("Others")), h("div", {})),
+        S.devices.map(d => {
+          const label = d.ip || (d.id === "server" ? t("server") : t("other devices"));
+          return h("div", { class: "tr", ondblclick: () => openTraffic(d) },
+            h("div", { class: "who", title: d.ip ? (d.mac ? `${t("MAC:")} ${d.mac}` : t("Unknown MAC address")) : null },
+              d.ip ? (d.name ? [h("div", { class: "strong" }, d.name), h("div", { class: "mono small muted" }, d.ip)] : h("div", { class: "mono" }, d.ip))
+                   : h("div", { class: "special" }, label)),
+            h("div", { class: "origin" }, d.ip ? h("span", { class: "badge" }, d.added ? t("Added") : t("Detected")) : null),
+            num(d.refused, t("Refused"), true), num(d.success, t("Success")), num(d.http, "HTTP"), num(d.other, t("Others")),
+            h("div", { class: "actions" },
+              h("button", { onclick: () => openTraffic(d) }, t("Traffic")),
+              d.ip && S.scripts.length ? menu("scripts-" + d.id, t("Scripts"), S.scripts.flatMap(s => [
+                h("div", { class: "title" }, s.name),
+                h("button", { role: "menuitem", disabled: S.run.active, onclick: () => { ui.menu = null; runScript(s, d.ip, false); } }, t("Run")),
+                h("button", { role: "menuitem", disabled: S.run.active, onclick: () => { ui.menu = null; runScript(s, d.ip, true); } }, t("Update and run")),
+              ])) : null,
+              d.ip ? menu("row-" + d.id, icon("dots"), [
+                item(t("Rename"), () => openDialog("rename", d)),
+                item(t("Copy IP"), () => copy(d.ip, t("IP address copied."))),
+                d.mac ? item(t("Copy MAC"), () => copy(d.mac, t("MAC address copied."))) : null,
+                d.added ? item(t("Remove"), () => act("remove_device", { ip: d.ip })) : null,
+              ]) : null));
+        })),
+      h("div", { class: "small muted" }, t("Counters and history are kept in memory for this session.")),
+    ],
+  ]);
+}
+function runScript(script, ip, update) {
+  if (script.confirmed) { ui.consoleClosed = false; act("run_script", { id: script.id, ip, update }); rerender(); }
+  else openDialog("runConfirm", { script, ip, update });
+}
+function renderConsole() {
+  const el = document.getElementById("console");
+  const visible = (S.run.status !== "idle" || S.console.length) && !ui.consoleClosed;
+  el.hidden = !visible;
+  if (!visible) { shown.console = undefined; return; }
+  const detail = { running: S.run.detail, done: `${t("Finished, exit")} ${S.run.detail}`, stopped: t("Run stopped"), failed: S.run.detail, idle: "" }[S.run.status];
+  const before = el.querySelector("pre");
+  const pinned = !before || before.scrollTop + before.clientHeight >= before.scrollHeight - 8;
+  region("console", [code, S.run, S.console.length], () => h("div", {},
+    h("div", { class: "row" }, h("h2", {}, t("Console")), h("span", { class: "grow" }, detail),
+      h("button", { onclick: () => { ui.consoleClosed = true; act("clear_console"); } }, t("Close")),
+      h("button", { disabled: !S.run.active, onclick: () => act("stop_script") }, t("Stop"))),
+    h("pre", { class: "mono" }, S.console.map(line => h("div", { class: line.stream === "err" ? "err" : line.stream === "status" ? "muted" : "" }, line.text)))));
+  const after = el.querySelector("pre");
+  if (after && pinned) after.scrollTop = after.scrollHeight;
+}
+
+/* ---- dialogs ---- */
+function openDialog(name, context) { ui.dialog = { name, context, error: null }; shown.dialogs = undefined; renderDialog(); }
+function closeDialog() { ui.dialog = null; ui.traffic = null; shown.dialogs = undefined; renderDialog(); }
+const buttons = (...list) => h("div", { class: "buttons" }, list);
+const cancel = () => h("button", { type: "button", onclick: closeDialog }, t("Cancel"));
+const closing = () => buttons(h("button", { type: "button", onclick: closeDialog }, t("Close")));
+const failure = () => ui.dialog.error ? h("div", { class: "small err", role: "alert" }, ui.dialog.error) : null;
+async function submit(action, body, done, keepOpen) {
+  const error = await api(action, body);
+  if (!ui.dialog) return;
+  ui.dialog.error = error;
+  if (!error) { if (done) toast(done); if (!keepOpen) return closeDialog(); }
+  shown.dialogs = undefined; renderDialog();
+}
+const ruleRow = (rule, tools) => h("div", {}, h("span", { class: "mono grow" }, rule.pattern,
+  rule.subdomains ? h("span", { class: "small muted", style: "font-family:inherit" }, ` ${t("• subdomains included")}`) : null), tools);
+const DIALOGS = {
+  addDevice: () => h("form", { onsubmit: e => { e.preventDefault(); submit("add_device", { ip: e.target.ip.value, name: e.target.name.value }, t("Device added.")); } },
+    h("h2", {}, t("Add a device")),
+    h("div", { class: "field" }, h("label", { for: "f-ip" }, t("IPv4 address")), h("input", { type: "text", id: "f-ip", name: "ip", class: "mono", inputmode: "decimal", placeholder: "192.168.1.60", autofocus: true, required: true })),
+    h("div", { class: "field" }, h("label", { for: "f-name" }, t("Name (optional)")), h("input", { type: "text", id: "f-name", name: "name", maxlength: 40 })),
+    failure(), buttons(cancel(), h("button", { class: "accent" }, t("Add")))),
+  rename: d => h("form", { onsubmit: e => { e.preventDefault(); submit("name_device", { ip: d.ip, name: e.target.name.value }); } },
+    h("h2", {}, `${t("Name of")} ${d.ip}`),
+    h("input", { type: "text", name: "name", "aria-label": t("Name"), value: d.name || "", maxlength: 40, autofocus: true, style: "width:100%" }),
+    failure(), buttons(cancel(), h("button", { class: "accent" }, t("Save")))),
+  reset: () => h("div", { class: "body" },
+    h("h2", {}, t("Reset the counters?")), h("div", {}, t("This session's counters and history will be erased.")),
+    buttons(cancel(), h("button", { class: "danger", onclick: () => submit("reset_counters", {}, t("Counters reset.")) }, t("Reset")))),
+  runConfirm: c => h("div", { class: "body" },
+    h("h2", {}, t("Run third-party code?")),
+    h("div", {}, t("This script will download and run third-party code on this computer, with your privileges. Source:")),
+    h("div", { class: "mono", style: "overflow-wrap:anywhere" }, c.script.url),
+    failure(), buttons(cancel(), h("button", { class: "accent", onclick: () => { ui.consoleClosed = false; submit("run_script", { id: c.script.id, ip: c.ip, update: c.update, confirmed: true }); } }, t("Run")))),
+  allow: domain => h("form", { onsubmit: e => { e.preventDefault(); submit("add_rule", { pattern: e.target.pattern.value, subdomains: e.target.subdomains.checked }, t("Rule added.")); } },
+    h("h2", {}, t("Allow a domain")),
+    h("input", { type: "text", name: "pattern", class: "mono", value: domain, autofocus: true, style: "width:100%", "aria-label": t("Allow a domain") }),
+    h("label", { class: "check" }, h("input", { type: "checkbox", name: "subdomains" }), t("Include all subdomains")),
+    failure(), buttons(cancel(), h("button", { class: "accent" }, t("Save")))),
+  rules: () => h("div", { class: "body" },
+    h("h2", {}, t("DNS rules")),
+    h("h3", {}, `${t("Domains relayed to the PC's DNS")} (${S.rules.length})`),
+    S.rules.length ? h("div", { class: "list" }, S.rules.map(rule => ruleRow(rule,
+      h("button", { class: "icon", title: t("Remove"), "aria-label": t("Remove"), onclick: () => submit("remove_rule", rule, t("Rule removed."), true) }, icon("cross")))))
+      : h("div", { class: "muted" }, t("No rule: no domain is relayed to the PC's DNS.")),
+    h("h3", {}, t("Add a rule")),
+    h("form", { class: "stack", onsubmit: e => { e.preventDefault(); submit("add_rule", { pattern: e.target.pattern.value, subdomains: e.target.subdomains.checked }, t("Rule added."), true); } },
+      h("div", { class: "row" }, h("input", { type: "text", name: "pattern", class: "mono grow", placeholder: t("example.com or *.example.com"), "aria-label": t("Add a rule"), autofocus: true }), h("button", {}, t("Add"))),
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "subdomains" }), t("Include all subdomains"))),
+    failure(),
+    h("details", { ontoggle: e => { if (e.target.open) searchBanned(""); } },
+      h("summary", {}, icon("chevron"), `${t("90DNS block list")} · ${S.banned_count} ${t("domains")}` +
+        (S.banned_updated ? ` · ${t("updated on")} ${new Date(S.banned_updated).toLocaleDateString(code)}` : "")),
+      h("div", { class: "inside" },
+        h("input", { type: "search", placeholder: t("Search"), "aria-label": t("Search"), oninput: e => searchBanned(e.target.value) }),
+        h("div", { class: "small muted" }, t("(read-only)")), h("div", { class: "list mono", id: "banned-list" }))),
+    closing()),
+  hidden: () => {
+    const editing = ui.dialog.context;
+    return h("div", { class: "body" },
+      h("h2", {}, t("Hidden domains")),
+      h("div", { class: "small muted" }, t("Their lines no longer show in the traffic windows. DNS answers and counters do not change.")),
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: S.hide_banned, onchange: e => submit("set_hide_banned", { value: e.target.checked }, null, true) }), t("Hide the domains of the 90DNS block list")),
+      h("h3", {}, `${t("Domains hidden by hand")} (${S.hidden.length})`),
+      S.hidden.length ? h("div", { class: "list" }, S.hidden.map(rule => ruleRow(rule, [
+        h("button", { onclick: () => { ui.dialog.context = rule; ui.dialog.error = null; shown.dialogs = undefined; renderDialog(); } }, t("Edit")),
+        h("button", { class: "icon", title: t("Show again"), "aria-label": t("Show again"), onclick: () => { ui.dialog.context = null; submit("unhide_domain", rule, null, true); } }, icon("cross"))])))
+        : h("div", { class: "muted" }, t("None yet: the eye of a traffic line adds one.")),
+      h("h3", {}, editing ? t("Edit the domain") : t("Hide a domain")),
+      h("form", { class: "stack", onsubmit: e => { e.preventDefault();
+          const body = { pattern: e.target.pattern.value, subdomains: e.target.subdomains.checked }; if (editing) body.replaces = editing;
+          api("hide_domain", body).then(error => { if (!ui.dialog) return; ui.dialog.error = error; if (!error) ui.dialog.context = null; shown.dialogs = undefined; renderDialog(); }); } },
+        h("div", { class: "row" },
+          h("input", { type: "text", name: "pattern", class: "mono grow", value: editing ? editing.pattern : "", placeholder: t("example.com or *.example.com"), "aria-label": t("Hide a domain"), autofocus: true }),
+          h("button", {}, editing ? t("Save") : t("Hide")),
+          editing ? h("button", { type: "button", onclick: () => { ui.dialog.context = null; shown.dialogs = undefined; renderDialog(); } }, t("Cancel")) : null),
+        h("label", { class: "check" }, h("input", { type: "checkbox", name: "subdomains", checked: editing && editing.subdomains }), t("Include all subdomains"))),
+      failure(), closing());
+  },
+  settings: () => h("div", { class: "body" },
+    h("h2", {}, t("Settings")),
+    h("h3", {}, t("Appearance")),
+    h("div", { class: "field" }, h("label", { for: "s-theme" }, t("Theme")),
+      h("div", { class: "row", role: "group" }, [["system", t("System")], ["light", t("Light")], ["dark", t("Dark")]].map(([value, label]) =>
+        h("button", { class: "chip", "aria-pressed": String(S.theme === value), onclick: () => submit("set_settings", { theme: value }, null, true) }, label)))),
+    h("h3", {}, t("Scripts")),
+    h("label", { class: "check" }, h("input", { type: "checkbox", checked: S.force_standalone, onchange: e => submit("set_settings", { force_standalone: e.target.checked }, null, true) }),
+      t("Always download dedicated runtimes (ignore installed Node.js / Python)")),
+    h("h3", {}, t("About")),
+    h("div", {}, `NX2 Station ${S.version} · ${t("MIT license")}`),
+    h("div", { class: "row" },
+      h("a", { href: `${REPO}/src/branch/master/${code === "fr" ? "README-FR.md" : "README.md"}`, target: "_blank", rel: "noopener", class: "ok" }, t("Configuration guide")),
+      h("a", { href: `${REPO}/src/branch/master/THIRD_PARTY_NOTICES.md`, target: "_blank", rel: "noopener", class: "ok" }, t("Third-party notices"))),
+    closing()),
+  traffic: () => trafficDialog(),
+};
+async function searchBanned(needle) {
+  const names = await (await fetch(`api/banned?q=${encodeURIComponent(needle)}`)).json();
+  const list = document.getElementById("banned-list");
+  if (list) list.replaceChildren(...names.map(name => h("div", {}, name)));
+}
+function renderDialog() {
+  const host = document.getElementById("dialogs");
+  if (!ui.dialog) { if (host.firstChild) host.replaceChildren(); shown.dialogs = undefined; return; }
+  const key = [code, ui.dialog.name, ui.dialog.context, ui.dialog.error, S.rules, S.hidden, S.hide_banned, S.theme, S.force_standalone, S.banned_count,
+    ui.traffic && [ui.traffic.quick, ui.traffic.text, ui.traffic.showHidden, ui.traffic.entries]];
+  const signature = JSON.stringify(key);
+  if (shown.dialogs === signature) return;
+  const current = host.firstChild;
+  const typing = current && current.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.type !== "checkbox";
+  // While a field is being typed in, only the traffic list is refreshed.
+  if (typing && shown.dialogs !== undefined) {
+    if (ui.dialog.name === "traffic") { const list = current.querySelector("#traffic-body"); if (list) list.replaceChildren(...trafficBody()); shown.dialogs = signature; }
+    return;
+  }
+  shown.dialogs = signature;
+  const content = DIALOGS[ui.dialog.name](ui.dialog.context);
+  const dialog = h("dialog", { class: ui.dialog.name === "traffic" ? "wide" : "", onclose: closeDialog, oncancel: e => { e.preventDefault(); closeDialog(); },
+    onclick: e => { if (e.target === dialog) closeDialog(); } }, content);
+  host.replaceChildren(dialog);
+  dialog.showModal();
+}
+
+/* ---- traffic ---- */
+function openTraffic(device) {
+  ui.traffic = { id: device.id, device, quick: "all", text: "", showHidden: false, entries: [] };
+  openDialog("traffic");
+  loadTraffic();
+}
+async function loadTraffic() {
+  if (!ui.traffic) return;
+  try {
+    const entries = await (await fetch(`api/traffic?source=${encodeURIComponent(ui.traffic.id)}&lang=${code}`)).json();
+    if (ui.traffic) { ui.traffic.entries = entries; renderDialog(); }
+  } catch (_) {}
+}
+function trafficShown() {
+  const view = ui.traffic;
+  const listed = view.entries.filter(e => view.showHidden || !e.hidden);
+  const needle = view.text.toLowerCase();
+  const rows = listed.filter(e => (view.quick === "all" || e.category === view.quick)
+    && (!needle || [e.client, e.service, e.target, e.kind, e.result].some(v => v.toLowerCase().includes(needle))));
+  return { listed, rows };
+}
+const RESULT_ICON = { refused: "slash", success: "check", banned: "slash", error: "warn" };
+function trafficBody() {
+  const { rows } = trafficShown();
+  return rows.slice(0, 1000).map(e => h("div", { class: "tr" },
+    h("div", { class: "time small", title: new Date(e.time).toISOString() }, new Date(e.time).toLocaleString(code)),
+    h("div", { class: "client mono small" }, e.client),
+    h("div", { class: "service small" }, e.service),
+    h("div", { class: "domain" }, e.target),
+    h("div", { class: "kind small" }, e.kind),
+    h("div", { class: "res" }, h("span", { class: "result " + e.category }, RESULT_ICON[e.category] ? icon(RESULT_ICON[e.category]) : null, e.result)),
+    h("div", { class: "actions" },
+      e.category === "refused" && e.plain ? h("button", { onclick: () => { ui.traffic = null; openDialog("allow", e.domain); } }, t("Allow")) : null,
+      e.plain && !e.hidden ? h("button", { class: "icon", title: t("Hide this domain"), "aria-label": t("Hide this domain"), onclick: () => api("hide_domain", { pattern: e.domain }).then(loadTraffic) }, icon("eyeOff")) : null,
+      e.plain && e.hidden_exactly ? h("button", { class: "icon", title: t("Show again"), "aria-label": t("Show again"), onclick: () => api("unhide_domain", { pattern: e.domain, subdomains: false }).then(loadTraffic) }, icon("eye")) : null)));
+}
+function trafficDialog() {
+  const view = ui.traffic, d = view.device;
+  const label = d.ip || (d.id === "server" ? t("server") : t("other devices"));
+  const { listed, rows } = trafficShown();
+  const hiddenCount = view.entries.filter(e => e.hidden).length;
+  const countOf = category => listed.filter(e => e.category === category).length;
+  const chip = (value, text, count) => h("button", { class: "chip", "aria-pressed": String(view.quick === value), onclick: () => { view.quick = value; renderDialog(); } }, `${text} · ${count}`);
+  return h("div", { class: "body traffic" },
+    h("div", { class: "row" }, h("h2", { class: "grow" }, `${t("Traffic of")} ${d.name ? `${d.name} (${label})` : label}`),
+      h("button", { class: "icon", title: t("Close"), "aria-label": t("Close"), onclick: closeDialog }, icon("cross"))),
+    h("div", { class: "row" },
+      chip("all", t("All"), listed.length), chip("refused", t("filter|Refused"), countOf("refused")), chip("success", t("Success"), countOf("success")), chip("http", "HTTP", countOf("http")),
+      countOf("banned") ? chip("banned", t("filter|Banned"), countOf("banned")) : null,
+      h("span", { class: "grow" }),
+      hiddenCount ? h("button", { class: "chip", "aria-pressed": String(view.showHidden), onclick: () => { view.showHidden = !view.showHidden; renderDialog(); } }, `${t("Show hidden")} · ${hiddenCount}`) : null,
+      h("button", { onclick: () => openDialog("hidden") }, t("Hidden domains…"))),
+    h("div", { class: "row" },
+      h("input", { type: "search", placeholder: t("Filter"), "aria-label": t("Filter"), value: view.text, oninput: e => { view.text = e.target.value; renderDialog(); } }),
+      h("span", { class: "muted" }, `${rows.length} ${t("line(s)")}`)),
+    h("div", { class: "scroll" }, h("div", { class: "table" },
+      h("div", { class: "tr head", style: "background:var(--card)" }, [t("Time"), "Client", t("Service"), t("Domain / path"), t("Type"), t("Result"), ""].map(text => h("div", {}, text))),
+      h("div", { id: "traffic-body", style: "display:contents" }, trafficBody()))),
+    h("div", { class: "small muted" }, t("Only the last 5,000 lines, all devices combined, are kept.")));
+}
+
+/* ---- start ---- */
+document.getElementById("language").addEventListener("change", e => act("set_settings", { language: e.target.value || null }));
+document.getElementById("open-settings").addEventListener("click", () => openDialog("settings"));
+/* A link can open a view directly: #traffic=192.168.1.20, #rules,
+   #hidden, #settings. */
+function openFromLink() {
+  const [name, value] = decodeURIComponent(location.hash.slice(1)).split("=");
+  if (name === "traffic") { const device = S.devices.find(d => d.id === value); if (device) openTraffic(device); }
+  else if (["rules", "hidden", "settings"].includes(name)) openDialog(name);
+}
+loadLanguage(browserLanguage()).then(refresh).then(() => { if (S) openFromLink(); });
+window.addEventListener("hashchange", () => { if (S) openFromLink(); });
+setInterval(() => { if (!document.hidden) { refresh(); if (ui.traffic) loadTraffic(); } }, 1500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>

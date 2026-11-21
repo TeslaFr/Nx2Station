@@ -9,6 +9,10 @@ repository = "https://github.com/TeslaFr/Nx2Station"
 default = ["desktop"]
 desktop = ["dep:eframe", "dep:unicode-bidi", "dep:egui_extras", "dep:chrono", "dep:tray-icon", "dep:gtk", "dep:directories", "dep:serde", "dep:serde_json", "dep:serde_norway", "dep:sha2", "dep:flate2", "dep:tar", "dep:zip", "dep:ureq", "dep:libc", "dep:windows-sys"]
 
+# The headless build for a server or a container: the same DNS + HTTP
+# services, driven from a web page instead of a window.
+web = ["dep:unicode-bidi", "dep:directories", "dep:serde", "dep:serde_json", "dep:serde_norway", "dep:sha2", "dep:flate2", "dep:tar", "dep:zip", "dep:ureq", "dep:libc", "dep:windows-sys"]
+
 [dependencies]
 # Fixed table headers and resizable columns for the devices and the
 # traffic windows; same author as egui, no extra features needed.
@@ -52,6 +56,11 @@ gtk = { version = "0.18", optional = true }
 name = "nx2-station"
 path = "src/main.rs"
 required-features = ["desktop"]
+
+[[bin]]
+name = "nx2-station-web"
+path = "src/web/main.rs"
+required-features = ["web"]
 
 [profile.release]
 strip = true

@@ -5,16 +5,7 @@
 
 use eframe::egui::{self, Color32, Context};
 
-/// The user's theme preference, stored in `settings.json`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeChoice {
-    /// Follow the desktop's preference (the default).
-    #[default]
-    System,
-    Light,
-    Dark,
-}
+pub use crate::theme_choice::ThemeChoice;
 
 /// The semantic colours, one set per theme, used by role only: the
 /// success green doubles as the "services running" colour, the warning

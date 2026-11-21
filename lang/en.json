@@ -228,5 +228,6 @@
  "HTTP headers too large": "HTTP headers too large",
  "A Host header is required": "A Host header is required",
  "Connection limit": "Connection limit",
- "System tray:": "System tray:"
+ "System tray:": "System tray:",
+ "Connection to NX2 Station lost. Retrying…": "Connection to NX2 Station lost. Retrying…"
 }

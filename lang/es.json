@@ -228,5 +228,6 @@
  "HTTP headers too large": "Cabeceras HTTP demasiado grandes",
  "A Host header is required": "Se requiere una cabecera Host",
  "Connection limit": "Límite de conexiones",
- "System tray:": "Área de notificación:"
+ "System tray:": "Área de notificación:",
+ "Connection to NX2 Station lost. Retrying…": "Se perdió la conexión con NX2 Station. Reintentando…"
 }

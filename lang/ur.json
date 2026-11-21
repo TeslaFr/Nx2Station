@@ -228,5 +228,6 @@
  "HTTP headers too large": "HTTP ہیڈر بہت بڑے ہیں",
  "A Host header is required": "Host ہیڈر لازمی ہے",
  "Connection limit": "کنکشن کی حد",
- "System tray:": "اطلاعاتی علاقہ:"
+ "System tray:": "اطلاعاتی علاقہ:",
+ "Connection to NX2 Station lost. Retrying…": "NX2 Station سے رابطہ ٹوٹ گیا۔ دوبارہ کوشش جاری ہے…"
 }

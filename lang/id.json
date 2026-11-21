@@ -228,5 +228,6 @@
  "HTTP headers too large": "Header HTTP terlalu besar",
  "A Host header is required": "Header Host wajib ada",
  "Connection limit": "Batas koneksi",
- "System tray:": "Baki sistem:"
+ "System tray:": "Baki sistem:",
+ "Connection to NX2 Station lost. Retrying…": "Koneksi ke NX2 Station terputus. Mencoba lagi…"
 }

@@ -133,7 +133,7 @@ impl Language {
             // English; the tests make sure none ships that way.
             let mut table: std::collections::HashMap<String, String> =
                 serde_json::from_str(self.file()).unwrap_or_default();
-            if self.rtl() {
+            if self.rtl() && DISPLAY_ORDER.load(std::sync::atomic::Ordering::Relaxed) {
                 for text in table.values_mut() {
                     *text = visual_order(text);
                 }
@@ -143,7 +143,7 @@ impl Language {
     }
     /// The language file, embedded at build time:
     /// `{ "English wording": "this language's wording" }`.
-    fn file(self) -> &'static str {
+    pub fn file(self) -> &'static str {
         match self {
             Self::En => include_str!("../lang/en.json"),
             Self::Fr => include_str!("../lang/fr.json"),
@@ -459,6 +459,16 @@ impl Language {
         }
     }
 }
+/// Whether right-to-left texts are rearranged for display when their
+/// table loads. egui needs it; a web browser orders text by itself and
+/// must get the texts as written.
+static DISPLAY_ORDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Keep every text as its file writes it. To call before the first
+/// text is read: the tables are arranged once, when they load.
+#[allow(dead_code)]
+pub fn keep_reading_order() {
+    DISPLAY_ORDER.store(false, std::sync::atomic::Ordering::Relaxed);
+}
 /// Longest line, in characters, a right-to-left text is given before
 /// it is broken here rather than by the layout: see `visual_order`.
 const RTL_LINE: usize = 48;
@@ -560,6 +570,10 @@ fn visual_line(line: &str) -> String {
     visual
 }
 const ERROR_TEXT: &[(&str, &str)] = &[
+    (
+        "Arrêtez les services pour modifier ces réglages.",
+        "Stop the services to change these settings.",
+    ),
     ("Domaine invalide.", "Invalid domain."),
     (
         "Ce domaine est déjà masqué.",
@@ -1097,6 +1111,20 @@ mod tests {
             }
         }
         pairs.extend(ERROR_TEXT.iter().map(|(_, key)| (*key).to_owned()));
+        // The web page names its texts the same way: `t("key")`.
+        let page = include_str!("web/index.html");
+        let mut rest = page;
+        while let Some(at) = rest.find("t(\"") {
+            // A letter before the call means another function (`act(`).
+            let own = !rest[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.');
+            rest = &rest[at + 3..];
+            if let (true, Some(end)) = (own, rest.find('"')) {
+                pairs.push(rest[..end].to_owned());
+            }
+        }
         pairs
     }
     fn file_of(language: Language) -> std::collections::BTreeMap<String, String> {

@@ -228,5 +228,6 @@
  "HTTP headers too large": "ترويسات HTTP كبيرة جدا",
  "A Host header is required": "ترويسة Host مطلوبة",
  "Connection limit": "حد الاتصالات",
- "System tray:": "منطقة الإشعارات:"
+ "System tray:": "منطقة الإشعارات:",
+ "Connection to NX2 Station lost. Retrying…": "انقطع الاتصال بـ NX2 Station. جارٍ إعادة المحاولة…"
 }

@@ -9,6 +9,7 @@ mod neighbors;
 mod privileges;
 mod runner;
 mod startup;
+mod theme_choice;
 mod tray;
 mod ui;
 mod upstream;

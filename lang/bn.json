@@ -228,5 +228,6 @@
  "HTTP headers too large": "HTTP হেডার খুব বড়",
  "A Host header is required": "Host হেডার আবশ্যক",
  "Connection limit": "সংযোগ সীমা",
- "System tray:": "সিস্টেম ট্রে:"
+ "System tray:": "সিস্টেম ট্রে:",
+ "Connection to NX2 Station lost. Retrying…": "NX2 Station-এর সাথে সংযোগ বিচ্ছিন্ন। আবার চেষ্টা করা হচ্ছে…"
 }

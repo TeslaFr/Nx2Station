@@ -228,5 +228,6 @@
  "HTTP headers too large": "HTTP 头过大",
  "A Host header is required": "需要 Host 头",
  "Connection limit": "连接数上限",
- "System tray:": "系统托盘："
+ "System tray:": "系统托盘：",
+ "Connection to NX2 Station lost. Retrying…": "与 NX2 Station 的连接已断开，正在重试…"
 }

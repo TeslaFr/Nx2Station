@@ -228,5 +228,6 @@
  "HTTP headers too large": "En-têtes HTTP trop longs",
  "A Host header is required": "Un en-tête Host est requis",
  "Connection limit": "Limite de connexions",
- "System tray:": "Notification :"
+ "System tray:": "Notification :",
+ "Connection to NX2 Station lost. Retrying…": "Connexion à NX2 Station perdue. Nouvel essai…"
 }

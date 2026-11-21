@@ -308,6 +308,28 @@ git tag v0.2.0
 git push TeslaFr v0.2.0
 ```
 
+## Docker and the web page
+
+NX2 Station also runs without a window, as a server driven from a web page: the same services, devices, traffic, DNS rules, hidden domains, scripts and settings as the desktop application, in the same twelve languages. The page adapts to the screen, from a phone to a 4K monitor, in light or dark.
+
+```sh
+docker compose up -d        # builds the image, then starts it
+# then open http://<address of the machine>:8080
+```
+
+`docker-compose.yml` uses the host's network (`network_mode: host`), which is the simple and recommended setup on Linux: the program sees the machine's real addresses and each console's own address. DNS + HTTP start with the container; the settings, the ban list, `scripts.yaml` and the scripts' runtimes live in the `/data` volume.
+
+| Variable | Effect |
+| --- | --- |
+| `NX2_PASSWORD` | Asks for this password on the page (HTTP Basic, any user name). Without it the page is open to anyone who can reach port 8080: keep it on a network you trust. |
+| `NX2_WEB_ADDR` | Where the page listens; `0.0.0.0:8080` by default. |
+| `NX2_ANSWER_IP` | The address consoles must use as their DNS. Needed when the container has its own network (Docker Desktop on Windows or macOS), where nothing inside can see the host's address. |
+| `NX2_AUTOSTART=0` | Do not start DNS + HTTP with the program. |
+
+Without host networking, publish ports `53/udp`, `53/tcp`, `80/tcp` and `8080/tcp` and set `NX2_ANSWER_IP`; the commented block of `docker-compose.yml` shows how. Every console may then appear under the address of Docker's gateway, as a single device.
+
+The same server runs outside Docker: `cargo build --release --no-default-features --features web --bin nx2-station-web`. Ports 53 and 80 need the usual privileges. The page is plain HTTP: it sends the password in clear, like any Basic authentication without TLS.
+
 ## License and attribution
 
 MIT; see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

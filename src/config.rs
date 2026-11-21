@@ -1,24 +1,33 @@
 use std::net::Ipv4Addr;
 pub const DNS_PORT: u16 = 53;
 pub const HTTP_PORT: u16 = 80;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "web"))]
 fn default_dns_port() -> u16 {
     DNS_PORT
 }
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "web"))]
 fn default_http_port() -> u16 {
     HTTP_PORT
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "desktop", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "desktop", serde(default))]
+#[cfg_attr(
+    any(feature = "desktop", feature = "web"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(any(feature = "desktop", feature = "web"), serde(default))]
 pub struct Config {
     pub listen: Ipv4Addr,
     pub answer: Ipv4Addr,
-    #[cfg_attr(feature = "desktop", serde(skip, default = "default_dns_port"))]
+    #[cfg_attr(
+        any(feature = "desktop", feature = "web"),
+        serde(skip, default = "default_dns_port")
+    )]
     pub dns_port: u16,
-    #[cfg_attr(feature = "desktop", serde(skip, default = "default_http_port"))]
+    #[cfg_attr(
+        any(feature = "desktop", feature = "web"),
+        serde(skip, default = "default_http_port")
+    )]
     pub http_port: u16,
 }
 impl Default for Config {

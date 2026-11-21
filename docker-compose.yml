@@ -1,0 +1,32 @@
+# NX2 Station in a container. Start with `docker compose up -d`, then
+# open http://<this machine>:8080.
+services:
+  nx2-station:
+    build: .
+    image: nx2-station
+    restart: unless-stopped
+    # The host's own network, recommended on Linux: the program sees
+    # the machine's real addresses and each console's own address.
+    network_mode: host
+    environment:
+      # Ask for a password on the admin page (any user name).
+      # NX2_PASSWORD: change-me
+      # Where the admin page listens.
+      NX2_WEB_ADDR: 0.0.0.0:8080
+    volumes:
+      - nx2-data:/data
+
+    # Without host networking (Docker Desktop on Windows or macOS):
+    # remove `network_mode` above, publish the ports, and tell the
+    # program the address of the machine the consoles will reach.
+    # Devices may then all show under the address of Docker's gateway.
+    # ports:
+    #   - "53:53/udp"
+    #   - "53:53/tcp"
+    #   - "80:80/tcp"
+    #   - "8080:8080/tcp"
+    # environment:
+    #   NX2_ANSWER_IP: 192.168.1.27
+
+volumes:
+  nx2-data:
