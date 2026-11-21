@@ -2841,9 +2841,9 @@ fn prefill_answer(saved: Ipv4Addr, locals: &[crate::locals::Local]) -> Ipv4Addr 
     }
 }
 /// Whether the window lives on a native Wayland surface, where it can
-/// neither be hidden nor brought back from a minimised state. main()
-/// prefers X11 when the session offers it, so this only holds on a
-/// pure Wayland session or when the user asked for it.
+/// neither be hidden nor brought back from a minimised state. Running
+/// with NX2_X11=1 makes main() drop the Wayland variables, so this is
+/// false there.
 fn native_wayland() -> bool {
     cfg!(target_os = "linux")
         && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]

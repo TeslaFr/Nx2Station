@@ -13,13 +13,14 @@ mod ui;
 mod upstream;
 /// Hiding a window to the notification area and bringing it back are
 /// impossible for a native Wayland client: the protocol has no "hide"
-/// and no "unminimise". Under a Wayland session that still offers X11
-/// (XWayland), run as an X11 client so both work. `NX2_WAYLAND=1`
-/// keeps the native backend; the close button then minimises instead.
+/// and no "unminimise", so the close button minimises there instead.
+/// `NX2_X11=1` runs the app as an X11 client (XWayland), where both
+/// work. It is opt-in: OpenGL through XWayland fails to start on some
+/// drivers (GLXBadFBConfig on NVIDIA), and the app must always start.
 #[cfg(target_os = "linux")]
 fn prefer_x11() {
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    if set("DISPLAY") && !set("NX2_WAYLAND") {
+    if set("DISPLAY") && set("NX2_X11") {
         // SAFETY: called first thing in main, before any thread exists.
         unsafe {
             std::env::remove_var("WAYLAND_DISPLAY");
