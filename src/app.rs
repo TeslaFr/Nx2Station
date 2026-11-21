@@ -78,6 +78,14 @@ pub struct App {
     add_error: Option<String>,
     /// State of the add area in the rules dialog.
     rules_add: AllowState,
+    /// The rules dialog's own refusal, shown under its field.
+    rules_error: Option<String>,
+    /// The allow dialog's own refusal, shown under its field.
+    allow_error: Option<String>,
+    /// Search text of the read-only 90DNS list in the rules dialog.
+    ban_search: String,
+    /// The ban file on disk, for its entry count and update date.
+    ban_file: Option<PathBuf>,
     neighbors: Neighbors,
     quitting: bool,
     path: Option<PathBuf>,
@@ -107,6 +115,9 @@ pub struct App {
     /// Set by a refused start: the next pass focuses the field.
     focus_answer: bool,
     focus_listen: bool,
+    /// The console was closed by hand: it stays away until the next
+    /// script launch, even if the last run's output would linger.
+    console_hidden: bool,
     /// The live banned-domains list, shared with the server like the
     /// rule list above: the relay re-reads it on every query, and the
     /// startup update thread swaps it in place.
@@ -154,6 +165,7 @@ trait ScriptRunner {
     fn stop(&self);
     fn status(&self) -> Status;
     fn console_lines(&self) -> Vec<Line>;
+    fn clear_console(&self);
     fn active(&self) -> bool;
 }
 impl ScriptRunner for Runner {
@@ -183,6 +195,9 @@ impl ScriptRunner for Runner {
     }
     fn console_lines(&self) -> Vec<Line> {
         self.console().snapshot()
+    }
+    fn clear_console(&self) {
+        self.console().clear();
     }
     fn active(&self) -> bool {
         Runner::active(self)
@@ -244,9 +259,9 @@ impl App {
         let banned = Arc::new(RwLock::new(restore_banned(ban_file.as_deref())));
         let ban_dirty = Arc::new(AtomicBool::new(false));
         let ban_mailbox = Arc::new(Mutex::new(String::new()));
-        if let Some(file) = ban_file {
+        if let Some(file) = &ban_file {
             spawn_ban_update(
-                file,
+                file.clone(),
                 banned.clone(),
                 settings.banned_etag.clone(),
                 ban_dirty.clone(),
@@ -307,6 +322,10 @@ impl App {
             confirm_clear: false,
             add_error: None,
             rules_add: AllowState::default(),
+            rules_error: None,
+            allow_error: None,
+            ban_search: String::new(),
+            ban_file: ban_file.clone(),
             neighbors: Neighbors::default(),
             history,
             server: None,
@@ -327,6 +346,7 @@ impl App {
             upstream_error: None,
             focus_answer: false,
             focus_listen: false,
+            console_hidden: false,
             banned,
             banned_etag: settings.banned_etag,
             ban_dirty,
@@ -589,6 +609,7 @@ impl App {
         let (mut save, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("device_name")).show(ctx, |ui| {
             ui.heading(format!("{} {ip}", language.text("Nom de", "Name of")));
+            ui.label(language.text("Nom", "Name"));
             let field = ui.add(
                 egui::TextEdit::singleline(text)
                     .char_limit(MAX_NAME)
@@ -600,6 +621,13 @@ impl App {
             // Ready to type as soon as the dialog opens.
             if ui.memory(|memory| memory.focused().is_none()) {
                 field.request_focus();
+            }
+            if let Some(error) = self.allow_error.clone() {
+                ui.label(
+                    RichText::new(language.message(&error))
+                        .small()
+                        .color(crate::ui::palette(ui).error),
+                );
             }
             ui.horizontal(|ui| {
                 save |= ui.button(language.text("Enregistrer", "Save")).clicked();
@@ -643,6 +671,13 @@ impl App {
                     language.text("Inclure tous les sous-domaines", "Include all subdomains"),
                 );
             }
+            if let Some(error) = self.allow_error.clone() {
+                ui.label(
+                    RichText::new(language.message(&error))
+                        .small()
+                        .color(crate::ui::palette(ui).error),
+                );
+            }
             ui.horizontal(|ui| {
                 save |= ui.button(language.text("Enregistrer", "Save")).clicked();
                 cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
@@ -651,17 +686,26 @@ impl App {
         if save {
             if let Some(state) = self.allowing.take() {
                 match self.add_rule(&state.text, state.subdomains) {
-                    Ok(()) => self.error = None,
+                    Ok(()) => {
+                        self.allow_error = None;
+                        self.toast = Some(crate::ui::Toast::new(
+                            self.language
+                                .text("Règle ajoutée.", "Rule added.")
+                                .to_owned(),
+                        ));
+                    }
                     Err(e) => {
-                        self.error = Some(e);
-                        // Keep the dialog open with the typed pattern so
+                        // The refusal shows under the field itself; the
+                        // dialog stays open with the typed pattern so
                         // the user can fix it.
+                        self.allow_error = Some(e);
                         self.allowing = Some(state);
                     }
                 }
             }
         } else if cancel || modal.should_close() {
             self.allowing = None;
+            self.allow_error = None;
         }
     }
     /// Append a forwarding rule typed in a dialog: trims the pattern,
@@ -691,11 +735,12 @@ impl App {
         }
         self.persist()
     }
-    /// The rules editor opened from the devices heading row: one row per
-    /// live rule with its Remove button, and the add area below. Both
-    /// write the shared list the relay reads on every query and persist;
-    /// the dialog stays open across edits, and only Annuler, Escape or a
-    /// backdrop click closes it.
+    /// The rules editor: every live rule with its Remove button, an
+    /// add area whose refusal shows under its own field, and the
+    /// read-only 90DNS list that explains the Banned results. Both
+    /// write the shared list the relay reads on every query and
+    /// persist; removal is immediate, so nothing pretends to be
+    /// cancellable: the dialog only Closes.
     fn rules_dialog(&mut self, ctx: &egui::Context) {
         if !self.rules_open {
             return;
@@ -709,45 +754,162 @@ impl App {
             .unwrap_or_else(|p| p.into_inner())
             .clone();
         let add = &mut self.rules_add;
-        let (mut save, mut cancel) = (false, false);
+        let (mut add_clicked, mut close_clicked) = (false, false);
         let mut remove = None;
+        let banned_count = self.banned.read().unwrap_or_else(|p| p.into_inner()).len();
+        let ban_updated = self
+            .ban_file
+            .as_deref()
+            .and_then(|file| std::fs::metadata(file).ok())
+            .and_then(|meta| meta.modified().ok())
+            .map(|time| timestamp(time).split(' ').next().unwrap_or_default().to_owned());
         let modal = egui::Modal::new(egui::Id::unique("dns_rules")).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading(language.text("Règles DNS", "DNS rules"));
-                ui.label(rules.len().to_string());
-            });
-            for (index, rule) in rules.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(&rule.pattern);
-                    // The mark only makes sense when the flag is set.
-                    if rule.subdomains {
-                        ui.label(language.text(" • sous-domaines", " • subdomains"));
-                    }
-                    if ui.button(language.text("Retirer", "Remove")).clicked() {
-                        remove = Some(index);
+            ui.set_max_width(480.0);
+            ui.heading(language.text("Règles DNS", "DNS rules"));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(language.text(
+                    "Domaines transmis au DNS du PC",
+                    "Domains relayed to the PC's DNS",
+                ))
+                .strong(),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "({})",
+                    rules
+                        .len()
+                ))
+                .small()
+                .color(crate::ui::palette(ui).muted),
+            );
+            ui.add_space(4.0);
+            // The list scrolls: a long rule list never grows the
+            // dialog without bound.
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (index, rule) in rules.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(&rule.pattern);
+                            // The mark only makes sense when the flag is set.
+                            if rule.subdomains {
+                                ui.label(
+                                    RichText::new(language.text(
+                                        "• sous-domaines inclus",
+                                        "• subdomains included",
+                                    ))
+                                    .small()
+                                    .color(crate::ui::palette(ui).muted),
+                                );
+                            }
+                            if ui
+                                .small_button(language.text("Retirer", "Remove"))
+                                .clicked()
+                            {
+                                remove = Some(index);
+                            }
+                        });
                     }
                 });
-            }
-            // The same field row as the allow dialog: no prefill, Enter
-            // saves, and the checkbox appears only while the pattern is
-            // a plain domain, because a wildcard ignores the flag.
-            let field = ui.add(egui::TextEdit::singleline(&mut add.text).desired_width(240.0));
-            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                save = true;
-            }
-            // Ready to type as soon as the dialog opens.
-            if ui.memory(|memory| memory.focused().is_none()) {
-                field.request_focus();
-            }
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(language.text("Ajouter une règle", "Add a rule")).strong(),
+            );
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut add.text)
+                        .desired_width(240.0)
+                        .hint_text(language.text(
+                            "exemple.com ou *.exemple.com",
+                            "example.com or *.example.com",
+                        )),
+                );
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    add_clicked = true;
+                }
+                // Ready to type as soon as the dialog opens.
+                if ui.memory(|memory| memory.focused().is_none()) {
+                    field.request_focus();
+                }
+                add_clicked |= ui.button(language.text("Ajouter", "Add")).clicked();
+            });
+            // A wildcard pattern covers whole labels and ignores the
+            // flag, so the checkbox only makes sense for a plain
+            // domain; typing one hides it again.
             if dns::is_plain_domain(&add.text) {
                 ui.checkbox(
                     &mut add.subdomains,
                     language.text("Inclure tous les sous-domaines", "Include all subdomains"),
                 );
             }
-            ui.horizontal(|ui| {
-                save |= ui.button(language.text("Enregistrer", "Save")).clicked();
-                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+            if let Some(error) = self.rules_error.clone() {
+                ui.label(
+                    RichText::new(language.message(&error))
+                        .small()
+                        .color(crate::ui::palette(ui).error),
+                );
+            }
+            ui.add_space(8.0);
+            // The read-only 90DNS list: why some names answer Banned.
+            // A plain toggle, no animation.
+            let ban_id = ui.scope_id().with("ban_open");
+            let mut ban_open = ui.data_mut(|data| data.get_temp::<bool>(ban_id)).unwrap_or(false);
+            let summary = format!(
+                "{} · {banned_count} {}",
+                language.text("Liste de blocage 90DNS", "90DNS block list"),
+                language.text("domaines", "domains"),
+            );
+            let summary = match &ban_updated {
+                Some(date) => format!(
+                    "{summary} · {} {date}",
+                    language.text("mise à jour le", "updated on")
+                ),
+                None => summary,
+            };
+            let header = ui.selectable_label(ban_open, summary);
+            if header.clicked() {
+                ban_open = !ban_open;
+                ui.data_mut(|data| data.insert_temp(ban_id, ban_open));
+            }
+            if ban_open {
+                ui.horizontal(|ui| {
+                    let search = egui::TextEdit::singleline(&mut self.ban_search)
+                        .hint_text(language.text("Rechercher", "Search"))
+                        .desired_width(200.0);
+                    ui.add(search);
+                });
+                let needle = self.ban_search.to_lowercase();
+                let banned: Vec<String> = self
+                    .banned
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .iter()
+                    .map(|rule| rule.pattern.clone())
+                    .filter(|pattern| needle.is_empty() || pattern.contains(&needle))
+                    .take(200)
+                    .collect();
+                egui::ScrollArea::vertical()
+                    .max_height(150.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(language.text(
+                                "(lecture seule)",
+                                "(read-only)",
+                            ))
+                            .small()
+                            .color(crate::ui::palette(ui).muted),
+                        );
+                        for pattern in banned {
+                            ui.label(RichText::new(pattern).monospace());
+                        }
+                    });
+            }
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close_clicked |= ui.button(language.text("Fermer", "Close")).clicked();
             });
         });
         if let Some(index) = remove {
@@ -757,22 +919,30 @@ impl App {
                 .write()
                 .unwrap_or_else(|p| p.into_inner())
                 .remove(index);
-            self.error = self.persist().err();
+            let _ = self.persist();
         }
-        if save {
-            // Taken out so add_rule can borrow the app; restored on a
-            // refusal so the typed pattern stays for the user to fix.
+        if add_clicked {
+            // Taken out so add_rule can borrow the app; a refusal
+            // keeps the typed pattern for the user to fix, under the
+            // field itself.
             let add = std::mem::take(&mut self.rules_add);
             match self.add_rule(&add.text, add.subdomains) {
-                // Ready for the next entry; the dialog stays open.
-                Ok(()) => self.error = None,
+                Ok(()) => {
+                    self.rules_error = None;
+                    self.toast = Some(crate::ui::Toast::new(
+                        self.language
+                            .text("Règle ajoutée.", "Rule added.")
+                            .to_owned(),
+                    ));
+                }
                 Err(e) => {
-                    self.error = Some(e);
+                    self.rules_error = Some(e);
                     self.rules_add = add;
                 }
             }
-        } else if cancel || modal.should_close() {
+        } else if close_clicked || modal.should_close() {
             self.rules_open = false;
+            self.rules_error = None;
         }
     }
     /// The per-row Scripts menu, listing only the visible scripts. Disabled
@@ -817,6 +987,7 @@ impl App {
     }
     /// Hand the run to the runner; a refusal means a run is already active.
     fn start_run(&mut self, script: Script, ip: Ipv4Addr, update: bool) {
+        self.console_hidden = false;
         // Without a data directory there is nowhere to cache runtimes and
         // projects; refuse rather than scatter them into the current directory.
         let Some(data_dir) = self.data_dir.clone() else {
@@ -868,8 +1039,8 @@ impl App {
         }
     }
     /// Console panel under the device table: the running script, its live
-    /// output and a Stop button.
-    fn console_panel(&self, ui: &mut egui::Ui) {
+    /// output, a Stop button and a Close that puts the panel away.
+    fn console_panel(&mut self, ui: &mut egui::Ui) {
         let language = self.language;
         let status = self.runner.status();
         let active = self.runner.active();
@@ -897,6 +1068,12 @@ impl App {
                     .clicked()
                 {
                     self.runner.stop();
+                }
+                // Close the console: the output is gone and the panel
+                // disappears until the next run.
+                if ui.button(language.text("Fermer", "Close")).clicked() {
+                    self.runner.clear_console();
+                    self.console_hidden = true;
                 }
             });
         });
@@ -1388,6 +1565,10 @@ impl App {
                     text,
                     subdomains: false,
                 });
+                self.allow_error = None;
+                // The dialog belongs to the main window: bring it
+                // forward so the backdrop never hides it.
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
             }
             if close {
                 closed.push(source);
@@ -1963,7 +2144,9 @@ impl eframe::App for App {
         }
         // A live run (or a finished one that still has output) gets a console
         // docked at the bottom; the device table keeps the space above it.
-        if !matches!(self.runner.status(), Status::Idle) || !self.runner.console_lines().is_empty()
+        // Closing it puts it away until the next launch.
+        if (!matches!(self.runner.status(), Status::Idle) || !self.runner.console_lines().is_empty())
+            && !self.console_hidden
         {
             // Resizable: the user can drag its top edge to grow or shrink the
             // console. The inner scroll area keeps sticking to the bottom.
@@ -2002,6 +2185,9 @@ impl eframe::App for App {
                 .order(egui::Order::Tooltip)
                 .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
                 .interactable(false)
+                // No fade-in: the toast must appear at once, and stay
+                // testable frame by frame.
+                .fade_in(false)
                 .show(&ctx, |ui| {
                     frame.show(ui, |ui| ui.label(text.clone()));
                 });
@@ -2549,6 +2735,9 @@ mod tests {
         fn console_lines(&self) -> Vec<Line> {
             self.console.lock().unwrap().clone()
         }
+        fn clear_console(&self) {
+            self.console.lock().unwrap().clear();
+        }
         fn active(&self) -> bool {
             matches!(self.current(), Status::Running { .. })
         }
@@ -2596,6 +2785,10 @@ mod tests {
                 confirm_clear: false,
                 add_error: None,
                 rules_add: AllowState::default(),
+                rules_error: None,
+                allow_error: None,
+                ban_search: String::new(),
+                ban_file: None,
                 // Tests never read the system neighbour table.
                 neighbors: Neighbors::fixed(BTreeMap::new()),
                 server: None,
@@ -2616,6 +2809,7 @@ mod tests {
                 upstream_error: None,
                 focus_answer: false,
                 focus_listen: false,
+                console_hidden: false,
                 // Tests never spawn the update thread and start from an
                 // empty list, so no test touches the network.
                 banned: Arc::new(RwLock::new(Vec::new())),
@@ -3808,8 +4002,11 @@ mod tests {
         let ctx = egui::Context::default();
         let out = open_allow_dialog(&mut app, &ctx);
         click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
-        // The duplicate is reported and the dialog stays open...
-        assert_eq!(app.error.as_deref(), Some("Cette règle existe déjà."));
+        // The duplicate is reported under the field and the dialog
+        // stays open...
+        assert_eq!(app.allow_error.as_deref(), Some("Cette règle existe déjà."));
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Cette règle existe déjà.").is_some());
         assert_eq!(
             app.allowing.as_ref().map(|state| state.text.as_str()),
             Some("example.com")
@@ -3829,7 +4026,7 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
         assert_eq!(app.allowing, None);
-        assert_eq!(app.error, None, "the successful save clears the refusal");
+        assert_eq!(app.allow_error, None, "the successful save clears the refusal");
         assert_eq!(
             *app.dns_rules.read().unwrap(),
             [
@@ -3872,10 +4069,12 @@ mod tests {
         assert!(find(&out, "a*.b").is_some());
         assert!(find(&out, "Inclure tous les sous-domaines").is_none());
         click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
-        assert_eq!(app.error.as_deref(), Some("Règle DNS invalide."));
-        // The dialog stays open with the typed pattern, ready for a fix.
+        assert_eq!(app.allow_error.as_deref(), Some("Règle DNS invalide."));
+        // The dialog stays open with the typed pattern, ready for a
+        // fix, and the refusal sits under the field itself.
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "Autoriser un domaine").is_some());
+        assert!(find(&out, "Règle DNS invalide.").is_some());
         assert!(find(&out, "a*.b").is_some());
         // Nothing was added, neither live nor saved: the refused rule
         // never reaches a settings file, which may not exist at all.
@@ -3985,7 +4184,16 @@ mod tests {
         assert!(find(&out, "+ Ajouter").is_some());
         let out = open_rules_dialog(&mut app, &ctx, 0);
         assert!(app.rules_open);
-        for text in ["Règles DNS", "Enregistrer", "Annuler"] {
+        for text in [
+            "Règles DNS",
+            "Domaines transmis au DNS du PC",
+            "(0)",
+            "Ajouter une règle",
+            "Ajouter",
+            "Fermer",
+            // The tests' ban list starts empty: the count reflects it.
+            "Liste de blocage 90DNS · 0 domaines",
+        ] {
             assert!(find(&out, text).is_some(), "Missing: {text}");
         }
         // No rules yet: no row, hence no Remove button.
@@ -4011,13 +4219,13 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "Règles DNS · 2").is_some());
         let out = open_rules_dialog(&mut app, &ctx, 2);
-        // The rule count sits in the title...
-        assert!(find(&out, "2").is_some());
+        // The rule count sits under the list title...
+        assert!(find(&out, "(2)").is_some());
         // ...each row shows its pattern, the mark only when the flag is
         // set, so the wildcard row carries none.
         assert!(find(&out, "example.org").is_some());
         assert!(find(&out, "*.nintendo.net").is_some());
-        assert_eq!(find_all(&out, " • sous-domaines").len(), 1);
+        assert_eq!(find_all(&out, "• sous-domaines inclus").len(), 1);
         // The Remove button of the example.org row.
         let row = find(&out, "example.org").unwrap();
         let remove = find_all(&out, "Retirer")
@@ -4047,8 +4255,8 @@ mod tests {
         );
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "example.org").is_none());
-        assert!(find(&out, " • sous-domaines").is_none());
-        assert!(find(&out, "2").is_none());
+        assert!(find(&out, "• sous-domaines inclus").is_none());
+        assert!(find(&out, "(1)").is_some());
         assert!(find(&out, "*.nintendo.net").is_some());
         std::fs::remove_file(path).unwrap();
     }
@@ -4075,7 +4283,7 @@ mod tests {
                 .center(),
         );
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        click(&mut app, &ctx, find(&out, "Ajouter").unwrap().center());
         assert_eq!(app.error, None);
         assert_eq!(
             *app.dns_rules.read().unwrap(),
@@ -4093,11 +4301,15 @@ mod tests {
                 subdomains: true
             }]
         );
-        // A successful save keeps the dialog open, listing the new rule
-        // with its subdomain mark.
+        // A successful add keeps the dialog open, listing the new rule
+        // with its subdomain mark, and confirms briefly; the anchored
+        // toast needs one frame to measure its place.
         assert!(app.rules_open);
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        assert!(find(&out, " • sous-domaines").is_some());
+        assert!(find(&out, "• sous-domaines inclus").is_some());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Règle ajoutée.").is_some());
+        assert!(find(&out, "Ajouter une règle").is_some());
         std::fs::remove_file(path).unwrap();
     }
     #[test]
@@ -4112,15 +4324,15 @@ mod tests {
         // the frame that already shows it.
         type_text(&mut app, &ctx, "example.org");
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        click(&mut app, &ctx, find(&out, "Annuler").unwrap().center());
+        click(&mut app, &ctx, find(&out, "Fermer").unwrap().center());
         assert!(!app.rules_open);
         assert!(app.dns_rules.read().unwrap().is_empty());
         assert_eq!(app.error, None);
         // No file was ever written.
         assert!(!path.exists());
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        assert!(find(&out, "Enregistrer").is_none());
-        assert!(find(&out, "Annuler").is_none());
+        assert!(find(&out, "Ajouter une règle").is_none());
+        assert!(find(&out, "Fermer").is_none());
         // Reopening starts from an empty add area again.
         let out = open_rules_dialog(&mut app, &ctx, 0);
         assert!(find(&out, "example.org").is_none());
@@ -4154,7 +4366,7 @@ mod tests {
         assert!(find(&out, "Inclure tous les sous-domaines").is_none());
         // ...and the flag chosen for the plain domain is dead data for
         // the wildcard: saving stores it cleared.
-        click(&mut app, &ctx, find(&out, "Enregistrer").unwrap().center());
+        click(&mut app, &ctx, find(&out, "Ajouter").unwrap().center());
         assert_eq!(app.error, None);
         assert_eq!(
             *app.dns_rules.read().unwrap(),
@@ -4163,7 +4375,7 @@ mod tests {
                 subdomains: false
             }]
         );
-        assert!(app.rules_open, "a successful save keeps the dialog open");
+        assert!(app.rules_open, "a successful add keeps the dialog open");
         std::fs::remove_file(path).unwrap();
     }
     /// Rectangles outlined with the window border stroke.
@@ -4229,6 +4441,47 @@ mod tests {
                 "a refused start explains itself in the banner"
             );
         }
+    }
+    #[test]
+    fn the_console_can_be_closed_until_the_next_run() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        fake.set_status(Status::Done { code: 0 });
+        fake.set_console(vec![Line {
+            stream: Stream::Out,
+            text: "leftover output".into(),
+        }]);
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "leftover output").is_some());
+        assert!(find(&out, "Fermer").is_some());
+        click(&mut app, &ctx, find(&out, "Fermer").unwrap().center());
+        // The output is gone and the panel with it.
+        assert!(fake.current() == Status::Done { code: 0 });
+        assert!(app.runner.console_lines().is_empty());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "leftover output").is_none());
+        assert!(find(&out, "Console").is_none());
+    }
+    #[test]
+    fn the_rules_dialog_shows_the_read_only_block_list() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        let out = open_rules_dialog(&mut app, &ctx, 0);
+        // Folded by default, the summary names the live list size.
+        assert!(find(&out, "Liste de blocage 90DNS · 0 domaines").is_some());
+        assert!(find(&out, "(lecture seule)").is_none());
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Liste de blocage 90DNS · 0 domaines")
+                .unwrap()
+                .center(),
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "(lecture seule)").is_some());
+        assert!(find(&out, "Rechercher").is_some());
     }
     #[test]
     fn main_window_has_a_visible_border() {
