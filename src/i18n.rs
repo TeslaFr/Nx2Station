@@ -2,11 +2,11 @@ use nx2_station::config::Config;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// The interface's languages. French and English are written in the
-/// code, side by side at every call; each other language is one file
-/// of `lang/`, keyed by the English text. English is what shows for
-/// anything a file does not translate, and for a system language that
-/// is none of these.
+/// The interface's languages, one file of `lang/` each. The code
+/// names a text by its English wording and every file, English
+/// included, says how it reads. English is what shows for anything a
+/// file does not translate, and for a system language that is none of
+/// these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -98,22 +98,23 @@ impl Language {
             .map(Self::from_locale)
             .unwrap_or(Self::En)
     }
-    /// The text in this language: the French or the English given
-    /// here, or the language file's translation of the English.
-    pub fn text<'a>(self, french: &'a str, english: &'a str) -> &'a str {
-        match self {
-            Self::Fr => french,
-            Self::En => english,
-            _ => self.translate(english),
-        }
-    }
-    /// The file's translation of an English text; the English itself
-    /// when the file has none.
-    fn translate(self, english: &str) -> &str {
-        match self.table().get(english) {
-            Some(translation) if !translation.is_empty() => translation,
-            _ => english,
-        }
+    /// The text in this language. `key` is the text's English wording,
+    /// which every file of `lang/` maps to its own, `lang/en.json`
+    /// included; two different texts that English words alike carry a
+    /// context before a bar (`filter|Refused`). A text a file lacks
+    /// shows as the English file has it, and failing that as the key
+    /// without its context.
+    pub fn text<'a>(self, key: &'a str) -> &'a str {
+        let found = |language: Self| {
+            language
+                .table()
+                .get(key)
+                .map(String::as_str)
+                .filter(|text| !text.is_empty())
+        };
+        found(self)
+            .or_else(|| found(Self::En))
+            .unwrap_or_else(|| key.rsplit('|').next().unwrap_or(key))
     }
     /// The language file, parsed on first use and kept for good.
     fn table(self) -> &'static std::collections::HashMap<String, String> {
@@ -129,11 +130,12 @@ impl Language {
             serde_json::from_str(self.file()).unwrap_or_default()
         })
     }
-    /// The embedded language file: `{ "English text": "translation" }`.
+    /// The language file, embedded at build time:
+    /// `{ "English wording": "this language's wording" }`.
     fn file(self) -> &'static str {
         match self {
-            // The two reference languages live in the code.
-            Self::En | Self::Fr => "{}",
+            Self::En => include_str!("../lang/en.json"),
+            Self::Fr => include_str!("../lang/fr.json"),
             Self::Es => include_str!("../lang/es.json"),
             Self::De => include_str!("../lang/de.json"),
             Self::It => include_str!("../lang/it.json"),
@@ -422,7 +424,7 @@ pub fn initial_language() -> Language {
 impl Language {
     pub fn history_target(self, target: &str) -> &str {
         if target == "Paquet invalide" {
-            self.text("Paquet invalide", "Invalid packet")
+            self.text("Invalid packet")
         } else {
             target
         }
@@ -430,19 +432,18 @@ impl Language {
     // Keep internal diagnostic strings stable; translate them when displayed so
     // switching language also updates an error or history entry already shown.
     pub fn message(self, source: &str) -> String {
-        if self == Self::Fr {
-            return source.to_owned();
-        }
+        // The diagnostics are produced in French, as stable internal
+        // wordings; what shows is each fragment's text in the language.
         let mut result = source.to_owned();
-        for (french, english) in ERROR_TEXT {
+        for (french, key) in ERROR_TEXT {
             if result.contains(french) {
-                result = result.replace(french, self.text(french, english));
+                result = result.replace(french, self.text(key));
             }
         }
         match result.as_str() {
-            "serveur" => self.text("serveur", "server").into(),
-            "ERREUR" => self.text("ERREUR", "ERROR").into(),
-            "REFUS" => self.text("REFUS", "REFUSED").into(),
+            "serveur" => self.text("server").into(),
+            "ERREUR" => self.text("ERROR").into(),
+            "REFUS" => self.text("REFUSED").into(),
             _ => result,
         }
     }
@@ -896,9 +897,9 @@ mod tests {
             assert_eq!(Language::Fr.message(french), french);
         }
     }
-    /// Every `(french, english)` pair of string literals handed to
-    /// `.text(` in the non-test code, read from the sources.
-    fn texts_of_the_code() -> Vec<(String, String)> {
+    /// Every key handed to `.text(` as a string literal in the non-test
+    /// code, read from the sources, plus the keys of the diagnostics.
+    fn texts_of_the_code() -> Vec<String> {
         /// A Rust string literal starting at `at`; its value and end.
         fn literal(source: &[char], mut at: usize) -> Option<(String, usize)> {
             if source.get(at) != Some(&'"') {
@@ -978,102 +979,93 @@ mod tests {
                 }
                 at += call.len();
                 let start = blank(&source, at);
-                let Some((french, end)) = literal(&source, start) else {
+                let Some((key, _)) = literal(&source, start) else {
                     continue;
                 };
-                let comma = blank(&source, end);
-                if source.get(comma) != Some(&',') {
-                    continue;
-                }
-                let Some((english, _)) = literal(&source, blank(&source, comma + 1)) else {
-                    continue;
-                };
-                pairs.push((french, english));
+                pairs.push(key);
             }
         }
-        pairs.extend(
-            ERROR_TEXT
-                .iter()
-                .map(|(french, english)| ((*french).to_owned(), (*english).to_owned())),
-        );
+        pairs.extend(ERROR_TEXT.iter().map(|(_, key)| (*key).to_owned()));
         pairs
     }
-    /// `lang/_reference.json`: every English text of the interface with
-    /// its French, the template a new language file starts from.
-    fn reference() -> std::collections::BTreeMap<String, String> {
-        serde_json::from_str(include_str!("../lang/_reference.json")).unwrap()
+    fn file_of(language: Language) -> std::collections::BTreeMap<String, String> {
+        let code = language.code();
+        serde_json::from_str(language.file())
+            .unwrap_or_else(|error| panic!("lang/{code}.json does not parse: {error}"))
     }
     #[test]
-    fn the_reference_lists_exactly_the_texts_of_the_code() {
-        let pairs = texts_of_the_code();
+    fn the_english_file_lists_exactly_the_texts_of_the_code() {
+        let keys = texts_of_the_code();
         // The scan really finds the interface: a broken scanner would
         // otherwise pass by listing nothing.
-        assert!(pairs.len() > 200, "only {} texts found", pairs.len());
-        let reference = reference();
-        let english: std::collections::BTreeSet<&str> =
-            pairs.iter().map(|(_, english)| english.as_str()).collect();
-        let missing: Vec<&&str> = english
+        assert!(keys.len() > 200, "only {} texts found", keys.len());
+        let english = file_of(Language::En);
+        let used: std::collections::BTreeSet<&str> = keys.iter().map(String::as_str).collect();
+        let missing: Vec<&&str> = used
             .iter()
-            .filter(|text| !reference.contains_key(**text))
+            .filter(|key| !english.contains_key(**key))
             .collect();
         assert!(
             missing.is_empty(),
-            "texts of the code missing from lang/_reference.json: {missing:#?}"
+            "texts of the code missing from lang/en.json: {missing:#?}"
         );
-        let unused: Vec<&String> = reference
+        let unused: Vec<&String> = english
             .keys()
-            .filter(|text| !english.contains(text.as_str()))
+            .filter(|key| !used.contains(key.as_str()))
             .collect();
         assert!(
             unused.is_empty(),
-            "lang/_reference.json lists texts the code no longer has: {unused:#?}"
+            "lang/en.json lists texts the code no longer has: {unused:#?}"
         );
     }
     #[test]
     fn every_language_file_translates_every_text() {
-        let reference = reference();
+        let english = file_of(Language::En);
         for language in Language::ALL {
-            if matches!(language, Language::En | Language::Fr) {
-                continue;
-            }
             let code = language.code();
-            let table: std::collections::BTreeMap<String, String> =
-                serde_json::from_str(language.file())
-                    .unwrap_or_else(|error| panic!("lang/{code}.json does not parse: {error}"));
-            let missing: Vec<&String> = reference
+            let table = file_of(language);
+            let missing: Vec<&String> = english
                 .keys()
-                .filter(|text| table.get(*text).is_none_or(|value| value.trim().is_empty()))
+                .filter(|key| table.get(*key).is_none_or(|value| value.trim().is_empty()))
                 .collect();
             assert!(missing.is_empty(), "lang/{code}.json lacks: {missing:#?}");
             let extra: Vec<&String> = table
                 .keys()
-                .filter(|text| !reference.contains_key(*text))
+                .filter(|key| !english.contains_key(*key))
                 .collect();
             assert!(
                 extra.is_empty(),
                 "lang/{code}.json has unknown keys: {extra:#?}"
             );
             // Direction marks would fight the layout's own ordering.
-            for (text, value) in &table {
+            for (key, value) in &table {
                 assert!(
                     !value.chars().any(|c| matches!(
                         c,
                         '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
                     )),
-                    "lang/{code}.json: direction mark in the translation of {text:?}"
+                    "lang/{code}.json: direction mark in the text of {key:?}"
                 );
             }
         }
     }
     #[test]
-    fn a_translated_language_falls_back_to_english_text_by_text() {
-        // A text no file knows shows in English, never empty or French.
+    fn a_text_reads_from_its_language_file_and_falls_back_to_english() {
+        assert_eq!(Language::Fr.text("Services"), "Services");
+        assert_eq!(Language::Fr.text("Close"), "Fermer");
+        assert_eq!(Language::En.text("Close"), "Close");
+        assert_eq!(Language::De.text("Close"), "Schließen");
+        // The same English word, two texts: the context tells them apart
+        // and never shows.
+        assert_eq!(Language::Fr.text("Refused"), "Refus");
+        assert_eq!(Language::Fr.text("filter|Refused"), "Refusés");
+        assert_eq!(Language::En.text("filter|Refused"), "Refused");
+        // A text no file knows shows as its key, without the context.
         assert_eq!(
-            Language::De.text("Texte inconnu des fichiers", "Text unknown to the files"),
+            Language::De.text("Text unknown to the files"),
             "Text unknown to the files"
         );
-        assert_eq!(Language::Fr.text("Oui", "Yes"), "Oui");
-        assert_eq!(Language::En.text("Oui", "Yes"), "Yes");
+        assert_eq!(Language::De.text("somewhere|Unknown"), "Unknown");
         // Codes round-trip, and every language names itself.
         for language in Language::ALL {
             assert_eq!(Language::from_code(language.code()), Some(language));

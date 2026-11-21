@@ -80,10 +80,7 @@ fn run(log: startup::StartupLog) -> eframe::Result {
             let dialog = gtk::MessageDialog::builder()
                 .message_type(gtk::MessageType::Error)
                 .buttons(gtk::ButtonsType::Close)
-                .text(language.text(
-                    "Autorisation nécessaire pour NX2 Station",
-                    "NX2 Station needs authorization",
-                ))
+                .text(language.text("NX2 Station needs authorization"))
                 .secondary_text(language.message(&message))
                 .build();
             dialog.run();

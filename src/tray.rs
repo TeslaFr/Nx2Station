@@ -52,24 +52,16 @@ fn state_icon(running: bool) -> Icon {
 }
 fn status_text(language: Language, running: bool) -> String {
     if running {
-        language
-            .text("● Services actifs", "● Services running")
-            .to_owned()
+        language.text("● Services running").to_owned()
     } else {
-        language
-            .text("● Services arrêtés", "● Services stopped")
-            .to_owned()
+        language.text("● Services stopped").to_owned()
     }
 }
 fn toggle_text(language: Language, running: bool) -> String {
     if running {
-        language
-            .text("Arrêter DNS + HTTP", "Stop DNS + HTTP")
-            .to_owned()
+        language.text("Stop DNS + HTTP").to_owned()
     } else {
-        language
-            .text("Démarrer DNS + HTTP", "Start DNS + HTTP")
-            .to_owned()
+        language.text("Start DNS + HTTP").to_owned()
     }
 }
 fn create(
@@ -82,18 +74,10 @@ fn create(
     // A non-clickable status line first: the state reads without
     // opening anything.
     let status = MenuItem::new(status_text(language, running), false, None);
-    let show = MenuItem::new(
-        language.text("Ouvrir NX2 Station", "Open NX2 Station"),
-        true,
-        None,
-    );
+    let show = MenuItem::new(language.text("Open NX2 Station"), true, None);
     // The toggle names what a click will do, not both options.
     let toggle = MenuItem::new(toggle_text(language, running), true, None);
-    let quit = MenuItem::new(
-        language.text("Quitter NX2 Station", "Quit NX2 Station"),
-        true,
-        None,
-    );
+    let quit = MenuItem::new(language.text("Quit NX2 Station"), true, None);
     menu.append_items(&[&status, &show, &toggle, &quit])
         .map_err(|e| e.to_string())?;
     let show_id = show.id().clone();
@@ -115,15 +99,9 @@ fn create(
     }));
     let icons = [state_icon(true), state_icon(false)];
     let tooltip = if running {
-        language.text(
-            "NX2 Station — services actifs",
-            "NX2 Station — services running",
-        )
+        language.text("NX2 Station — services running")
     } else {
-        language.text(
-            "NX2 Station — services arrêtés",
-            "NX2 Station — services stopped",
-        )
+        language.text("NX2 Station — services stopped")
     };
     let icon = TrayIconBuilder::new()
         .with_tooltip(tooltip)
@@ -186,9 +164,9 @@ impl Tray {
                             update_items(&items, language, running);
                             let _ = icon.set_icon(Some(icons[usize::from(!is_running)].clone()));
                             let tooltip = if is_running {
-                                language.text("NX2 Station — services actifs", "NX2 Station — services running")
+                                language.text("NX2 Station — services running")
                             } else {
-                                language.text("NX2 Station — services arrêtés", "NX2 Station — services stopped")
+                                language.text("NX2 Station — services stopped")
                             };
                             let _ = icon.set_tooltip(Some(tooltip));
                         }
@@ -246,15 +224,9 @@ impl Tray {
                 ._icon
                 .set_icon(Some(self.icons[usize::from(!running)].clone()));
             let tooltip = if running {
-                language.text(
-                    "NX2 Station — services actifs",
-                    "NX2 Station — services running",
-                )
+                language.text("NX2 Station — services running")
             } else {
-                language.text(
-                    "NX2 Station — services arrêtés",
-                    "NX2 Station — services stopped",
-                )
+                language.text("NX2 Station — services stopped")
             };
             let _ = self._icon.set_tooltip(Some(tooltip));
         }

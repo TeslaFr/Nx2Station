@@ -757,10 +757,8 @@ impl App {
         };
         let (mut save, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("device_name")).show(ctx, |ui| {
-            ui.heading(
-                RichText::new(format!("{} {ip}", language.text("Nom de", "Name of"))).strong(),
-            );
-            ui.label(language.text("Nom", "Name"));
+            ui.heading(RichText::new(format!("{} {ip}", language.text("Name of"))).strong());
+            ui.label(language.text("Name"));
             let field = ui.add(
                 egui::TextEdit::singleline(text)
                     .char_limit(MAX_NAME)
@@ -782,13 +780,9 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let colors = crate::ui::palette(ui);
-                save |= crate::ui::accent_button(
-                    ui,
-                    language.text("Enregistrer", "Save"),
-                    colors.success,
-                )
-                .clicked();
-                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+                save |=
+                    crate::ui::accent_button(ui, language.text("Save"), colors.success).clicked();
+                cancel |= ui.button(language.text("Cancel")).clicked();
             });
         });
         if save {
@@ -810,9 +804,7 @@ impl App {
         };
         let (mut save, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("allow_domain")).show(ctx, |ui| {
-            ui.heading(
-                RichText::new(language.text("Autoriser un domaine", "Allow a domain")).strong(),
-            );
+            ui.heading(RichText::new(language.text("Allow a domain")).strong());
             let field = ui.add(egui::TextEdit::singleline(&mut state.text).desired_width(240.0));
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 save = true;
@@ -827,7 +819,7 @@ impl App {
             if dns::is_plain_domain(&state.text) {
                 ui.checkbox(
                     &mut state.subdomains,
-                    language.text("Inclure tous les sous-domaines", "Include all subdomains"),
+                    language.text("Include all subdomains"),
                 );
             }
             if let Some(error) = self.allow_error.clone() {
@@ -839,13 +831,9 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let colors = crate::ui::palette(ui);
-                save |= crate::ui::accent_button(
-                    ui,
-                    language.text("Enregistrer", "Save"),
-                    colors.success,
-                )
-                .clicked();
-                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+                save |=
+                    crate::ui::accent_button(ui, language.text("Save"), colors.success).clicked();
+                cancel |= ui.button(language.text("Cancel")).clicked();
             });
         });
         if save {
@@ -854,9 +842,7 @@ impl App {
                     Ok(()) => {
                         self.allow_error = None;
                         self.toast = Some(crate::ui::Toast::new(
-                            self.language
-                                .text("Règle ajoutée.", "Rule added.")
-                                .to_owned(),
+                            self.language.text("Rule added.").to_owned(),
                         ));
                     }
                     Err(e) => {
@@ -936,16 +922,13 @@ impl App {
             });
         let modal = egui::Modal::new(egui::Id::unique("dns_rules")).show(ctx, |ui| {
             ui.set_max_width(480.0);
-            ui.heading(RichText::new(language.text("Règles DNS", "DNS rules")).strong());
+            ui.heading(RichText::new(language.text("DNS rules")).strong());
             ui.add_space(4.0);
             // The section title names its count on one line.
             ui.label(
                 RichText::new(format!(
                     "{} ({})",
-                    language.text(
-                        "Domaines transmis au DNS du PC",
-                        "Domains relayed to the PC's DNS",
-                    ),
+                    language.text("Domains relayed to the PC's DNS",),
                     rules.len(),
                 ))
                 .strong(),
@@ -956,11 +939,8 @@ impl App {
             // itself instead of reserving blank height.
             if rules.is_empty() {
                 ui.label(
-                    RichText::new(language.text(
-                        "Aucune règle : aucun domaine n'est transmis au DNS du PC.",
-                        "No rule: no domain is relayed to the PC's DNS.",
-                    ))
-                    .color(crate::ui::palette(ui).muted),
+                    RichText::new(language.text("No rule: no domain is relayed to the PC's DNS."))
+                        .color(crate::ui::palette(ui).muted),
                 );
             }
             egui::ScrollArea::vertical()
@@ -974,14 +954,9 @@ impl App {
                             // The mark only makes sense when the flag is set.
                             if rule.subdomains {
                                 ui.label(
-                                    RichText::new(
-                                        language.text(
-                                            "• sous-domaines inclus",
-                                            "• subdomains included",
-                                        ),
-                                    )
-                                    .small()
-                                    .color(crate::ui::palette(ui).muted),
+                                    RichText::new(language.text("• subdomains included"))
+                                        .small()
+                                        .color(crate::ui::palette(ui).muted),
                                 );
                             }
                             // The removal sits at the right end of
@@ -991,7 +966,7 @@ impl App {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     let cross = crate::ui::icon_button(ui, crate::ui::Icon::Cross)
-                                        .on_hover_text(language.text("Retirer", "Remove"));
+                                        .on_hover_text(language.text("Remove"));
                                     if cross.clicked() {
                                         remove = Some(index);
                                     }
@@ -1001,15 +976,12 @@ impl App {
                     }
                 });
             ui.add_space(8.0);
-            ui.label(RichText::new(language.text("Ajouter une règle", "Add a rule")).strong());
+            ui.label(RichText::new(language.text("Add a rule")).strong());
             ui.horizontal(|ui| {
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut add.text)
                         .desired_width(240.0)
-                        .hint_text(language.text(
-                            "exemple.com ou *.exemple.com",
-                            "example.com or *.example.com",
-                        )),
+                        .hint_text(language.text("example.com or *.example.com")),
                 );
                 if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     add_clicked = true;
@@ -1018,16 +990,13 @@ impl App {
                 if ui.memory(|memory| memory.focused().is_none()) {
                     field.request_focus();
                 }
-                add_clicked |= ui.button(language.text("Ajouter", "Add")).clicked();
+                add_clicked |= ui.button(language.text("Add")).clicked();
             });
             // A wildcard pattern covers whole labels and ignores the
             // flag, so the checkbox only makes sense for a plain
             // domain; typing one hides it again.
             if dns::is_plain_domain(&add.text) {
-                ui.checkbox(
-                    &mut add.subdomains,
-                    language.text("Inclure tous les sous-domaines", "Include all subdomains"),
-                );
+                ui.checkbox(&mut add.subdomains, language.text("Include all subdomains"));
             }
             if let Some(error) = self.rules_error.clone() {
                 ui.label(
@@ -1040,14 +1009,11 @@ impl App {
             // The read-only 90DNS list: why some names answer Banned.
             let summary = format!(
                 "{} · {banned_count} {}",
-                language.text("Liste de blocage 90DNS", "90DNS block list"),
-                language.text("domaines", "domains"),
+                language.text("90DNS block list"),
+                language.text("domains"),
             );
             let summary = match &ban_updated {
-                Some(date) => format!(
-                    "{summary} · {} {date}",
-                    language.text("mise à jour le", "updated on")
-                ),
+                Some(date) => format!("{summary} · {} {date}", language.text("updated on")),
                 None => summary,
             };
             let ban_open = self.ban_open;
@@ -1058,7 +1024,7 @@ impl App {
             if ban_open {
                 ui.horizontal(|ui| {
                     let search = egui::TextEdit::singleline(&mut self.ban_search)
-                        .hint_text(language.text("Rechercher", "Search"))
+                        .hint_text(language.text("Search"))
                         .desired_width(200.0);
                     ui.add(search);
                 });
@@ -1078,7 +1044,7 @@ impl App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new(language.text("(lecture seule)", "(read-only)"))
+                            RichText::new(language.text("(read-only)"))
                                 .small()
                                 .color(crate::ui::palette(ui).muted),
                         );
@@ -1089,7 +1055,7 @@ impl App {
             }
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close_clicked |= ui.button(language.text("Fermer", "Close")).clicked();
+                close_clicked |= ui.button(language.text("Close")).clicked();
             });
         });
         if let Some(index) = remove {
@@ -1105,8 +1071,8 @@ impl App {
                 // rule back where it was.
                 self.undo = Some(Undo::Rule { index, rule });
                 self.toast = Some(crate::ui::Toast::with_action(
-                    self.language.text("Règle retirée.", "Rule removed."),
-                    Some(self.language.text("Annuler", "Undo")),
+                    self.language.text("Rule removed."),
+                    Some(self.language.text("Undo")),
                 ));
             }
         }
@@ -1119,9 +1085,7 @@ impl App {
                 Ok(()) => {
                     self.rules_error = None;
                     self.toast = Some(crate::ui::Toast::new(
-                        self.language
-                            .text("Règle ajoutée.", "Rule added.")
-                            .to_owned(),
+                        self.language.text("Rule added.").to_owned(),
                     ));
                 }
                 Err(e) => {
@@ -1141,7 +1105,7 @@ impl App {
         let language = self.language;
         let mut action = None;
         ui.add_enabled_ui(!self.runner.active(), |ui| {
-            ui.menu_button(language.text("Scripts", "Scripts"), |ui| {
+            ui.menu_button(language.text("Scripts"), |ui| {
                 let mut any = false;
                 for script in runner::config::visible(&self.scripts) {
                     any = true;
@@ -1150,7 +1114,7 @@ impl App {
                             action = Some(RowAction::Run(script.clone(), ip, false));
                             ui.close();
                         }
-                        let update = language.text("Mettre à jour et lancer", "Update and run");
+                        let update = language.text("Update and run");
                         if ui.button(update).clicked() {
                             action = Some(RowAction::Run(script.clone(), ip, true));
                             ui.close();
@@ -1158,7 +1122,7 @@ impl App {
                     });
                 }
                 if !any {
-                    ui.label(language.text("Aucun script", "No scripts"));
+                    ui.label(language.text("No scripts"));
                 }
             });
         });
@@ -1203,19 +1167,18 @@ impl App {
         let (mut run, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("run_confirm")).show(ctx, |ui| {
             ui.set_max_width(460.0);
-            ui.heading(RichText::new(language.text("Exécuter du code tiers ?", "Run third-party code?")).strong());
+            ui.heading(RichText::new(language.text("Run third-party code?")).strong());
             ui.add_space(4.0);
             ui.label(language.text(
-                "Ce script va télécharger et exécuter du code tiers sur cet ordinateur, avec vos droits. Source :",
                 "This script will download and run third-party code on this computer, with your privileges. Source:",
             ));
             ui.monospace(&url);
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let colors = crate::ui::palette(ui);
-                run |= crate::ui::accent_button(ui, language.text("Lancer", "Run"), colors.success)
+                run |= crate::ui::accent_button(ui, language.text("Run"), colors.success)
                     .clicked();
-                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+                cancel |= ui.button(language.text("Cancel")).clicked();
             });
         });
         if run {
@@ -1237,16 +1200,13 @@ impl App {
         let active = self.runner.active();
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.heading(RichText::new(language.text("Console", "Console")).strong());
+            ui.heading(RichText::new(language.text("Console")).strong());
             let detail = match &status {
                 Status::Running { script, ip } => format!("{script} ({ip})"),
                 Status::Done { code } => {
-                    format!(
-                        "{} {code}",
-                        language.text("Terminé, code", "Finished, exit")
-                    )
+                    format!("{} {code}", language.text("Finished, exit"))
                 }
-                Status::Stopped => language.text("Arrêté", "Run stopped").to_string(),
+                Status::Stopped => language.text("Run stopped").to_string(),
                 Status::Failed { message } => language.message(message),
                 Status::Idle => String::new(),
             };
@@ -1255,14 +1215,14 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(active, egui::Button::new(language.text("Arrêter", "Stop")))
+                    .add_enabled(active, egui::Button::new(language.text("Stop")))
                     .clicked()
                 {
                     self.runner.stop();
                 }
                 // Close the console: the output is gone and the panel
                 // disappears until the next run.
-                if ui.button(language.text("Fermer", "Close")).clicked() {
+                if ui.button(language.text("Close")).clicked() {
                     self.runner.clear_console();
                     self.console_hidden = true;
                 }
@@ -1296,7 +1256,7 @@ impl App {
             .iter()
             .filter(|row| device_ip(row.source).is_some())
             .count();
-        let title = format!("{} · {count}", language.text("Équipements", "Devices"));
+        let title = format!("{} · {count}", language.text("Devices"));
         // The header buttons only raise flags: applying them after the
         // card keeps the two closures from borrowing the app at once.
         let (mut open_rules, mut open_add, mut reset) = (false, false, false);
@@ -1306,33 +1266,27 @@ impl App {
             &title,
             |ui| {
                 let more = crate::ui::icon_button(ui, crate::ui::Icon::Dots)
-                    .on_hover_text(language.text("Plus d'actions", "More actions"));
+                    .on_hover_text(language.text("More actions"));
                 egui::Popup::menu(&more).show(|ui| {
-                    if ui
-                        .button(language.text("Réinitialiser les compteurs", "Reset counters"))
-                        .clicked()
-                    {
+                    if ui.button(language.text("Reset counters")).clicked() {
                         reset = true;
                         ui.close();
                     }
-                    if ui
-                        .button(language.text("Domaines masqués…", "Hidden domains…"))
-                        .clicked()
-                    {
+                    if ui.button(language.text("Hidden domains…")).clicked() {
                         open_hidden = true;
                         ui.close();
                     }
                 });
                 // The rule count only shows once there is one.
                 let rules_label = if rules > 0 {
-                    format!("{} · {rules}", language.text("Règles DNS", "DNS rules"))
+                    format!("{} · {rules}", language.text("DNS rules"))
                 } else {
-                    language.text("Règles DNS", "DNS rules").to_owned()
+                    language.text("DNS rules").to_owned()
                 };
                 if ui.button(rules_label).clicked() {
                     open_rules = true;
                 }
-                if ui.button(language.text("+ Ajouter", "+ Add")).clicked() {
+                if ui.button(language.text("+ Add")).clicked() {
                     open_add = true;
                 }
             },
@@ -1363,25 +1317,21 @@ impl App {
                         .resizable(false)
                         .auto_shrink(false);
                     let counter_titles = [
-                        language.text("Refus", "Refused"),
-                        language.text("Succès", "Success"),
+                        language.text("Refused"),
+                        language.text("Success"),
                         "HTTP",
-                        language.text("Autres", "Others"),
+                        language.text("Others"),
                     ];
                     table
                         .header(24.0, |mut header| {
                             header.col(|ui| {
                                 ui.label(
-                                    RichText::new(language.text("Équipement", "Device"))
-                                        .heading()
-                                        .size(14.0),
+                                    RichText::new(language.text("Device")).heading().size(14.0),
                                 );
                             });
                             header.col(|ui| {
                                 ui.label(
-                                    RichText::new(language.text("Origine", "Origin"))
-                                        .heading()
-                                        .size(14.0),
+                                    RichText::new(language.text("Origin")).heading().size(14.0),
                                 );
                             });
                             for title in counter_titles {
@@ -1408,11 +1358,9 @@ impl App {
                                     table_row.col(|ui| {
                                         let text = match source {
                                             Source::Device(_) if row.added => {
-                                                language.text("Ajouté", "Added")
+                                                language.text("Added")
                                             }
-                                            Source::Device(_) => {
-                                                language.text("Détecté", "Detected")
-                                            }
+                                            Source::Device(_) => language.text("Detected"),
                                             Source::Overflow | Source::Server => "",
                                         };
                                         // A quiet badge rather than bare gray
@@ -1456,10 +1404,9 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(language.text(
-                        "Compteurs et historique conservés en mémoire pendant cette session.",
-                        "Counters and history are kept in memory for this session.",
-                    ))
+                    RichText::new(
+                        language.text("Counters and history are kept in memory for this session."),
+                    )
                     .small()
                     .color(crate::ui::palette(ui).muted),
                 );
@@ -1494,12 +1441,10 @@ impl App {
         let (mut add, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("add_device")).show(ctx, |ui| {
             ui.set_max_width(380.0);
-            ui.heading(
-                RichText::new(language.text("Ajouter un équipement", "Add a device")).strong(),
-            );
+            ui.heading(RichText::new(language.text("Add a device")).strong());
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                fixed_label(ui, language.text("Adresse IPv4", "IPv4 address"), 130.0);
+                fixed_label(ui, language.text("IPv4 address"), 130.0);
                 ui.vertical(|ui| {
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut self.new_device)
@@ -1523,11 +1468,7 @@ impl App {
                 });
             });
             ui.horizontal(|ui| {
-                fixed_label(
-                    ui,
-                    language.text("Nom (facultatif)", "Name (optional)"),
-                    130.0,
-                );
+                fixed_label(ui, language.text("Name (optional)"), 130.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.new_name)
                         .desired_width(200.0)
@@ -1539,10 +1480,8 @@ impl App {
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let colors = crate::ui::palette(ui);
-                add |=
-                    crate::ui::accent_button(ui, language.text("Ajouter", "Add"), colors.success)
-                        .clicked();
-                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+                add |= crate::ui::accent_button(ui, language.text("Add"), colors.success).clicked();
+                cancel |= ui.button(language.text("Cancel")).clicked();
             });
         });
         if add {
@@ -1551,9 +1490,7 @@ impl App {
                     self.add_open = false;
                     self.add_error = None;
                     self.toast = Some(crate::ui::Toast::new(
-                        self.language
-                            .text("Équipement ajouté.", "Device added.")
-                            .to_owned(),
+                        self.language.text("Device added.").to_owned(),
                     ));
                 }
                 Err(e) => self.add_error = Some(e),
@@ -1573,27 +1510,15 @@ impl App {
         let (mut reset, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("confirm_clear")).show(ctx, |ui| {
             ui.set_max_width(380.0);
-            ui.heading(
-                RichText::new(
-                    language.text("Réinitialiser les compteurs ?", "Reset the counters?"),
-                )
-                .strong(),
-            );
+            ui.heading(RichText::new(language.text("Reset the counters?")).strong());
             ui.add_space(6.0);
-            ui.label(language.text(
-                "Les compteurs et l'historique de cette session seront effacés.",
-                "This session's counters and history will be erased.",
-            ));
+            ui.label(language.text("This session's counters and history will be erased."));
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let colors = crate::ui::palette(ui);
-                reset |= crate::ui::accent_button(
-                    ui,
-                    language.text("Réinitialiser", "Reset"),
-                    colors.error,
-                )
-                .clicked();
-                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+                reset |=
+                    crate::ui::accent_button(ui, language.text("Reset"), colors.error).clicked();
+                cancel |= ui.button(language.text("Cancel")).clicked();
             });
         });
         if reset {
@@ -1605,9 +1530,8 @@ impl App {
             self.confirm_clear = false;
             self.undo = Some(Undo::Counters { entries, counters });
             self.toast = Some(crate::ui::Toast::with_action(
-                self.language
-                    .text("Compteurs réinitialisés.", "Counters reset."),
-                Some(self.language.text("Annuler", "Undo")),
+                self.language.text("Counters reset."),
+                Some(self.language.text("Undo")),
             ));
         } else if cancel || modal.should_close() {
             self.confirm_clear = false;
@@ -1647,10 +1571,8 @@ impl App {
             let language = self.language;
             cell = cell.on_hover_ui(move |ui| {
                 ui.label(match neighbors.mac(ip) {
-                    Some(mac) => format!("{} {mac}", language.text("MAC :", "MAC:")),
-                    None => language
-                        .text("Adresse MAC inconnue", "Unknown MAC address")
-                        .into(),
+                    Some(mac) => format!("{} {mac}", language.text("MAC:")),
+                    None => language.text("Unknown MAC address").into(),
                 });
             });
         }
@@ -1673,7 +1595,7 @@ impl App {
     fn row_actions(&self, ui: &mut egui::Ui, source: Source, action: &mut Option<RowAction>) {
         let language = self.language;
         ui.horizontal(|ui| {
-            if ui.button(language.text("Trafic", "Traffic")).clicked() {
+            if ui.button(language.text("Traffic")).clicked() {
                 *action = Some(RowAction::Traffic(source));
             }
             if let Some(ip) = device_ip(source)
@@ -1686,7 +1608,7 @@ impl App {
             // no menu button that would open empty.
             if device_ip(source).is_some() {
                 let dots = crate::ui::icon_button(ui, crate::ui::Icon::Dots)
-                    .on_hover_text(language.text("Actions", "Actions"));
+                    .on_hover_text(language.text("Actions"));
                 egui::Popup::menu(&dots).show(|ui| self.row_menu(ui, source, action));
             }
         });
@@ -1698,24 +1620,22 @@ impl App {
         let Some(ip) = device_ip(source) else {
             return;
         };
-        if ui.button(language.text("Nommer", "Rename")).clicked() {
+        if ui.button(language.text("Rename")).clicked() {
             *action = Some(RowAction::Name(ip));
             ui.close();
         }
-        if ui.button(language.text("Copier l'IP", "Copy IP")).clicked() {
+        if ui.button(language.text("Copy IP")).clicked() {
             *action = Some(RowAction::CopyIp(ip));
             ui.close();
         }
         if let Some(mac) = self.neighbors.mac(ip)
-            && ui
-                .button(language.text("Copier la MAC", "Copy MAC"))
-                .clicked()
+            && ui.button(language.text("Copy MAC")).clicked()
         {
             *action = Some(RowAction::CopyMac(mac));
             ui.close();
         }
         if self.devices.get(&ip).is_some_and(|device| device.added)
-            && ui.button(language.text("Retirer", "Remove")).clicked()
+            && ui.button(language.text("Remove")).clicked()
         {
             *action = Some(RowAction::Remove(ip));
             ui.close();
@@ -1734,7 +1654,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.set_max_width(460.0);
                 ui.add_space(8.0);
-                ui.label(language.text("Aucun équipement pour l'instant.", "No device yet."));
+                ui.label(language.text("No device yet."));
                 ui.add_space(6.0);
                 // Step one follows the service state: a painted check
                 // once the services run.
@@ -1742,26 +1662,18 @@ impl App {
                     crate::ui::icon_label(
                         ui,
                         crate::ui::Icon::Check,
-                        language
-                            .text("DNS + HTTP démarrés.", "DNS + HTTP running.")
-                            .to_owned(),
+                        language.text("DNS + HTTP running.").to_owned(),
                         colors.success,
                     );
                 } else {
                     ui.label(
-                        RichText::new(
-                            language.text("1. Démarrez DNS + HTTP.", "1. Start DNS + HTTP."),
-                        )
-                        .color(colors.muted),
+                        RichText::new(language.text("1. Start DNS + HTTP.")).color(colors.muted),
                     );
                 }
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(language.text(
-                            "2. Sur la console, réglez le DNS primaire sur",
-                            "2. On the console, set the primary DNS to",
-                        ))
-                        .color(colors.muted),
+                        RichText::new(language.text("2. On the console, set the primary DNS to"))
+                            .color(colors.muted),
                     );
                     ui.label(
                         RichText::new(self.answer.trim().to_owned())
@@ -1771,19 +1683,15 @@ impl App {
                     ui.label(RichText::new(".").color(colors.muted));
                 });
                 ui.label(
-                    RichText::new(language.text(
-                        "3. Lancez le test de connexion : la console apparaîtra ici.",
-                        "3. Run the connection test: the console will show up here.",
-                    ))
+                    RichText::new(
+                        language.text("3. Run the connection test: the console will show up here."),
+                    )
                     .color(colors.muted),
                 );
                 ui.add_space(8.0);
                 // The guide: the README of the active language, from
                 // the repository named in Cargo.toml.
-                if ui
-                    .button(language.text("Guide de configuration", "Configuration guide"))
-                    .clicked()
-                {
+                if ui.button(language.text("Configuration guide")).clicked() {
                     ui.ctx()
                         .open_url(egui::OpenUrl::new_tab(repository_file(readme_file(
                             self.language,
@@ -1826,17 +1734,13 @@ impl App {
             RowAction::CopyIp(ip) => {
                 ctx.copy_text(ip.to_string());
                 self.toast = Some(crate::ui::Toast::new(
-                    self.language
-                        .text("Adresse IP copiée.", "IP address copied.")
-                        .to_owned(),
+                    self.language.text("IP address copied.").to_owned(),
                 ));
             }
             RowAction::CopyMac(mac) => {
                 ctx.copy_text(mac);
                 self.toast = Some(crate::ui::Toast::new(
-                    self.language
-                        .text("Adresse MAC copiée.", "MAC address copied.")
-                        .to_owned(),
+                    self.language.text("MAC address copied.").to_owned(),
                 ));
             }
         }
@@ -1853,7 +1757,7 @@ impl App {
                 .and_then(|device| device.name.as_deref());
             let title = format!(
                 "{} {}",
-                language.text("Trafic de", "Traffic of"),
+                language.text("Traffic of"),
                 name.map_or(label.clone(), |name| format!("{name} ({label})"))
             );
             let entries = self.history.entries_of(source);
@@ -1947,11 +1851,10 @@ impl App {
         let add = &mut self.hidden_add;
         let modal = egui::Modal::new(egui::Id::unique("hidden_domains")).show(ctx, |ui| {
             ui.set_max_width(480.0);
-            ui.heading(RichText::new(language.text("Domaines masqués", "Hidden domains")).strong());
+            ui.heading(RichText::new(language.text("Hidden domains")).strong());
             ui.add_space(4.0);
             ui.label(
                 RichText::new(language.text(
-                    "Leurs lignes n'apparaissent plus dans les fenêtres de trafic. Les réponses DNS et les compteurs ne changent pas.",
                     "Their lines no longer show in the traffic windows. DNS answers and counters do not change.",
                 ))
                 .small()
@@ -1961,7 +1864,6 @@ impl App {
             ui.checkbox(
                 &mut banned,
                 language.text(
-                    "Masquer les domaines de la liste de blocage 90DNS",
                     "Hide the domains of the 90DNS block list",
                 ),
             );
@@ -1969,7 +1871,7 @@ impl App {
             ui.label(
                 RichText::new(format!(
                     "{} ({})",
-                    language.text("Domaines masqués à la main", "Domains hidden by hand"),
+                    language.text("Domains hidden by hand"),
                     rules.len()
                 ))
                 .strong(),
@@ -1977,7 +1879,6 @@ impl App {
             if rules.is_empty() {
                 ui.label(
                     RichText::new(language.text(
-                        "Aucun pour l'instant : l'œil d'une ligne de trafic en ajoute un.",
                         "None yet: the eye of a traffic line adds one.",
                     ))
                     .color(crate::ui::palette(ui).muted),
@@ -1994,7 +1895,6 @@ impl App {
                             if rule.subdomains {
                                 ui.label(
                                     RichText::new(language.text(
-                                        "• sous-domaines inclus",
                                         "• subdomains included",
                                     ))
                                     .small()
@@ -2006,12 +1906,12 @@ impl App {
                                 |ui| {
                                     let cross = crate::ui::icon_button(ui, crate::ui::Icon::Cross)
                                         .on_hover_text(
-                                            language.text("Afficher à nouveau", "Show again"),
+                                            language.text("Show again"),
                                         );
                                     if cross.clicked() {
                                         remove = Some(index);
                                     }
-                                    if ui.button(language.text("Modifier", "Edit")).clicked() {
+                                    if ui.button(language.text("Edit")).clicked() {
                                         edit = Some(index);
                                     }
                                 },
@@ -2022,9 +1922,9 @@ impl App {
             ui.add_space(8.0);
             ui.label(
                 RichText::new(if editing.is_some() {
-                    language.text("Modifier le domaine", "Edit the domain")
+                    language.text("Edit the domain")
                 } else {
-                    language.text("Masquer un domaine", "Hide a domain")
+                    language.text("Hide a domain")
                 })
                 .strong(),
             );
@@ -2033,7 +1933,6 @@ impl App {
                     egui::TextEdit::singleline(&mut add.text)
                         .desired_width(240.0)
                         .hint_text(language.text(
-                            "exemple.com ou *.exemple.com",
                             "example.com or *.example.com",
                         )),
                 );
@@ -2044,16 +1943,16 @@ impl App {
                     field.request_focus();
                 }
                 if editing.is_some() {
-                    save |= ui.button(language.text("Enregistrer", "Save")).clicked();
-                    stop_editing |= ui.button(language.text("Annuler", "Cancel")).clicked();
+                    save |= ui.button(language.text("Save")).clicked();
+                    stop_editing |= ui.button(language.text("Cancel")).clicked();
                 } else {
-                    save |= ui.button(language.text("Masquer", "Hide")).clicked();
+                    save |= ui.button(language.text("Hide")).clicked();
                 }
             });
             if dns::is_plain_domain(&add.text) {
                 ui.checkbox(
                     &mut add.subdomains,
-                    language.text("Inclure tous les sous-domaines", "Include all subdomains"),
+                    language.text("Include all subdomains"),
                 );
             }
             if let Some(error) = self.hidden_error.clone() {
@@ -2065,7 +1964,7 @@ impl App {
             }
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close |= ui.button(language.text("Fermer", "Close")).clicked();
+                close |= ui.button(language.text("Close")).clicked();
             });
         });
         if banned != self.hidden.banned {
@@ -2128,7 +2027,6 @@ impl App {
             self.notice = Some(
                 self.language
                     .text(
-                        "NX2 Station continue dans la zone de notification ; les services restent actifs.",
                         "NX2 Station keeps running in the notification area; the services stay up.",
                     )
                     .into(),
@@ -2188,36 +2086,34 @@ impl App {
         let modal = egui::Modal::new(egui::Id::unique("close_question")).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.heading(
-                RichText::new(language.text("Fermer NX2 Station ?", "Close NX2 Station?")).strong(),
+                RichText::new(language.text("Close NX2 Station?")).strong(),
             );
             ui.add_space(6.0);
             ui.label(if can_hide {
                 language.text(
-                    "Les services sont actifs. Masquer garde DNS + HTTP en marche : la fenêtre se rouvre depuis l'icône de la zone de notification. Quitter les arrête.",
                     "The services are running. Hide keeps DNS + HTTP up: the window reopens from the notification area icon. Quit stops them.",
                 )
             } else {
                 language.text(
-                    "Les services sont actifs. Réduire garde DNS + HTTP en marche, la fenêtre reste dans la barre des tâches. Quitter les arrête.",
                     "The services are running. Minimize keeps DNS + HTTP up, the window stays in the taskbar. Quit stops them.",
                 )
             });
             ui.add_space(6.0);
             ui.checkbox(
                 &mut self.close_remember,
-                language.text("Ne plus demander", "Don't ask again"),
+                language.text("Don't ask again"),
             );
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let colors = crate::ui::palette(ui);
                 let keep = if can_hide {
-                    language.text("Masquer", "Hide")
+                    language.text("Hide")
                 } else {
-                    language.text("Réduire", "Minimize")
+                    language.text("Minimize")
                 };
                 hide |= crate::ui::accent_button(ui, keep, colors.success).clicked();
-                quit |= ui.button(language.text("Quitter", "Quit")).clicked();
-                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+                quit |= ui.button(language.text("Quit")).clicked();
+                cancel |= ui.button(language.text("Cancel")).clicked();
             });
         });
         if hide || quit {
@@ -2248,11 +2144,7 @@ impl App {
         // use, with a quiet '(system)' so the choice reads clearly.
         let selected = match self.language_override {
             Some(chosen) => chosen.native_name().to_owned(),
-            None => format!(
-                "{} ({})",
-                language.native_name(),
-                language.text("système", "system")
-            ),
+            None => format!("{} ({})", language.native_name(), language.text("system")),
         };
         let mut choice = self.language_override;
         let combo = egui::ComboBox::from_id_salt("language")
@@ -2265,11 +2157,7 @@ impl App {
                     ui.selectable_value(&mut choice, Some(listed), listed.native_name());
                 }
                 ui.separator();
-                ui.selectable_value(
-                    &mut choice,
-                    None,
-                    language.text("Langue du système", "System language"),
-                );
+                ui.selectable_value(&mut choice, None, language.text("System language"));
             });
         if choice != self.language_override {
             self.set_language_choice(choice);
@@ -2289,11 +2177,11 @@ impl App {
         // message.
         let failed = !active && self.service_failed;
         let (dot, label) = if active {
-            (colors.success, language.text("Actifs", "Running"))
+            (colors.success, language.text("Running"))
         } else if failed {
-            (colors.error, language.text("Erreur", "Error"))
+            (colors.error, language.text("Error"))
         } else {
-            (colors.muted, language.text("Arrêtés", "Stopped"))
+            (colors.muted, language.text("Stopped"))
         };
         ui.horizontal(|ui| {
             crate::ui::state_dot(ui, dot);
@@ -2304,7 +2192,7 @@ impl App {
                     // button, the same height as the Start one.
                     if ui
                         .add(
-                            egui::Button::new(language.text("Arrêter", "Stop"))
+                            egui::Button::new(language.text("Stop"))
                                 .min_size(egui::vec2(0.0, 32.0)),
                         )
                         .clicked()
@@ -2313,9 +2201,7 @@ impl App {
                     }
                 } else if crate::ui::primary_button(
                     ui,
-                    language
-                        .text("Démarrer DNS + HTTP", "Start DNS + HTTP")
-                        .to_owned(),
+                    language.text("Start DNS + HTTP").to_owned(),
                     crate::ui::Icon::Play,
                     colors.success,
                 ) {
@@ -2330,13 +2216,13 @@ impl App {
         if let Some(server) = &self.server {
             detail.push_str(&format!(
                 " · {} {}",
-                language.text("écoute", "listening on"),
+                language.text("listening on"),
                 server.dns_addr()
             ));
             detail.push_str(&format!(
                 " · {} {}",
                 server.active_connections(),
-                language.text("connexion(s)", "connection(s)")
+                language.text("connection(s)")
             ));
         }
         ui.label(RichText::new(detail).small().color(colors.muted));
@@ -2347,16 +2233,16 @@ impl App {
             // The label column is exactly as wide as the longest label
             // shown in this card, so the fields align without a gap.
             let label_width = [
-                language.text("IP de ce PC", "This PC's IP"),
-                language.text("Écouter sur", "Listen on"),
-                language.text("DNS des domaines autorisés", "DNS for allowed domains"),
+                language.text("This PC's IP"),
+                language.text("Listen on"),
+                language.text("DNS for allowed domains"),
             ]
             .iter()
             .map(|label| crate::ui::text_width(ui, label))
             .fold(f32::EPSILON, f32::max)
                 + 16.0;
             ui.horizontal(|ui| {
-                fixed_label(ui, language.text("IP de ce PC", "This PC's IP"), label_width);
+                fixed_label(ui, language.text("This PC's IP"), label_width);
                 ui.vertical(|ui| {
                     // One dropdown for the detected addresses, each
                     // naming its interface, with a free-text escape;
@@ -2379,17 +2265,15 @@ impl App {
                             .show_ui(ui, |ui| {
                                 for (interface, ip) in &locals {
                                     let label = format!("{ip} — {interface}");
-                                    let is_current = Some((interface.as_str(), *ip)) == matched.map(|(n, i)| (n.as_str(), *i));
+                                    let is_current = Some((interface.as_str(), *ip))
+                                        == matched.map(|(n, i)| (n.as_str(), *i));
                                     if ui.selectable_label(is_current, label).clicked() {
                                         picked = Some(*ip);
                                     }
                                 }
                                 ui.separator();
                                 if ui
-                                    .selectable_label(
-                                        false,
-                                        language.text("Autre…", "Other…"),
-                                    )
+                                    .selectable_label(false, language.text("Other…"))
                                     .clicked()
                                 {
                                     custom_clicked = true;
@@ -2402,10 +2286,7 @@ impl App {
                         let response = crate::ui::icon_label(
                             ui,
                             crate::ui::Icon::Check,
-                            format!(
-                                "{} « {interface} »",
-                                language.text("interface", "interface")
-                            ),
+                            format!("{} « {interface} »", language.text("interface")),
                             colors.success,
                         );
                         let _ = response;
@@ -2428,9 +2309,7 @@ impl App {
                         if self.focus_answer {
                             response.request_focus();
                         }
-                        if response.has_focus()
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                        {
+                        if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                             response.surrender_focus();
                         }
                         if response.changed() {
@@ -2442,12 +2321,9 @@ impl App {
                         }
                     }
                     ui.label(
-                        RichText::new(language.text(
-                            "Adresse à saisir comme DNS primaire sur la console",
-                            "Enter it as the primary DNS on the console",
-                        ))
-                        .small()
-                        .color(colors.muted),
+                        RichText::new(language.text("Enter it as the primary DNS on the console"))
+                            .small()
+                            .color(colors.muted),
                     );
                     // A valid address that belongs to no interface of
                     // this PC is worth a heads-up, with the detected
@@ -2460,16 +2336,15 @@ impl App {
                     {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(language.text(
-                                    "Cette adresse n'appartient à aucune interface de ce PC.",
-                                    "This address belongs to no interface of this PC.",
-                                ))
+                                RichText::new(
+                                    language
+                                        .text("This address belongs to no interface of this PC."),
+                                )
                                 .small()
                                 .color(colors.warning),
                             );
                             if let Some(best) = crate::locals::best(&self.local_ips) {
-                                let use_it =
-                                    format!("{} {best}", language.text("Utiliser", "Use"));
+                                let use_it = format!("{} {best}", language.text("Use"));
                                 if ui.small_button(use_it).clicked() {
                                     self.answer = best.to_string();
                                     self.answer_custom = false;
@@ -2489,12 +2364,9 @@ impl App {
             });
             if active {
                 ui.label(
-                    RichText::new(language.text(
-                        "Arrêtez les services pour modifier ces réglages.",
-                        "Stop the services to change these settings.",
-                    ))
-                    .small()
-                    .color(colors.muted),
+                    RichText::new(language.text("Stop the services to change these settings."))
+                        .small()
+                        .color(colors.muted),
                 );
             }
             // The rare settings, folded away by default.
@@ -2506,104 +2378,87 @@ impl App {
                 || self.listen_error.is_some()
                 || self.upstream_error.is_some()
                 || self.focus_listen;
-            let mut label = language
-                .text("Options réseau avancées", "Advanced network options")
-                .to_owned();
+            let mut label = language.text("Advanced network options").to_owned();
             if !advanced
                 && (self.listen.trim() != "0.0.0.0" || !self.override_edit.trim().is_empty())
             {
-                label.push_str(&format!(
-                    " · {}",
-                    language.text("modifiées", "changed")
-                ));
+                label.push_str(&format!(" · {}", language.text("changed")));
             }
             let (_, toggled) = crate::ui::disclosure(ui, advanced, &label);
             if toggled {
                 self.advanced_open = !self.advanced_open;
             }
-            if advanced
-            {
+            if advanced {
                 ui.indent("advanced_body", |ui| {
-                ui.horizontal(|ui| {
-                    fixed_label(ui, language.text("Écouter sur", "Listen on"), label_width);
-                    ui.vertical(|ui| {
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut self.listen)
-                                .desired_width(180.0)
-                                .hint_text("0.0.0.0")
-                                .id_salt("listen_addr"),
-                        );
-                        if self.focus_listen {
-                            response.request_focus();
-                        }
-                        if response.changed() {
-                            self.listen = self.listen.trim().to_owned();
-                            self.focus_listen = false;
-                        }
-                        if self.commit_now(&response) {
-                            self.commit_listen();
-                        }
-                        ui.label(
-                            RichText::new(language.text(
-                                "Toutes les interfaces (0.0.0.0)",
-                                "All interfaces (0.0.0.0)",
-                            ))
-                            .small()
-                            .color(colors.muted),
-                        );
-                        if let Some(error) = self.listen_error.clone() {
-                            ui.label(
-                                RichText::new(language.message(&error))
-                                    .small()
-                                    .color(colors.error),
+                    ui.horizontal(|ui| {
+                        fixed_label(ui, language.text("Listen on"), label_width);
+                        ui.vertical(|ui| {
+                            let response = ui.add(
+                                egui::TextEdit::singleline(&mut self.listen)
+                                    .desired_width(180.0)
+                                    .hint_text("0.0.0.0")
+                                    .id_salt("listen_addr"),
                             );
-                        }
+                            if self.focus_listen {
+                                response.request_focus();
+                            }
+                            if response.changed() {
+                                self.listen = self.listen.trim().to_owned();
+                                self.focus_listen = false;
+                            }
+                            if self.commit_now(&response) {
+                                self.commit_listen();
+                            }
+                            ui.label(
+                                RichText::new(language.text("All interfaces (0.0.0.0)"))
+                                    .small()
+                                    .color(colors.muted),
+                            );
+                            if let Some(error) = self.listen_error.clone() {
+                                ui.label(
+                                    RichText::new(language.message(&error))
+                                        .small()
+                                        .color(colors.error),
+                                );
+                            }
+                        });
                     });
-                });
-                ui.horizontal(|ui| {
-                    fixed_label(
-                        ui,
-                        language.text("DNS des domaines autorisés", "DNS for allowed domains"),
-                        label_width,
-                    );
-                    ui.vertical(|ui| {
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut self.override_edit)
-                                .desired_width(180.0)
-                                .hint_text(language.text(
-                                    "Automatique (DNS du PC)",
-                                    "Automatic (the PC's DNS)",
-                                ))
-                                .id_salt("upstream_override"),
-                        );
-                        if response.changed() {
-                            self.commit_upstream_live();
-                        }
-                        if self.commit_now(&response) {
-                            self.commit_upstream_live();
-                            self.upstream_error = if self.upstream_is_valid() {
-                                None
-                            } else {
-                                Some("Adresse DNS amont invalide.".into())
-                            };
-                        }
-                        ui.label(
+                    ui.horizontal(|ui| {
+                        fixed_label(ui, language.text("DNS for allowed domains"), label_width);
+                        ui.vertical(|ui| {
+                            let response = ui.add(
+                                egui::TextEdit::singleline(&mut self.override_edit)
+                                    .desired_width(180.0)
+                                    .hint_text(language.text("Automatic (the PC's DNS)"))
+                                    .id_salt("upstream_override"),
+                            );
+                            if response.changed() {
+                                self.commit_upstream_live();
+                            }
+                            if self.commit_now(&response) {
+                                self.commit_upstream_live();
+                                self.upstream_error = if self.upstream_is_valid() {
+                                    None
+                                } else {
+                                    Some("Adresse DNS amont invalide.".into())
+                                };
+                            }
+                            ui.label(
                             RichText::new(language.text(
-                                "Adresse IP, ip:port ou [adresse]:port pour IPv6 ; vide = automatique",
                                 "IP address, ip:port or [address]:port for IPv6; empty = automatic",
                             ))
                             .small()
                             .color(colors.muted),
                         );
-                        if let Some(error) = self.upstream_error.clone() {
-                            ui.label(
-                                RichText::new(language.message(&error))
-                                    .small()
-                                    .color(colors.error),
-                            );
-                        }
+                            if let Some(error) = self.upstream_error.clone() {
+                                ui.label(
+                                    RichText::new(language.message(&error))
+                                        .small()
+                                        .color(colors.error),
+                                );
+                            }
+                        });
                     });
-                });
                 });
             }
         });
@@ -2612,25 +2467,23 @@ impl App {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(language.text("Sur la console :", "On the console:"))
+                RichText::new(language.text("On the console:"))
                     .small()
                     .color(colors.muted),
             );
             ui.label(
                 RichText::new(format!(
                     "{} {} · {} 0.0.0.0",
-                    language.text("DNS primaire", "Primary DNS"),
+                    language.text("Primary DNS"),
                     self.answer.trim(),
-                    language.text("secondaire", "secondary")
+                    language.text("secondary")
                 ))
                 .monospace(),
             );
-            if ui.button(language.text("Copier", "Copy")).clicked() {
+            if ui.button(language.text("Copy")).clicked() {
                 ui.ctx().copy_text(self.answer.trim().to_owned());
                 self.toast = Some(crate::ui::Toast::new(
-                    self.language
-                        .text("Adresse copiée.", "Address copied.")
-                        .to_owned(),
+                    self.language.text("Address copied.").to_owned(),
                 ));
             }
         });
@@ -2701,9 +2554,7 @@ impl App {
                 self.config = cfg;
                 let _ = self.persist();
                 self.toast = Some(crate::ui::Toast::new(
-                    self.language
-                        .text("Paramètres enregistrés", "Settings saved")
-                        .to_owned(),
+                    self.language.text("Settings saved").to_owned(),
                 ));
             }
             Err(e) => {
@@ -2723,31 +2574,25 @@ impl App {
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_max_width(420.0);
-            ui.heading(RichText::new(language.text("Paramètres", "Settings")).strong());
+            ui.heading(RichText::new(language.text("Settings")).strong());
             ui.add_space(8.0);
-            ui.label(RichText::new(language.text("Apparence", "Appearance")).strong());
+            ui.label(RichText::new(language.text("Appearance")).strong());
             // One label column, so the three controls line up.
             const LABELS: f32 = 130.0;
             ui.horizontal(|ui| {
-                fixed_label(ui, language.text("Langue", "Language"), LABELS);
+                fixed_label(ui, language.text("Language"), LABELS);
                 self.language_choice(ui);
             });
             ui.horizontal(|ui| {
-                fixed_label(ui, language.text("Thème", "Theme"), LABELS);
+                fixed_label(ui, language.text("Theme"), LABELS);
                 let mut theme = self.theme;
                 for (value, label) in [
                     (
                         crate::ui::theme::ThemeChoice::System,
-                        language.text("Système", "System"),
+                        language.text("System"),
                     ),
-                    (
-                        crate::ui::theme::ThemeChoice::Light,
-                        language.text("Clair", "Light"),
-                    ),
-                    (
-                        crate::ui::theme::ThemeChoice::Dark,
-                        language.text("Sombre", "Dark"),
-                    ),
+                    (crate::ui::theme::ThemeChoice::Light, language.text("Light")),
+                    (crate::ui::theme::ThemeChoice::Dark, language.text("Dark")),
                 ] {
                     ui.selectable_value(&mut theme, value, label);
                 }
@@ -2758,7 +2603,7 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                fixed_label(ui, language.text("Taille du texte", "Text size"), LABELS);
+                fixed_label(ui, language.text("Text size"), LABELS);
                 let mut zoom = self.zoom;
                 let presets = [
                     (0.9, "90 %"),
@@ -2793,18 +2638,12 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                fixed_label(ui, language.text("À la fermeture", "On close"), LABELS);
+                fixed_label(ui, language.text("On close"), LABELS);
                 let mut action = self.close_action;
                 for (value, label) in [
-                    (None, language.text("Demander", "Ask")),
-                    (
-                        Some(i18n::CloseAction::Hide),
-                        language.text("Masquer", "Hide"),
-                    ),
-                    (
-                        Some(i18n::CloseAction::Quit),
-                        language.text("Quitter", "Quit"),
-                    ),
+                    (None, language.text("Ask")),
+                    (Some(i18n::CloseAction::Hide), language.text("Hide")),
+                    (Some(i18n::CloseAction::Quit), language.text("Quit")),
                 ] {
                     ui.selectable_value(&mut action, value, label);
                 }
@@ -2814,36 +2653,30 @@ impl App {
                 }
             });
             ui.label(
-                RichText::new(language.text(
-                    "S'applique quand les services tournent ; à l'arrêt, fermer quitte.",
-                    "Applies while the services run; when stopped, closing quits.",
-                ))
+                RichText::new(
+                    language.text("Applies while the services run; when stopped, closing quits."),
+                )
                 .small()
                 .color(crate::ui::palette(ui).muted),
             );
             ui.add_space(6.0);
-            ui.label(RichText::new(language.text("Scripts", "Scripts")).strong());
-            let label = language.text(
-                "Toujours télécharger des runtimes dédiés (ignorer Node.js / Python installés)",
-                "Always download dedicated runtimes (ignore installed Node.js / Python)",
-            );
+            ui.label(RichText::new(language.text("Scripts")).strong());
+            let label = language
+                .text("Always download dedicated runtimes (ignore installed Node.js / Python)");
             if ui.checkbox(&mut self.force_standalone, label).changed() {
                 let _ = self.persist();
             }
             ui.add_space(6.0);
-            ui.label(RichText::new(language.text("À propos", "About")).strong());
+            ui.label(RichText::new(language.text("About")).strong());
             ui.label(format!(
                 "NX2 Station {} · {}",
                 env!("CARGO_PKG_VERSION"),
-                language.text("Licence MIT", "MIT license")
+                language.text("MIT license")
             ));
             ui.horizontal_wrapped(|ui| {
                 // A link moves to the next row whole, never cut in two.
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                if ui
-                    .link(language.text("Guide de configuration", "Configuration guide"))
-                    .clicked()
-                {
+                if ui.link(language.text("Configuration guide")).clicked() {
                     ui.ctx()
                         .open_url(egui::OpenUrl::new_tab(repository_file(readme_file(
                             language,
@@ -2851,19 +2684,14 @@ impl App {
                 }
                 // Only offered when the settings file has a home.
                 if let Some(folder) = self.path.as_deref().and_then(Path::parent)
-                    && ui
-                        .link(language.text("Dossier de configuration", "Configuration folder"))
-                        .clicked()
+                    && ui.link(language.text("Configuration folder")).clicked()
                 {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
                         "file://{}",
                         folder.display()
                     )));
                 }
-                if ui
-                    .link(language.text("Notices tierces", "Third-party notices"))
-                    .clicked()
-                {
+                if ui.link(language.text("Third-party notices")).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(repository_file(
                         "THIRD_PARTY_NOTICES.md",
                     )));
@@ -2871,7 +2699,7 @@ impl App {
             });
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close |= ui.button(language.text("Fermer", "Close")).clicked();
+                close |= ui.button(language.text("Close")).clicked();
             });
         });
         if close || modal.should_close() {
@@ -2934,11 +2762,9 @@ impl eframe::App for App {
                     // the header's controls.
                     if ui.available_width() >= 600.0 {
                         ui.label(
-                            RichText::new(
-                                language.text("Réseau local Nintendo", "Nintendo local network"),
-                            )
-                            .small()
-                            .weak(),
+                            RichText::new(language.text("Nintendo local network"))
+                                .small()
+                                .weak(),
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2956,17 +2782,15 @@ impl eframe::App for App {
                             // What each button does, said out loud: x
                             // hides without stopping the services.
                             let tip = match kind {
-                                crate::ui::WindowButton::Close => language.text("Fermer", "Close"),
+                                crate::ui::WindowButton::Close => language.text("Close"),
                                 crate::ui::WindowButton::Maximize => {
                                     if maximized {
-                                        language.text("Restaurer", "Restore")
+                                        language.text("Restore")
                                     } else {
-                                        language.text("Agrandir", "Maximize")
+                                        language.text("Maximize")
                                     }
                                 }
-                                crate::ui::WindowButton::Minimize => {
-                                    language.text("Réduire", "Minimize")
-                                }
+                                crate::ui::WindowButton::Minimize => language.text("Minimize"),
                             };
                             response.on_hover_text(tip);
                             if should_hide {
@@ -2976,7 +2800,7 @@ impl eframe::App for App {
                         }
                         ui.add_space(8.0);
                         let settings = crate::ui::icon_button(ui, crate::ui::Icon::Gear)
-                            .on_hover_text(language.text("Paramètres", "Settings"));
+                            .on_hover_text(language.text("Settings"));
                         if settings.clicked() {
                             self.settings_open = !self.settings_open;
                         }
@@ -3039,7 +2863,7 @@ impl eframe::App for App {
                     ui,
                     crate::ui::Severity::Error,
                     language.message(&error),
-                    language.text("Effacer le message", "Dismiss"),
+                    language.text("Dismiss"),
                 )
             {
                 self.error = None;
@@ -3050,7 +2874,7 @@ impl eframe::App for App {
                     ui,
                     crate::ui::Severity::Info,
                     language.message(&notice),
-                    language.text("Effacer le message", "Dismiss"),
+                    language.text("Dismiss"),
                 )
             {
                 self.notice = None;
@@ -3062,7 +2886,7 @@ impl eframe::App for App {
                 .id_salt("main_cards")
                 .auto_shrink(false)
                 .show(ui, |ui| {
-                    crate::ui::card(ui, language.text("Services", "Services"), |ui| {
+                    crate::ui::card(ui, language.text("Services"), |ui| {
                         self.services_card(ui);
                     });
                     ui.add_space(16.0);
@@ -3154,7 +2978,7 @@ impl eframe::App for App {
 fn source_label(language: Language, source: Source) -> String {
     match source {
         Source::Device(ip) => ip.to_string(),
-        Source::Overflow => language.text("autres équipements", "other devices").into(),
+        Source::Overflow => language.text("other devices").into(),
         Source::Server => language.message("serveur"),
     }
 }
@@ -3385,15 +3209,15 @@ fn traffic_ui(
                     let should_close = kind.clicked(&response, ui.ctx(), maximized);
                     let rect = response.rect;
                     let tip = match kind {
-                        crate::ui::WindowButton::Close => language.text("Fermer", "Close"),
+                        crate::ui::WindowButton::Close => language.text("Close"),
                         crate::ui::WindowButton::Maximize => {
                             if maximized {
-                                language.text("Restaurer", "Restore")
+                                language.text("Restore")
                             } else {
-                                language.text("Agrandir", "Maximize")
+                                language.text("Maximize")
                             }
                         }
-                        crate::ui::WindowButton::Minimize => language.text("Réduire", "Minimize"),
+                        crate::ui::WindowButton::Minimize => language.text("Minimize"),
                     };
                     response.on_hover_text(tip);
                     if should_close {
@@ -3459,28 +3283,16 @@ fn traffic_ui(
             .count();
         ui.horizontal(|ui| {
             for (value, label, count) in [
-                (
-                    QuickFilter::All,
-                    language.text("Tout", "All"),
-                    entries.len(),
-                ),
+                (QuickFilter::All, language.text("All"), entries.len()),
                 (
                     QuickFilter::Refused,
-                    language.text("Refusés", "Refused"),
+                    language.text("filter|Refused"),
                     refused,
                 ),
-                (
-                    QuickFilter::Success,
-                    language.text("Succès", "Success"),
-                    success,
-                ),
+                (QuickFilter::Success, language.text("Success"), success),
                 (QuickFilter::Http, "HTTP", http),
                 // A quick filter for bans only once there is one.
-                (
-                    QuickFilter::Banned,
-                    language.text("Bannis", "Banned"),
-                    banned,
-                ),
+                (QuickFilter::Banned, language.text("filter|Banned"), banned),
             ] {
                 if value == QuickFilter::Banned && count == 0 {
                     continue;
@@ -3492,17 +3304,11 @@ fn traffic_ui(
             }
             // What is left out, and the way to its list.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button(language.text("Domaines masqués…", "Hidden domains…"))
-                    .clicked()
-                {
+                if ui.button(language.text("Hidden domains…")).clicked() {
                     ask.manage = true;
                 }
                 if hidden_count > 0 {
-                    let label = format!(
-                        "{} · {hidden_count}",
-                        language.text("Afficher les masqués", "Show hidden")
-                    );
+                    let label = format!("{} · {hidden_count}", language.text("Show hidden"));
                     if ui.selectable_label(view.show_hidden, label).clicked() {
                         view.show_hidden = !view.show_hidden;
                     }
@@ -3513,7 +3319,7 @@ fn traffic_ui(
             // Ctrl+F lands in the search; Escape empties it.
             let wants_focus = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F));
             let field = egui::TextEdit::singleline(&mut view.text)
-                .hint_text(language.text("Filtrer", "Filter"))
+                .hint_text(language.text("Filter"))
                 .desired_width(220.0)
                 .id_salt("traffic_filter");
             let response = ui.add(field);
@@ -3542,11 +3348,7 @@ fn traffic_ui(
                 quick_ok && matches(entry, language, &lowercase)
             })
             .collect();
-        ui.label(format!(
-            "{} {}",
-            shown.len(),
-            language.text("ligne(s)", "line(s)")
-        ));
+        ui.label(format!("{} {}", shown.len(), language.text("line(s)")));
         // The table: the header stays visible while the rows scroll,
         // and the colours follow the result, always with its text.
         let plain = ui.visuals().text_color();
@@ -3565,12 +3367,12 @@ fn traffic_ui(
         table
             .header(24.0, |mut header| {
                 for title in [
-                    language.text("Heure", "Time"),
+                    language.text("Time"),
                     "Client",
-                    language.text("Service", "Service"),
-                    language.text("Domaine / chemin", "Domain / path"),
-                    language.text("Type", "Type"),
-                    language.text("Résultat", "Result"),
+                    language.text("Service"),
+                    language.text("Domain / path"),
+                    language.text("Type"),
+                    language.text("Result"),
                     "",
                 ] {
                     header.col(|ui| {
@@ -3616,32 +3418,20 @@ fn traffic_ui(
                             // Right click: copy the domain, or allow it
                             // straight from the refused row.
                             target.context_menu(|ui| {
-                                if ui
-                                    .button(language.text("Copier le domaine", "Copy domain"))
-                                    .clicked()
-                                {
+                                if ui.button(language.text("Copy domain")).clicked() {
                                     ui.ctx().copy_text(entry.target.clone());
                                     ui.close();
                                 }
                                 if entry.category == Category::DnsRefused
                                     && dns::is_plain_domain(&entry.target)
-                                    && ui
-                                        .button(
-                                            language
-                                                .text("Autoriser ce domaine", "Allow this domain"),
-                                        )
-                                        .clicked()
+                                    && ui.button(language.text("Allow this domain")).clicked()
                                 {
                                     allow_here = Some(entry.target.clone());
                                     ui.close();
                                 }
                                 if dns::is_plain_domain(&entry.target)
                                     && !hidden.covers(entry)
-                                    && ui
-                                        .button(
-                                            language.text("Masquer ce domaine", "Hide this domain"),
-                                        )
-                                        .clicked()
+                                    && ui.button(language.text("Hide this domain")).clicked()
                                 {
                                     hide_here = Some(entry.target.clone());
                                     ui.close();
@@ -3668,9 +3458,7 @@ fn traffic_ui(
                         row.col(|ui| {
                             if entry.category == Category::DnsRefused
                                 && dns::is_plain_domain(&entry.target)
-                                && ui
-                                    .small_button(language.text("Autoriser", "Allow"))
-                                    .clicked()
+                                && ui.small_button(language.text("Allow")).clicked()
                             {
                                 allow_here = Some(entry.target.clone());
                             }
@@ -3687,10 +3475,7 @@ fn traffic_ui(
                                                 crate::ui::Icon::EyeOff,
                                                 22.0,
                                             )
-                                            .on_hover_text(
-                                                language
-                                                    .text("Masquer ce domaine", "Hide this domain"),
-                                            );
+                                            .on_hover_text(language.text("Hide this domain"));
                                             if eye.clicked() {
                                                 hide_here = Some(entry.target.clone());
                                             }
@@ -3700,9 +3485,7 @@ fn traffic_ui(
                                                 crate::ui::Icon::Eye,
                                                 22.0,
                                             )
-                                            .on_hover_text(
-                                                language.text("Afficher à nouveau", "Show again"),
-                                            );
+                                            .on_hover_text(language.text("Show again"));
                                             if eye.clicked() {
                                                 unhide_here = Some(entry.target.clone());
                                             }
@@ -3725,10 +3508,9 @@ fn traffic_ui(
             });
         ui.add_space(2.0);
         ui.label(
-            RichText::new(language.text(
-                "Seules les 5 000 dernières lignes, tous équipements confondus, sont conservées.",
-                "Only the last 5,000 lines, all devices combined, are kept.",
-            ))
+            RichText::new(
+                language.text("Only the last 5,000 lines, all devices combined, are kept."),
+            )
             .small()
             .color(colors.muted),
         );

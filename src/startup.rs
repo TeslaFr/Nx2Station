@@ -95,7 +95,7 @@ pub fn show_error(message: &str) {
         .chain(Some(0))
         .collect();
     let title: Vec<u16> = language
-        .text("NX2 Station — erreur", "NX2 Station — error")
+        .text("NX2 Station — error")
         .encode_utf16()
         .chain(Some(0))
         .collect();
@@ -107,7 +107,7 @@ pub fn show_error(message: &str) {
 #[cfg(target_os = "macos")]
 pub fn show_error(message: &str) {
     let language = crate::i18n::initial_language();
-    let title = language.text("NX2 Station — erreur", "NX2 Station — error");
+    let title = language.text("NX2 Station — error");
     let message = language.message(message);
     // Arguments are passed separately; the error text is never AppleScript code.
     let script = "on run argv\n display alert (item 1 of argv) message (item 2 of argv) as critical buttons {\"OK\"} default button \"OK\"\nend run";
