@@ -683,7 +683,9 @@ impl App {
         };
         let (mut save, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("device_name")).show(ctx, |ui| {
-            ui.heading(format!("{} {ip}", language.text("Nom de", "Name of")));
+            ui.heading(
+                RichText::new(format!("{} {ip}", language.text("Nom de", "Name of"))).strong(),
+            );
             ui.label(language.text("Nom", "Name"));
             let field = ui.add(
                 egui::TextEdit::singleline(text)
@@ -734,7 +736,9 @@ impl App {
         };
         let (mut save, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("allow_domain")).show(ctx, |ui| {
-            ui.heading(language.text("Autoriser un domaine", "Allow a domain"));
+            ui.heading(
+                RichText::new(language.text("Autoriser un domaine", "Allow a domain")).strong(),
+            );
             let field = ui.add(egui::TextEdit::singleline(&mut state.text).desired_width(240.0));
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 save = true;
@@ -858,7 +862,7 @@ impl App {
             });
         let modal = egui::Modal::new(egui::Id::unique("dns_rules")).show(ctx, |ui| {
             ui.set_max_width(480.0);
-            ui.heading(language.text("Règles DNS", "DNS rules"));
+            ui.heading(RichText::new(language.text("Règles DNS", "DNS rules")).strong());
             ui.add_space(4.0);
             // The section title names its count on one line.
             ui.label(
@@ -886,6 +890,7 @@ impl App {
                 );
             }
             egui::ScrollArea::vertical()
+                .id_salt("rules_list")
                 .max_height(180.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -994,6 +999,7 @@ impl App {
                     .take(200)
                     .collect();
                 egui::ScrollArea::vertical()
+                    .id_salt("ban_list")
                     .max_height(150.0)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -1123,7 +1129,7 @@ impl App {
         let (mut run, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("run_confirm")).show(ctx, |ui| {
             ui.set_max_width(460.0);
-            ui.heading(language.text("Exécuter du code tiers ?", "Run third-party code?"));
+            ui.heading(RichText::new(language.text("Exécuter du code tiers ?", "Run third-party code?")).strong());
             ui.add_space(4.0);
             ui.label(language.text(
                 "Ce script va télécharger et exécuter du code tiers sur cet ordinateur, avec vos droits. Source :",
@@ -1157,7 +1163,7 @@ impl App {
         let active = self.runner.active();
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.heading(language.text("Console", "Console"));
+            ui.heading(RichText::new(language.text("Console", "Console")).strong());
             let detail = match &status {
                 Status::Running { script, ip } => format!("{script} ({ip})"),
                 Status::Done { code } => {
@@ -1251,7 +1257,7 @@ impl App {
             |ui| {
                 // The card fills the remaining height of the window,
                 // so an empty table leaves no dead third below it.
-                ui.set_min_height(ui.available_height());
+                ui.set_min_height(ui.available_height().max(170.0));
                 if rows.is_empty() {
                     self.empty_devices_ui(ui);
                     return;
@@ -1312,7 +1318,8 @@ impl App {
                             for row in devices {
                                 let counters = row.counters;
                                 let source = row.source;
-                                body.row(30.0, |mut table_row| {
+                                // Tall enough for a name above its address.
+                                body.row(40.0, |mut table_row| {
                                     table_row.col(|ui| {
                                         self.device_cell(ui, source, &mut action);
                                     });
@@ -1402,7 +1409,9 @@ impl App {
         let (mut add, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("add_device")).show(ctx, |ui| {
             ui.set_max_width(380.0);
-            ui.heading(language.text("Ajouter un équipement", "Add a device"));
+            ui.heading(
+                RichText::new(language.text("Ajouter un équipement", "Add a device")).strong(),
+            );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 fixed_label(ui, language.text("Adresse IPv4", "IPv4 address"), 130.0);
@@ -1479,7 +1488,12 @@ impl App {
         let (mut reset, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("confirm_clear")).show(ctx, |ui| {
             ui.set_max_width(380.0);
-            ui.heading(language.text("Réinitialiser les compteurs ?", "Reset the counters?"));
+            ui.heading(
+                RichText::new(
+                    language.text("Réinitialiser les compteurs ?", "Reset the counters?"),
+                )
+                .strong(),
+            );
             ui.add_space(6.0);
             ui.label(language.text(
                 "Les compteurs et l'historique de cette session seront effacés.",
@@ -1523,9 +1537,13 @@ impl App {
         let special = matches!(source, Source::Overflow | Source::Server);
         let address = source_label(language, source);
         let name = self.name_of(source);
-        let mut cell = ui
-            .vertical(|ui| match name {
-                Some(name) if !special => {
+        // A lone line is centred by the row itself; the two-line form
+        // stacks tightly so it fits the row without spilling over.
+        let mut cell = match name {
+            Some(name) if !special => {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(3.0);
                     ui.label(RichText::new(name).strong());
                     ui.label(
                         RichText::new(&address)
@@ -1533,15 +1551,12 @@ impl App {
                             .monospace()
                             .color(colors.muted),
                     );
-                }
-                _ if special => {
-                    ui.label(RichText::new(&address).weak().italics());
-                }
-                _ => {
-                    ui.label(RichText::new(&address).monospace());
-                }
-            })
-            .response;
+                })
+                .response
+            }
+            _ if special => ui.label(RichText::new(&address).weak().italics()),
+            _ => ui.label(RichText::new(&address).monospace()),
+        };
         if let Some(ip) = device_ip(source) {
             let neighbors = self.neighbors.clone();
             let language = self.language;
@@ -1582,9 +1597,13 @@ impl App {
             {
                 *action = Some(run);
             }
-            let dots = crate::ui::icon_button(ui, crate::ui::Icon::Dots)
-                .on_hover_text(language.text("Actions", "Actions"));
-            egui::Popup::menu(&dots).show(|ui| self.row_menu(ui, source, action));
+            // The special rows have nothing to name, copy or remove:
+            // no menu button that would open empty.
+            if device_ip(source).is_some() {
+                let dots = crate::ui::icon_button(ui, crate::ui::Icon::Dots)
+                    .on_hover_text(language.text("Actions", "Actions"));
+                egui::Popup::menu(&dots).show(|ui| self.row_menu(ui, source, action));
+            }
         });
     }
     /// The per-row menu, behind both the ... button and the right
@@ -1867,7 +1886,7 @@ impl App {
         };
         ui.horizontal(|ui| {
             crate::ui::state_dot(ui, dot);
-            ui.label(RichText::new(label).size(18.0));
+            ui.label(RichText::new(label).size(18.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if active {
                     // Stopping is not the encouraged action: a normal
@@ -2293,7 +2312,7 @@ impl App {
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_max_width(420.0);
-            ui.heading(language.text("Paramètres", "Settings"));
+            ui.heading(RichText::new(language.text("Paramètres", "Settings")).strong());
             ui.add_space(8.0);
             ui.label(RichText::new(language.text("Apparence", "Appearance")).strong());
             // One label column, so the three controls line up.
@@ -2370,6 +2389,8 @@ impl App {
                 language.text("Licence MIT", "MIT license")
             ));
             ui.horizontal_wrapped(|ui| {
+                // A link moves to the next row whole, never cut in two.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 if ui
                     .link(language.text("Guide de configuration", "Configuration guide"))
                     .clicked()
@@ -2457,15 +2478,20 @@ impl eframe::App for App {
             ui.add_space(10.0);
             let buttons = ui
                 .horizontal(|ui| {
-                    ui.heading("NX2 Station");
+                    ui.heading(RichText::new("NX2 Station").strong());
                     ui.label(RichText::new(env!("CARGO_PKG_VERSION")).small().weak());
-                    ui.label(
-                        RichText::new(
-                            language.text("Réseau local Nintendo", "Nintendo local network"),
-                        )
-                        .small()
-                        .weak(),
-                    );
+                    // The tagline gives way first when the window is
+                    // narrow or the text large: it must never run under
+                    // the header's controls.
+                    if ui.available_width() >= 600.0 {
+                        ui.label(
+                            RichText::new(
+                                language.text("Réseau local Nintendo", "Nintendo local network"),
+                            )
+                            .small()
+                            .weak(),
+                        );
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut rects = Vec::new();
                         // Window buttons grouped at the far right: ✕
@@ -2593,11 +2619,19 @@ impl eframe::App for App {
             {
                 self.notice = None;
             }
-            crate::ui::card(ui, language.text("Services", "Services"), |ui| {
-                self.services_card(ui);
-            });
-            ui.add_space(16.0);
-            self.devices_ui(ui);
+            // The cards scroll together when the window is too short
+            // for both (small window, large text, open console), so
+            // the devices never drop out of reach.
+            egui::ScrollArea::vertical()
+                .id_salt("main_cards")
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    crate::ui::card(ui, language.text("Services", "Services"), |ui| {
+                        self.services_card(ui);
+                    });
+                    ui.add_space(16.0);
+                    self.devices_ui(ui);
+                });
         });
         paint_window_border(root, window);
         // A brief confirmation floats above the bottom edge, without
@@ -2883,7 +2917,7 @@ fn traffic_ui(
         // The title bar carries the window buttons; here ✕ really
         // closes the viewport.
         let strip = ui.horizontal(|ui| {
-            ui.heading(title);
+            ui.heading(RichText::new(title).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let maximized = ui.input(|i| i.viewport().maximized).unwrap_or(false);
                 let mut rects = Vec::new();
@@ -3038,7 +3072,7 @@ fn traffic_ui(
             .striped(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(egui_extras::Column::exact(150.0))
-            .column(egui_extras::Column::initial(100.0).at_least(70.0))
+            .column(egui_extras::Column::initial(130.0).at_least(70.0))
             .column(egui_extras::Column::initial(70.0).at_least(55.0))
             .column(egui_extras::Column::remainder().at_least(120.0))
             .column(egui_extras::Column::initial(50.0).at_least(40.0))
@@ -3243,6 +3277,8 @@ mod tests {
     use nx2_station::history::{Category, Entry};
     use std::net::SocketAddr;
     use std::sync::atomic::{AtomicBool, Ordering};
+    /// Pictures of every main state, written on demand.
+    mod snapshots;
 
     /// Bounding box of the first painted text that is exactly `text`.
     fn find(out: &egui::FullOutput, text: &str) -> Option<egui::Rect> {
