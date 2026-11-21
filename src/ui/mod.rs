@@ -66,6 +66,8 @@ pub enum Icon {
     ChevronRight,
     /// The open-section chevron.
     ChevronDown,
+    /// The row-menu dots.
+    Dots,
 }
 impl Icon {
     fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
@@ -100,6 +102,13 @@ impl Icon {
                 };
                 painter.line_segment([a, b], stroke);
                 painter.line_segment([b, c], stroke);
+            }
+            Self::Dots => {
+                let radius = 1.5;
+                let spread = 5.0;
+                for dx in [-spread, 0.0, spread] {
+                    painter.circle_filled(center + egui::vec2(dx, 0.0), radius, color);
+                }
             }
             Self::Check => {
                 // A short down-right stroke then a longer up-right one.

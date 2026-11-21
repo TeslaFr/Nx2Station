@@ -1177,7 +1177,9 @@ impl App {
             ui,
             &title,
             |ui| {
-                ui.menu_button("...", |ui| {
+                let more = crate::ui::icon_button(ui, crate::ui::Icon::Dots)
+                    .on_hover_text(language.text("Plus d'actions", "More actions"));
+                egui::Popup::menu(&more).show(|ui| {
                     if ui
                         .button(language.text("Réinitialiser les compteurs", "Reset counters"))
                         .clicked()
@@ -1186,7 +1188,12 @@ impl App {
                         ui.close();
                     }
                 });
-                let rules_label = format!("{} · {rules}", language.text("Règles DNS", "DNS rules"));
+                // The rule count only shows once there is one.
+                let rules_label = if rules > 0 {
+                    format!("{} · {rules}", language.text("Règles DNS", "DNS rules"))
+                } else {
+                    language.text("Règles DNS", "DNS rules").to_owned()
+                };
                 if ui.button(rules_label).clicked() {
                     open_rules = true;
                 }
@@ -1195,90 +1202,111 @@ impl App {
                 }
             },
             |ui| {
+                // The card fills the remaining height of the window,
+                // so an empty table leaves no dead third below it.
+                ui.set_min_height(ui.available_height());
                 if rows.is_empty() {
                     self.empty_devices_ui(ui);
                     return;
                 }
                 let mut action = None;
                 let devices: Vec<&Row> = rows.iter().collect();
-                let table = egui_extras::TableBuilder::new(ui)
-                    .striped(true)
-                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    .column(egui_extras::Column::remainder().at_least(150.0))
-                    .column(egui_extras::Column::initial(70.0).at_least(45.0))
-                    .column(egui_extras::Column::exact(64.0))
-                    .column(egui_extras::Column::exact(64.0))
-                    .column(egui_extras::Column::exact(64.0))
-                    .column(egui_extras::Column::exact(64.0))
-                    .column(egui_extras::Column::exact(190.0))
-                    .resizable(false)
-                    .min_scrolled_height(100.0);
-                let counter_titles = [
-                    language.text("Refus", "Refused"),
-                    language.text("Succès", "Success"),
-                    "HTTP",
-                    language.text("Autres", "Others"),
-                ];
-                table
-                    .header(24.0, |mut header| {
-                        header.col(|ui| {
-                            ui.strong(language.text("Équipement", "Device"));
-                        });
-                        header.col(|ui| {
-                            ui.strong(language.text("Origine", "Origin"));
-                        });
-                        for title in counter_titles {
+                // The table fills everything above the footer note, and
+                // scrolls inside that space.
+                let table_height = (ui.available_height() - 30.0).max(80.0);
+                ui.allocate_ui(egui::vec2(ui.available_width(), table_height), |ui| {
+                    let table = egui_extras::TableBuilder::new(ui)
+                        .striped(true)
+                        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                        .column(egui_extras::Column::remainder().at_least(150.0))
+                        .column(egui_extras::Column::initial(70.0).at_least(45.0))
+                        .column(egui_extras::Column::exact(64.0))
+                        .column(egui_extras::Column::exact(64.0))
+                        .column(egui_extras::Column::exact(64.0))
+                        .column(egui_extras::Column::exact(64.0))
+                        .column(egui_extras::Column::exact(190.0))
+                        .resizable(false)
+                        .auto_shrink(false);
+                    let counter_titles = [
+                        language.text("Refus", "Refused"),
+                        language.text("Succès", "Success"),
+                        "HTTP",
+                        language.text("Autres", "Others"),
+                    ];
+                    table
+                        .header(24.0, |mut header| {
                             header.col(|ui| {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.strong(title);
-                                    },
-                                );
+                                ui.strong(language.text("Équipement", "Device"));
                             });
-                        }
-                        header.col(|_| {});
-                    })
-                    .body(|mut body| {
-                        for row in devices {
-                            let counters = row.counters;
-                            let source = row.source;
-                            body.row(30.0, |mut table_row| {
-                                table_row.col(|ui| {
-                                    self.device_cell(ui, source, &mut action);
-                                });
-                                table_row.col(|ui| {
-                                    let text = match source {
-                                        Source::Device(_) if row.added => {
-                                            language.text("Ajouté", "Added")
-                                        }
-                                        Source::Device(_) => language.text("Détecté", "Detected"),
-                                        Source::Overflow | Source::Server => "",
-                                    };
-                                    ui.label(
-                                        RichText::new(text)
-                                            .small()
-                                            .color(crate::ui::palette(ui).muted),
+                            header.col(|ui| {
+                                ui.strong(language.text("Origine", "Origin"));
+                            });
+                            for title in counter_titles {
+                                header.col(|ui| {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.strong(title);
+                                        },
                                     );
                                 });
-                                table_row.col(|ui| {
-                                    crate::ui::counter(ui, counters.dns_refused, true);
+                            }
+                            header.col(|_| {});
+                        })
+                        .body(|mut body| {
+                            for row in devices {
+                                let counters = row.counters;
+                                let source = row.source;
+                                body.row(30.0, |mut table_row| {
+                                    table_row.col(|ui| {
+                                        self.device_cell(ui, source, &mut action);
+                                    });
+                                    table_row.col(|ui| {
+                                        let text = match source {
+                                            Source::Device(_) if row.added => {
+                                                language.text("Ajouté", "Added")
+                                            }
+                                            Source::Device(_) => {
+                                                language.text("Détecté", "Detected")
+                                            }
+                                            Source::Overflow | Source::Server => "",
+                                        };
+                                        // A quiet badge rather than bare gray
+                                        // text; nothing for the special rows.
+                                        if text.is_empty() {
+                                            return;
+                                        }
+                                        let mut frame = egui::Frame::NONE;
+                                        frame.fill = ui.visuals().faint_bg_color;
+                                        frame.inner_margin = egui::Margin::symmetric(6, 1);
+                                        frame.corner_radius = egui::CornerRadius::same(4);
+                                        frame.show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(text)
+                                                    .small()
+                                                    .color(crate::ui::palette(ui).muted),
+                                            );
+                                        });
+                                    });
+                                    table_row.col(|ui| {
+                                        crate::ui::counter(ui, counters.dns_refused, true);
+                                    });
+                                    table_row.col(|ui| {
+                                        crate::ui::counter(ui, counters.dns_success, false);
+                                    });
+                                    table_row.col(|ui| {
+                                        crate::ui::counter(ui, counters.http, false);
+                                    });
+                                    table_row.col(|ui| {
+                                        crate::ui::counter(ui, counters.other, false);
+                                    });
+                                    table_row.col(|ui| {
+                                        self.row_actions(ui, source, &mut action);
+                                    });
                                 });
-                                table_row.col(|ui| {
-                                    crate::ui::counter(ui, counters.dns_success, false);
-                                });
-                                table_row.col(|ui| {
-                                    crate::ui::counter(ui, counters.http, false);
-                                });
-                                table_row.col(|ui| {
-                                    crate::ui::counter(ui, counters.other, false);
-                                });
-                                table_row.col(|ui| {
-                                    self.row_actions(ui, source, &mut action);
-                                });
-                            });
-                        }
-                    });
+                            }
+                        });
+                });
                 if let Some(picked) = action {
                     self.apply_row_action(picked, ui.ctx());
                 }
@@ -1438,7 +1466,7 @@ impl App {
                     );
                 }
                 _ if special => {
-                    ui.label(RichText::new(&address).weak());
+                    ui.label(RichText::new(&address).weak().italics());
                 }
                 _ => {
                     ui.label(RichText::new(&address).monospace());
@@ -1457,7 +1485,18 @@ impl App {
                 });
             });
         }
-        cell.context_menu(|ui| self.row_menu(ui, source, action));
+        // A double click opens the traffic, like the row's own button.
+        let click = ui.interact(
+            cell.rect,
+            cell.id.with("double_click"),
+            egui::Sense::click(),
+        );
+        if click.double_clicked() {
+            *action = Some(RowAction::Traffic(source));
+        }
+        // The container variant works on a plain cell, which senses
+        // no clicks of its own beyond the double click above.
+        cell.container_context_menu(|ui| self.row_menu(ui, source, action));
     }
     /// The actions of one row: a visible Traffic button, the Scripts
     /// menu only when scripts exist, and the ... menu, its tooltip
@@ -1474,9 +1513,9 @@ impl App {
             {
                 *action = Some(run);
             }
-            ui.menu_button("...", |ui| self.row_menu(ui, source, action))
-                .response
+            let dots = crate::ui::icon_button(ui, crate::ui::Icon::Dots)
                 .on_hover_text(language.text("Actions", "Actions"));
+            egui::Popup::menu(&dots).show(|ui| self.row_menu(ui, source, action));
         });
     }
     /// The per-row menu, behind both the ... button and the right
@@ -1509,38 +1548,80 @@ impl App {
             ui.close();
         }
     }
-    /// The empty table guides the first launch: start, type the
-    /// address on the console, run the test.
+    /// The empty table guides the first launch: a centered block of
+    /// left-aligned steps, alive to the service state, with the guide
+    /// one click away.
     fn empty_devices_ui(&self, ui: &mut egui::Ui) {
         let language = self.language;
         let colors = crate::ui::palette(ui);
-        ui.vertical_centered(|ui| {
-            ui.add_space(8.0);
-            ui.label(language.text("Aucun équipement pour l'instant.", "No device yet."));
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(language.text("1. Démarrez DNS + HTTP.", "1. Start DNS + HTTP."))
+        let active = self.active();
+        let indent = ((ui.available_width() - 460.0) / 2.0).max(0.0);
+        ui.horizontal(|ui| {
+            ui.add_space(indent);
+            ui.vertical(|ui| {
+                ui.set_max_width(460.0);
+                ui.add_space(8.0);
+                ui.label(language.text("Aucun équipement pour l'instant.", "No device yet."));
+                ui.add_space(6.0);
+                // Step one follows the service state: a painted check
+                // once the services run.
+                if active {
+                    crate::ui::icon_label(
+                        ui,
+                        crate::ui::Icon::Check,
+                        language
+                            .text("DNS + HTTP démarrés.", "DNS + HTTP running.")
+                            .to_owned(),
+                        colors.success,
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(
+                            language.text("1. Démarrez DNS + HTTP.", "1. Start DNS + HTTP."),
+                        )
+                        .color(colors.muted),
+                    );
+                }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(language.text(
+                            "2. Sur la console, réglez le DNS primaire sur",
+                            "2. On the console, set the primary DNS to",
+                        ))
+                        .color(colors.muted),
+                    );
+                    ui.label(
+                        RichText::new(self.answer.trim().to_owned())
+                            .monospace()
+                            .color(colors.muted),
+                    );
+                    ui.label(RichText::new(".").color(colors.muted));
+                });
+                ui.label(
+                    RichText::new(language.text(
+                        "3. Lancez le test de connexion : la console apparaîtra ici.",
+                        "3. Run the connection test: the console will show up here.",
+                    ))
                     .color(colors.muted),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "{} {}.",
-                    language.text(
-                        "2. Sur la console, réglez le DNS primaire sur",
-                        "2. On the console, set the primary DNS to",
-                    ),
-                    self.answer.trim()
-                ))
-                .color(colors.muted),
-            );
-            ui.label(
-                RichText::new(language.text(
-                    "3. Lancez le test de connexion : la console apparaîtra ici.",
-                    "3. Run the connection test: the console will show up here.",
-                ))
-                .color(colors.muted),
-            );
-            ui.add_space(8.0);
+                );
+                ui.add_space(8.0);
+                // The guide: the README of the active language, from
+                // the repository named in Cargo.toml.
+                if ui
+                    .button(language.text("Guide de configuration", "Configuration guide"))
+                    .clicked()
+                {
+                    let file = if self.language == Language::Fr {
+                        "README-FR.md"
+                    } else {
+                        "README.md"
+                    };
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
+                        "{}/src/main/{file}",
+                        env!("CARGO_PKG_REPOSITORY")
+                    )));
+                }
+            });
         });
     }
     /// A row action, once the pass that collected it is over.
@@ -2969,13 +3050,20 @@ mod tests {
         found
     }
     /// Centre of every row menu button, top to bottom.
-    fn dots(out: &egui::FullOutput) -> Vec<egui::Pos2> {
-        let mut centres: Vec<_> = find_all(out, "...")
-            .into_iter()
-            .map(|rect| rect.center())
-            .collect();
-        centres.sort_by(|a, b| a.y.total_cmp(&b.y));
-        centres
+    /// A secondary-button click, the row menus' other door.
+    fn right_click(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
+        let secondary = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        pointer_frame(
+            app,
+            ctx,
+            vec![egui::Event::PointerMoved(pos), secondary(pos, true)],
+        );
+        pointer_frame(app, ctx, vec![secondary(pos, false)]);
     }
     fn click(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
         pointer_frame(
@@ -3034,8 +3122,6 @@ mod tests {
         for gone in ["Historique", "Filtrer", "192.168.1.42:1000", "Refus DNS"] {
             assert!(find(&out, gone).is_none(), "Still shown: {gone}");
         }
-        // One ... menu per row, plus the card's own.
-        assert_eq!(dots(&out).len(), 3);
         // The Trafic button is visible on every row.
         assert_eq!(find_all(&out, "Trafic").len(), 2);
     }
@@ -3916,18 +4002,15 @@ mod tests {
             assert!(find(&out, text).is_some(), "Missing: {text}");
         }
         // Rows are sorted by IP: .42 (detected) then .60 (added). The
-        // card's own ... menu comes first.
-        let buttons = dots(&out);
-        assert_eq!(buttons.len(), 3);
-        click(&mut app, &ctx, buttons[1]);
+        // right click opens the row menu, like the ... button does.
+        right_click(&mut app, &ctx, find(&out, "192.168.1.42").unwrap().center());
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "Nommer").is_some());
         assert!(
             find(&out, "Retirer").is_none(),
             "a detected row cannot be removed"
         );
-        click(&mut app, &ctx, buttons[1]);
-        click(&mut app, &ctx, buttons[2]);
+        right_click(&mut app, &ctx, find(&out, "192.168.1.60").unwrap().center());
         let out = pointer_frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, find(&out, "Retirer").unwrap().center());
         assert!(app.devices.is_empty());
@@ -3991,8 +4074,8 @@ mod tests {
         let open_dialog = |app: &mut App| {
             pointer_frame(app, &ctx, vec![]);
             let out = pointer_frame(app, &ctx, vec![]);
-            // The card's own ... menu comes first; the device row's is next.
-            click(app, &ctx, dots(&out)[1]);
+            // The right click opens the row menu, like the ... button.
+            right_click(app, &ctx, find(&out, "192.168.1.42").unwrap().center());
             let out = pointer_frame(app, &ctx, vec![]);
             click(app, &ctx, find(&out, "Nommer").unwrap().center());
             pointer_frame(app, &ctx, vec![]);
@@ -4573,7 +4656,11 @@ mod tests {
     fn open_rules_dialog(app: &mut App, ctx: &egui::Context, count: usize) -> egui::FullOutput {
         pointer_frame(app, ctx, vec![]);
         let out = pointer_frame(app, ctx, vec![]);
-        let label = format!("Règles DNS · {count}");
+        let label = if count > 0 {
+            format!("Règles DNS · {count}")
+        } else {
+            "Règles DNS".to_owned()
+        };
         click(app, ctx, find(&out, &label).unwrap().center());
         pointer_frame(app, ctx, vec![])
     }
@@ -4583,8 +4670,9 @@ mod tests {
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        // The button names its rule count, beside the add button.
-        assert!(find(&out, "Règles DNS · 0").is_some());
+        // The button hides its zero count, beside the add button.
+        assert!(find(&out, "Règles DNS").is_some());
+        assert!(find(&out, "Règles DNS · 0").is_none());
         assert!(find(&out, "+ Ajouter").is_some());
         let out = open_rules_dialog(&mut app, &ctx, 0);
         assert!(app.rules_open);
@@ -5106,6 +5194,69 @@ mod tests {
         type_text(&mut app, &ctx, "0.0.0.0");
         assert_eq!(app.listen, "junk0.0.0.0");
         assert!(!app.focus_listen);
+    }
+    #[test]
+    fn the_empty_state_follows_the_service_state_and_links_the_guide() {
+        let (mut app, _) = app();
+        let network = Config {
+            listen: Ipv4Addr::LOCALHOST,
+            dns_port: 0,
+            http_port: 0,
+            ..Config::default()
+        };
+        app.server = Some(Server::start(network, app.history.clone(), None).unwrap());
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // Running services tick the first step, in the success colour.
+        assert!(find(&out, "DNS + HTTP démarrés.").is_some());
+        assert!(find(&out, "1. Démarrez DNS + HTTP.").is_none());
+        // The guide opens the README of the active language: the
+        // command rides the release frame.
+        let guide = find(&out, "Guide de configuration").unwrap().center();
+        pointer_frame(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(guide),
+                pointer_button(guide, true),
+            ],
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![pointer_button(guide, false)]);
+        let opened = out
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::OpenUrl(url) => Some(url.url.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            opened,
+            [format!(
+                "{}/src/main/README-FR.md",
+                env!("CARGO_PKG_REPOSITORY")
+            )]
+        );
+        // Stopped, the step comes back with its number.
+        drop(app.server.take());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "1. Démarrez DNS + HTTP.").is_some());
+        assert!(find(&out, "DNS + HTTP démarrés.").is_none());
+    }
+    #[test]
+    fn a_double_click_on_a_row_opens_its_traffic() {
+        let (mut app, _) = app();
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let cell = find(&out, "192.168.1.42").unwrap().center();
+        click(&mut app, &ctx, cell);
+        click(&mut app, &ctx, cell);
+        let device = Source::Device(IpAddr::from(D42));
+        assert_eq!(app.traffic.keys().copied().collect::<Vec<_>>(), [device]);
     }
     #[test]
     fn main_window_has_a_visible_border() {
