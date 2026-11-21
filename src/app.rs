@@ -119,6 +119,10 @@ pub struct App {
     /// The PC's own IPv4 addresses, read once at startup: they feed
     /// the answer dropdown and the no-interface warning.
     local_ips: Vec<Ipv4Addr>,
+    /// The last start failed or the server died on its own: the state
+    /// line says Error until the next successful start or a dismissed
+    /// message.
+    service_failed: bool,
     /// The console was closed by hand: it stays away until the next
     /// script launch, even if the last run's output would linger.
     console_hidden: bool,
@@ -381,6 +385,7 @@ impl App {
             focus_listen: false,
             console_hidden: false,
             local_ips: crate::locals::local_ipv4s(),
+            service_failed: false,
             banned,
             banned_etag: settings.banned_etag,
             ban_dirty,
@@ -530,12 +535,14 @@ impl App {
             Ok((cfg, server)) => {
                 self.config = cfg;
                 self.server = Some(server);
+                self.service_failed = false;
                 self.push_running_state();
                 if let Err(e) = self.persist() {
                     self.error = Some(e);
                 }
             }
             Err(e) => {
+                self.service_failed = true;
                 self.error = Some(format!(
                     "Démarrage impossible : {e}. Vérifier les ports, l'adresse et les permissions."
                 ))
@@ -1661,34 +1668,41 @@ impl App {
         let active = self.active();
         let colors = crate::ui::palette(ui);
         // The state line: dot and label on the left, the one main
-        // action on the right, standing out.
+        // action on the right. A refused start or a dead server turns
+        // the dot red until the next successful start or a dismissed
+        // message.
+        let failed = !active && self.service_failed;
+        let (dot, label) = if active {
+            (colors.success, language.text("Actifs", "Running"))
+        } else if failed {
+            (colors.error, language.text("Erreur", "Error"))
+        } else {
+            (colors.muted, language.text("Arrêtés", "Stopped"))
+        };
         ui.horizontal(|ui| {
-            crate::ui::state_dot(ui, if active { colors.success } else { colors.muted });
-            ui.label(
-                RichText::new(if active {
-                    language.text("Actifs", "Running")
-                } else {
-                    language.text("Arrêtés", "Stopped")
-                })
-                .size(18.0),
-            );
+            crate::ui::state_dot(ui, dot);
+            ui.label(RichText::new(label).size(18.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (fr, en, icon) = if active {
-                    ("Arrêter", "Stop", crate::ui::Icon::Stop)
-                } else {
-                    (
-                        "Démarrer DNS + HTTP",
-                        "Start DNS + HTTP",
-                        crate::ui::Icon::Play,
-                    )
-                };
-                let button = crate::ui::primary_button(
+                if active {
+                    // Stopping is not the encouraged action: a normal
+                    // button, the same height as the Start one.
+                    if ui
+                        .add(
+                            egui::Button::new(language.text("Arrêter", "Stop"))
+                                .min_size(egui::vec2(0.0, 32.0)),
+                        )
+                        .clicked()
+                    {
+                        self.toggle();
+                    }
+                } else if crate::ui::primary_button(
                     ui,
-                    language.text(fr, en).to_owned(),
-                    icon,
+                    language
+                        .text("Démarrer DNS + HTTP", "Start DNS + HTTP")
+                        .to_owned(),
+                    crate::ui::Icon::Play,
                     colors.success,
-                );
-                if button.clicked() {
+                ) {
                     self.toggle();
                 }
             });
@@ -2115,6 +2129,7 @@ impl eframe::App for App {
         }
         if self.server.as_ref().is_some_and(|s| !s.is_running()) {
             self.server.take();
+            self.service_failed = true;
             self.error = Some(
                 "Les services se sont arrêtés. Consulter la ligne « serveur » avant de redémarrer."
                     .into(),
@@ -2233,6 +2248,7 @@ impl eframe::App for App {
                         .clicked()
                     {
                         self.error = None;
+                        self.service_failed = false;
                     }
                 });
             }
@@ -3056,6 +3072,7 @@ mod tests {
                 focus_listen: false,
                 console_hidden: false,
                 local_ips: Vec::new(),
+                service_failed: false,
                 // Tests never spawn the update thread and start from an
                 // empty list, so no test touches the network.
                 banned: Arc::new(RwLock::new(Vec::new())),
@@ -4881,6 +4898,46 @@ mod tests {
             "the adopted address carries no warning"
         );
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn a_refused_start_turns_the_state_line_to_error_until_dismissed() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // Stopped and healthy: no error state.
+        assert!(find(&out, "Arrêtés").is_some());
+        assert!(find(&out, "Erreur").is_none());
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Démarrer DNS + HTTP").unwrap().center(),
+        );
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        if app.active() {
+            // The environment could bind the ports: the state simply
+            // runs, and stopping it returns to the quiet state.
+            drop(app.server.take());
+            let out = pointer_frame(&mut app, &ctx, vec![]);
+            assert!(find(&out, "Arrêtés").is_some());
+            return;
+        }
+        // The start failed: the state line says so, in red.
+        assert!(app.service_failed);
+        assert!(find(&out, "Erreur").is_some());
+
+        // Dismissing the message returns the quiet state.
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Effacer le message").unwrap().center(),
+        );
+        assert_eq!(app.error, None);
+        assert!(!app.service_failed);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Arrêtés").is_some());
+        assert!(find(&out, "Erreur").is_none());
     }
     #[test]
     fn main_window_has_a_visible_border() {

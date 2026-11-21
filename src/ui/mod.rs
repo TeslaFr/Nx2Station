@@ -60,8 +60,6 @@ pub enum Icon {
     Gear,
     /// The start triangle.
     Play,
-    /// The stop square.
-    Stop,
 }
 impl Icon {
     fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
@@ -93,14 +91,6 @@ impl Icon {
                     egui::Stroke::NONE,
                 ));
             }
-            Self::Stop => {
-                let half = 4.5;
-                painter.rect_filled(
-                    egui::Rect::from_center_size(center, egui::vec2(half * 2.0, half * 2.0)),
-                    egui::CornerRadius::same(1),
-                    color,
-                );
-            }
         }
     }
 }
@@ -121,21 +111,20 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
     response
 }
 
-/// The one main action of the screen: Start or Stop, taller and
-/// filled with a dimmed accent, its triangle or square painted beside
-/// the label so the fonts need no glyph.
-pub fn primary_button(
-    ui: &mut egui::Ui,
-    text: String,
-    icon: Icon,
-    accent: Color32,
-) -> egui::Response {
+/// The one main action of the screen: Start or Stop, filled with the
+/// full accent colour and carrying a contrasted label, so it reads as
+/// the most prominent element in both themes. Its triangle or square
+/// is painted beside the label so the fonts need no glyph. Returns
+/// whether the button was pressed - by pointer, Enter or Space - since
+/// a hand-painted widget has no egui click of its own to read back.
+pub fn primary_button(ui: &mut egui::Ui, text: String, icon: Icon, accent: Color32) -> bool {
     let font = egui::TextStyle::Button.resolve(ui.style());
+    let colors = palette(ui);
     let galley = ui.ctx().fonts_mut(|fonts| {
         fonts.layout_job(egui::text::LayoutJob::simple(
             text,
             font,
-            ui.visuals().text_color(),
+            colors.on_accent,
             f32::INFINITY,
         ))
     });
@@ -146,30 +135,48 @@ pub fn primary_button(
         galley.size().y + padding.y * 2.0,
     );
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    // The accent itself paints the icon; its dimmed twin fills the
-    // button, so both themes keep a readable label.
-    let fill = accent.gamma_multiply(0.30);
-    let background = if response.hovered() {
-        accent.gamma_multiply(0.45)
+    // Hover darkens the fill a little and the press goes one notch
+    // further, like egui buttons do.
+    let dim = if response.is_pointer_button_down_on() {
+        0.88
+    } else if response.hovered() {
+        0.94
     } else {
-        fill
+        1.0
+    };
+    let background = if ui.visuals().dark_mode {
+        accent.gamma_multiply(2.0 - dim)
+    } else {
+        accent.gamma_multiply(dim)
     };
     ui.painter().rect(
         rect,
         egui::CornerRadius::same(4),
         background,
-        ui.visuals().widgets.inactive.bg_stroke,
+        egui::Stroke::new(1.0, accent.gamma_multiply(0.6)),
         egui::StrokeKind::Inside,
     );
+    // A keyboard focus ring: a hand-painted widget gets no egui
+    // visuals of its own, so the ring is ours to draw.
+    if response.has_focus() {
+        let ring = rect.expand(2.0);
+        ui.painter().rect_stroke(
+            ring,
+            egui::CornerRadius::same(6),
+            egui::Stroke::new(2.0, ui.visuals().text_color()),
+            egui::StrokeKind::Inside,
+        );
+    }
     icon.paint(
         ui.painter(),
         rect.left_center() + egui::vec2(padding.x + 4.0, 0.0),
-        accent,
+        colors.on_accent,
     );
     let text_pos = rect.left_center() + egui::vec2(padding.x + icon_room, -galley.size().y / 2.0);
-    ui.painter()
-        .galley(text_pos, galley, ui.visuals().text_color());
-    response
+    ui.painter().galley(text_pos, galley, colors.on_accent);
+    response.has_focus()
+        && ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space))
+        || response.clicked()
 }
 
 /// A monospace counter, right-aligned: comparable at a glance across
