@@ -78,6 +78,19 @@ pub struct Settings {
     /// hint has been shown after the first hide.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_hinted: bool,
+    /// What the window's close button does while the services run,
+    /// once the user ticked "don't ask again"; absent, it asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_action: Option<CloseAction>,
+}
+/// The remembered answer to "hide or quit?".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseAction {
+    /// Hide the window; the services keep running.
+    Hide,
+    /// Stop the services and leave.
+    Quit,
 }
 fn default_zoom() -> f32 {
     1.0

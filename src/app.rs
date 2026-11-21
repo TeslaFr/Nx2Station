@@ -130,6 +130,12 @@ pub struct App {
     ban_open: bool,
     /// What the toast's action undoes, set when the toast carries one.
     undo: Option<Undo>,
+    /// The remembered answer to the close question; None asks.
+    close_action: Option<i18n::CloseAction>,
+    /// The close question is showing.
+    close_asking: bool,
+    /// The question's "don't ask again" box.
+    close_remember: bool,
     /// The last start failed or the server died on its own: the state
     /// line says Error until the next successful start or a dismissed
     /// message.
@@ -410,6 +416,9 @@ impl App {
             advanced_open: false,
             ban_open: false,
             undo: None,
+            close_action: settings.close_action,
+            close_asking: false,
+            close_remember: false,
             service_failed: false,
             banned,
             banned_etag: settings.banned_etag,
@@ -501,6 +510,7 @@ impl App {
             theme: self.theme,
             zoom: self.zoom,
             hide_hinted: self.hide_hinted,
+            close_action: self.close_action,
         })
         .map_err(|e| e.to_string())?;
         std::fs::write(path, data).map_err(|e| format!("Enregistrement des paramètres : {e}"))
@@ -1817,18 +1827,107 @@ impl App {
             let _ = self.persist();
         }
     }
+    /// Whether the window can really disappear and come back: it needs
+    /// the notification area, and a display server that can hide a
+    /// window (a native Wayland client cannot).
+    fn can_hide(&self) -> bool {
+        self.tray.as_ref().is_some_and(Tray::can_hide) && !native_wayland()
+    }
+    /// The close button, Alt+F4 and the system's close request. With
+    /// nothing running there is nothing to keep alive: leave. While
+    /// the services or a script run, hiding and quitting are both
+    /// sensible, so the user decides, once or every time.
+    fn request_close(&mut self, ctx: &egui::Context) {
+        if !self.active() && !self.runner.active() {
+            self.quit(ctx);
+            return;
+        }
+        match self.close_action {
+            Some(i18n::CloseAction::Hide) => self.hide(ctx),
+            Some(i18n::CloseAction::Quit) => self.quit(ctx),
+            None => {
+                self.close_asking = true;
+                self.close_remember = false;
+            }
+        }
+    }
+    /// Put the window away without stopping anything: hidden in the
+    /// notification area when that is possible, minimised otherwise.
     fn hide(&mut self, ctx: &egui::Context) {
-        if self.tray.as_ref().is_some_and(Tray::can_hide) {
-            // The ✕ and Alt+F4 only hide the window: say so once, the
-            // next time the window comes back, so nobody believes the
-            // services stopped.
+        if self.can_hide() {
+            // Say once, the next time the window comes back, where it
+            // went, so nobody believes the services stopped.
             self.record_hide_hint();
             // No egui pass runs while hidden, so child windows could not be
             // kept alive: close them together with the main window.
             self.traffic.clear();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
-            self.error=Some("La zone de notification est indisponible. La fenêtre reste ouverte ; utilisez son bouton Réduire ou Quitter.".into());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+    }
+    /// The close question: hide (or minimise) and keep the services,
+    /// or quit and stop them. The answer can be remembered; Settings
+    /// can change it later.
+    fn close_dialog(&mut self, ctx: &egui::Context) {
+        if !self.close_asking {
+            return;
+        }
+        let language = self.language;
+        let can_hide = self.can_hide();
+        let (mut hide, mut quit, mut cancel) = (false, false, false);
+        let modal = egui::Modal::new(egui::Id::unique("close_question")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.heading(
+                RichText::new(language.text("Fermer NX2 Station ?", "Close NX2 Station?")).strong(),
+            );
+            ui.add_space(6.0);
+            ui.label(if can_hide {
+                language.text(
+                    "Les services sont actifs. Masquer garde DNS + HTTP en marche : la fenêtre se rouvre depuis l'icône de la zone de notification. Quitter les arrête.",
+                    "The services are running. Hide keeps DNS + HTTP up: the window reopens from the notification area icon. Quit stops them.",
+                )
+            } else {
+                language.text(
+                    "Les services sont actifs. Réduire garde DNS + HTTP en marche, la fenêtre reste dans la barre des tâches. Quitter les arrête.",
+                    "The services are running. Minimize keeps DNS + HTTP up, the window stays in the taskbar. Quit stops them.",
+                )
+            });
+            ui.add_space(6.0);
+            ui.checkbox(
+                &mut self.close_remember,
+                language.text("Ne plus demander", "Don't ask again"),
+            );
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let colors = crate::ui::palette(ui);
+                let keep = if can_hide {
+                    language.text("Masquer", "Hide")
+                } else {
+                    language.text("Réduire", "Minimize")
+                };
+                hide |= crate::ui::accent_button(ui, keep, colors.success).clicked();
+                quit |= ui.button(language.text("Quitter", "Quit")).clicked();
+                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+            });
+        });
+        if hide || quit {
+            self.close_asking = false;
+            if self.close_remember {
+                self.close_action = Some(if hide {
+                    i18n::CloseAction::Hide
+                } else {
+                    i18n::CloseAction::Quit
+                });
+                let _ = self.persist();
+            }
+            if hide {
+                self.hide(ctx);
+            } else {
+                self.quit(ctx);
+            }
+        } else if cancel || modal.should_close() {
+            self.close_asking = false;
         }
     }
     /// The language dropdown: each language written in its own tongue,
@@ -2372,6 +2471,29 @@ impl App {
                     let _ = self.persist();
                 }
             });
+            ui.horizontal(|ui| {
+                fixed_label(ui, language.text("À la fermeture", "On close"), LABELS);
+                let mut action = self.close_action;
+                for (value, fr, en) in [
+                    (None, "Demander", "Ask"),
+                    (Some(i18n::CloseAction::Hide), "Masquer", "Hide"),
+                    (Some(i18n::CloseAction::Quit), "Quitter", "Quit"),
+                ] {
+                    ui.selectable_value(&mut action, value, language.text(fr, en));
+                }
+                if action != self.close_action {
+                    self.close_action = action;
+                    let _ = self.persist();
+                }
+            });
+            ui.label(
+                RichText::new(language.text(
+                    "S'applique quand les services tournent ; à l'arrêt, fermer quitte.",
+                    "Applies while the services run; when stopped, closing quits.",
+                ))
+                .small()
+                .color(crate::ui::palette(ui).muted),
+            );
             ui.add_space(6.0);
             ui.label(RichText::new(language.text("Scripts", "Scripts")).strong());
             let label = language.text(
@@ -2452,7 +2574,7 @@ impl eframe::App for App {
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.hide(ctx);
+            self.request_close(ctx);
         }
         if self.server.as_ref().is_some_and(|s| !s.is_running()) {
             self.server.take();
@@ -2507,10 +2629,7 @@ impl eframe::App for App {
                             // What each button does, said out loud: x
                             // hides without stopping the services.
                             let tip = match kind {
-                                crate::ui::WindowButton::Close => language.text(
-                                    "Masquer — les services continuent dans la zone de notification",
-                                    "Hide — the services keep running in the notification area",
-                                ),
+                                crate::ui::WindowButton::Close => language.text("Fermer", "Close"),
                                 crate::ui::WindowButton::Maximize => {
                                     if maximized {
                                         language.text("Restaurer", "Restore")
@@ -2524,21 +2643,11 @@ impl eframe::App for App {
                             };
                             response.on_hover_text(tip);
                             if should_hide {
-                                self.hide(&ctx);
+                                self.request_close(&ctx);
                             }
                             rects.push(rect);
                         }
                         ui.add_space(8.0);
-                        let quit = ui.button(language.text("Quitter", "Quit")).on_hover_text(
-                            language.text(
-                                "Quitter — arrête les services et ferme l'application",
-                                "Quit — stops the services and closes the application",
-                            ),
-                        );
-                        if quit.clicked() {
-                            self.quit(&ctx);
-                        }
-                        rects.push(quit.rect);
                         let settings = crate::ui::icon_button(ui, crate::ui::Icon::Gear)
                             .on_hover_text(language.text("Paramètres", "Settings"));
                         if settings.clicked() {
@@ -2694,6 +2803,8 @@ impl eframe::App for App {
         self.clear_confirm_dialog(&ctx);
         // Settings: opened from the header's gear button.
         self.settings_dialog(&ctx);
+        // The close question, from the window's close button.
+        self.close_dialog(&ctx);
         // A zoom chosen in Settings is applied after the frame; any
         // other change came from the Ctrl +/- shortcuts, whose result
         // is adopted and persisted, so the chosen size survives a
@@ -2728,6 +2839,16 @@ fn prefill_answer(saved: Ipv4Addr, locals: &[crate::locals::Local]) -> Ipv4Addr 
     } else {
         saved
     }
+}
+/// Whether the window lives on a native Wayland surface, where it can
+/// neither be hidden nor brought back from a minimised state. main()
+/// prefers X11 when the session offers it, so this only holds on a
+/// pure Wayland session or when the user asked for it.
+fn native_wayland() -> bool {
+    cfg!(target_os = "linux")
+        && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 /// The README written in the interface's language.
 fn readme_file(language: Language) -> &'static str {
@@ -3371,6 +3492,109 @@ mod tests {
         );
         pointer_frame(app, ctx, vec![secondary(pos, false)]);
     }
+    /// Centre of the header's painted gear, left of the window buttons
+    /// (– at ~886, □ at ~930, ✕ at ~974).
+    const GEAR: egui::Pos2 = egui::pos2(834.0, 22.0);
+    /// Centre of the header's painted ✕.
+    const CLOSE: egui::Pos2 = egui::pos2(974.0, 22.0);
+    /// Services running on throwaway local ports.
+    fn start_services(app: &mut App) {
+        let network = Config {
+            listen: Ipv4Addr::LOCALHOST,
+            dns_port: 0,
+            http_port: 0,
+            ..Config::default()
+        };
+        app.server = Some(Server::start(network, app.history.clone(), None).unwrap());
+    }
+    #[test]
+    fn closing_asks_while_the_services_run_and_remembers_the_answer() {
+        let (mut app, _) = app();
+        let path = temp_settings("close-question");
+        app.path = Some(path.clone());
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        start_services(&mut app);
+        click(&mut app, &ctx, CLOSE);
+        assert!(app.close_asking && !app.quitting);
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The tests have no notification area: the keep-running choice
+        // is Minimize, not Hide.
+        for text in [
+            "Fermer NX2 Station ?",
+            "Ne plus demander",
+            "Réduire",
+            "Quitter",
+            "Annuler",
+        ] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        assert!(find(&out, "Masquer").is_none());
+        // Cancel changes nothing.
+        click(&mut app, &ctx, find(&out, "Annuler").unwrap().center());
+        assert!(!app.close_asking && !app.quitting && app.server.is_some());
+        // Quit with the box ticked: remembered, in memory and on disk.
+        // One frame lets the closed dialog's backdrop go away first.
+        pointer_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(CLOSE)]);
+        click(&mut app, &ctx, CLOSE);
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Ne plus demander").unwrap().center(),
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Quitter").unwrap().center());
+        assert!(app.quitting && app.server.is_none());
+        assert_eq!(app.close_action, Some(i18n::CloseAction::Quit));
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.close_action, Some(i18n::CloseAction::Quit));
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn a_remembered_hide_puts_the_window_away_without_asking() {
+        let (mut app, _) = app();
+        app.close_action = Some(i18n::CloseAction::Hide);
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        start_services(&mut app);
+        pointer_frame(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(CLOSE),
+                pointer_button(CLOSE, true),
+            ],
+        );
+        let released = pointer_frame(&mut app, &ctx, vec![pointer_button(CLOSE, false)]);
+        assert!(!app.close_asking && !app.quitting && app.server.is_some());
+        // No notification area here, so the window is minimised.
+        let commands = &released.viewport_output[&egui::ViewportId::ROOT].commands;
+        assert!(
+            commands
+                .iter()
+                .any(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
+        );
+    }
+    #[test]
+    fn settings_can_change_what_closing_does() {
+        let (mut app, _) = app();
+        app.close_action = Some(i18n::CloseAction::Quit);
+        app.settings_open = true;
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "À la fermeture").is_some());
+        click(&mut app, &ctx, find(&out, "Demander").unwrap().center());
+        assert_eq!(app.close_action, None);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "Masquer").unwrap().center());
+        assert_eq!(app.close_action, Some(i18n::CloseAction::Hide));
+    }
     fn click(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
         pointer_frame(
             app,
@@ -3571,6 +3795,9 @@ mod tests {
                 advanced_open: false,
                 ban_open: false,
                 undo: None,
+                close_action: None,
+                close_asking: false,
+                close_remember: false,
                 service_failed: false,
                 // Tests never spawn the update thread and start from an
                 // empty list, so no test touches the network.
@@ -3618,8 +3845,9 @@ mod tests {
     fn missing_tray_keeps_window_accessible() {
         let (mut app, _) = app();
         let ctx = egui::Context::default();
+        // No tray: the window is minimised, never made invisible.
         let output = ctx.run_logic(&egui::RawInput::default(), |ctx| app.hide(ctx));
-        assert!(app.error.is_some());
+        assert!(app.error.is_none());
         assert!(
             !output
                 .viewport_commands
@@ -3814,36 +4042,8 @@ mod tests {
     }
     #[test]
     fn header_buttons_stay_clickable_without_dragging_the_window() {
-        fn find_text(shape: &egui::epaint::Shape, text: &str) -> Option<egui::Pos2> {
-            match shape {
-                egui::epaint::Shape::Text(t) if t.galley.job.text == text => {
-                    Some(t.pos + t.galley.size() / 2.0)
-                }
-                egui::epaint::Shape::Vec(shapes) => shapes.iter().find_map(|s| find_text(s, text)),
-                _ => None,
-            }
-        }
-        // The text Quit button: leaving the app, not hiding it.
-        {
-            let (mut app, _) = app();
-            let ctx = egui::Context::default();
-            pointer_frame(&mut app, &ctx, vec![]);
-            let output = pointer_frame(&mut app, &ctx, vec![]);
-            let pos = output
-                .shapes
-                .iter()
-                .find_map(|s| find_text(&s.shape, "Quitter"))
-                .unwrap();
-            let down = pointer_frame(
-                &mut app,
-                &ctx,
-                vec![egui::Event::PointerMoved(pos), pointer_button(pos, true)],
-            );
-            let released = pointer_frame(&mut app, &ctx, vec![pointer_button(pos, false)]);
-            assert!(!has_window_drag(&down) && !has_window_drag(&released));
-            assert!(app.quitting);
-        }
-        // The drawn ✕ of the title bar hides instead of quitting.
+        // The drawn ✕ of the title bar: with nothing running there is
+        // nothing to keep alive, so it leaves.
         {
             let (mut app, _) = app();
             let ctx = egui::Context::default();
@@ -3865,8 +4065,7 @@ mod tests {
             );
             let released = pointer_frame(&mut app, &ctx, vec![pointer_button(pos, false)]);
             assert!(!has_window_drag(&down) && !has_window_drag(&released));
-            assert!(!app.quitting, "✕ must hide, not quit");
-            assert!(app.error.is_some(), "no tray: hiding shows a banner");
+            assert!(app.quitting, "nothing runs: ✕ leaves");
         }
         // Minimize and Maximize send their viewport command, and never
         // a drag. The buttons are 36 px wide at the far right: ✕ at
@@ -3925,11 +4124,11 @@ mod tests {
     fn the_first_hide_shows_the_notification_area_hint_once() {
         let (mut app, _) = app();
         let ctx = egui::Context::default();
-        // No tray available: hiding fails and never counts as a hint.
+        // No tray available: the window is only minimised, which never
+        // counts as a hint.
         let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| app.hide(ctx));
-        assert!(app.error.is_some());
+        assert!(app.error.is_none());
         assert!(!app.hide_hinted);
-        app.error = None;
         // The tray exists on a real desktop only: call the hint path
         // directly, as hide() does under the availability check.
         app.record_hide_hint();
@@ -4021,7 +4220,6 @@ mod tests {
         // With no stored preference, the dropdown names the language
         // actually in use, with a quiet "(système)".
         let toggle = find(&out, "Français (système)").unwrap();
-        assert!(toggle.x < find(&out, "Quitter").unwrap().x);
         click(&mut app, &ctx, toggle);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         // Every language is written in its own tongue, whatever the
@@ -4033,7 +4231,6 @@ mod tests {
         assert_eq!(app.language, Language::En);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         for label in [
-            "Quit",
             "Services",
             "Stopped",
             "This PC's IP",
@@ -4046,7 +4243,7 @@ mod tests {
                 "Missing English label: {label}"
             );
         }
-        assert!(find(&out, "Quitter").is_none());
+        assert!(find(&out, "Arrêtés").is_none());
         let saved: Settings =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.language, Some(Language::En));
@@ -4073,12 +4270,8 @@ mod tests {
         app.path = Some(path.clone());
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
-        // The gear is painted, not text: reach it just left of the
-        // Quit button of the header.
-        let out = pointer_frame(&mut app, &ctx, vec![]);
-        let quitter = find(&out, "Quitter").unwrap();
-        let gear = egui::pos2(quitter.left() - 34.0, quitter.center().y);
-        click(&mut app, &ctx, gear);
+        // The gear is painted, not text.
+        click(&mut app, &ctx, GEAR);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         for text in [
             "Paramètres",
@@ -5938,13 +6131,7 @@ mod tests {
         // lives in the settings window now.
         assert!(!app.force_standalone);
         pointer_frame(&mut app, &ctx, vec![]);
-        let out = pointer_frame(&mut app, &ctx, vec![]);
-        let quitter = find(&out, "Quitter").unwrap();
-        click(
-            &mut app,
-            &ctx,
-            egui::pos2(quitter.left() - 34.0, quitter.center().y),
-        );
+        click(&mut app, &ctx, GEAR);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, find(&out, label).unwrap().center());
         pointer_frame(&mut app, &ctx, vec![]);

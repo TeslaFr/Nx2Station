@@ -339,7 +339,7 @@ fn populate(app: &mut App) {
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn ui_snapshots() {
     type Stage = fn(&mut App, &Arc<FakeRunner>, &egui::Context);
-    let stages: [(&str, [usize; 2], Stage); 10] = [
+    let stages: [(&str, [usize; 2], Stage); 11] = [
         ("1-empty", [1000, 650], |_, _, _| {}),
         ("2-running", [1000, 650], |app, _, _| populate(app)),
         ("3-advanced-error", [1000, 650], |app, _, _| {
@@ -398,6 +398,10 @@ fn ui_snapshots() {
             app.add_open = true;
             app.new_device = "192.168.1".into();
             app.add_error = Some("Adresse IPv4 invalide.".into());
+        }),
+        ("5d-close-question", [1000, 650], |app, _, _| {
+            populate(app);
+            app.close_asking = true;
         }),
         ("6-traffic", [1000, 650], |app, _, ctx| {
             populate(app);
