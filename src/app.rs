@@ -1671,16 +1671,23 @@ impl App {
                     );
                 }
                 ui.horizontal(|ui| {
-                    ui.label(
+                    let step =
                         RichText::new(language.text("2. On the console, set the primary DNS to"))
-                            .color(colors.muted),
-                    );
-                    ui.label(
-                        RichText::new(self.answer.trim().to_owned())
-                            .monospace()
-                            .color(colors.muted),
-                    );
-                    ui.label(RichText::new(".").color(colors.muted));
+                            .color(colors.muted);
+                    let address = RichText::new(self.answer.trim().to_owned())
+                        .monospace()
+                        .color(colors.muted);
+                    if language.rtl() {
+                        // The sentence runs right to left: the address
+                        // that ends it sits on the left, right after
+                        // the step's closing colon.
+                        ui.label(address);
+                        ui.label(step);
+                    } else {
+                        ui.label(step);
+                        ui.label(address);
+                        ui.label(RichText::new(".").color(colors.muted));
+                    }
                 });
                 ui.label(
                     RichText::new(
