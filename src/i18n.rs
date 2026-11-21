@@ -449,7 +449,10 @@ const ERROR_TEXT: &[(&str, &str)] = &[
         "L'IP de ce PC doit être une adresse IPv4 unicast accessible depuis la console.",
         "This PC's IP must be a unicast IPv4 address reachable from the console.",
     ),
-    ("Adresse d'écoute IPv4 invalide.", "Invalid listen IPv4 address."),
+    (
+        "Adresse d'écoute IPv4 invalide.",
+        "Invalid listen IPv4 address.",
+    ),
     ("En-têtes HTTP trop longs", "HTTP headers too large"),
     ("Un en-tête Host est requis", "A Host header is required"),
     ("Limite de connexions", "Connection limit"),

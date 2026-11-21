@@ -62,11 +62,23 @@ pub fn apply_appearance(ctx: &Context, theme: ThemeChoice, zoom: f32) {
         use egui::{FontFamily, FontId, TextStyle};
         // Never below 12 px; data (hours, counters) in monospace.
         style.text_styles = [
-            (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
+            (
+                TextStyle::Small,
+                FontId::new(12.0, FontFamily::Proportional),
+            ),
             (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(14.0, FontFamily::Proportional)),
-            (TextStyle::Heading, FontId::new(20.0, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+            (
+                TextStyle::Button,
+                FontId::new(14.0, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Heading,
+                FontId::new(20.0, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Monospace,
+                FontId::new(13.0, FontFamily::Monospace),
+            ),
         ]
         .into();
         // A 4/8 px grid, roomier controls than the developer-tool
@@ -95,7 +107,10 @@ mod tests {
         // settings file reads back as System.
         let text = serde_json::to_string(&ThemeChoice::System).unwrap();
         assert_eq!(text, r#""system""#);
-        assert_eq!(serde_json::from_str::<ThemeChoice>(&text).unwrap(), ThemeChoice::System);
+        assert_eq!(
+            serde_json::from_str::<ThemeChoice>(&text).unwrap(),
+            ThemeChoice::System
+        );
         assert_eq!(
             serde_json::from_str::<ThemeChoice>(r#""dark""#).unwrap(),
             ThemeChoice::Dark

@@ -34,7 +34,7 @@ pub fn local_ipv4s() -> Vec<Ipv4Addr> {
 fn read_system() -> Vec<Ipv4Addr> {
     std::fs::read_to_string("/proc/net/fib_trie")
         .ok()
-        .and_then(|text| Some(parse_fib_trie(&text)))
+        .map(|text| parse_fib_trie(&text))
         .unwrap_or_default()
 }
 /// Linux `/proc/net/fib_trie`: the machine's own addresses are the
@@ -47,9 +47,7 @@ pub fn parse_fib_trie(text: &str) -> Vec<Ipv4Addr> {
         let Some(address) = line.trim().strip_prefix("|--") else {
             continue;
         };
-        let is_local = lines
-            .peek()
-            .is_some_and(|next| next.contains("host LOCAL"));
+        let is_local = lines.peek().is_some_and(|next| next.contains("host LOCAL"));
         if is_local && let Ok(ip) = address.trim().parse::<Ipv4Addr>() {
             found.push(ip);
         }

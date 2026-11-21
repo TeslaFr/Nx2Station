@@ -29,18 +29,17 @@ pub fn card_with_actions<R, S>(
     frame.fill = ui.visuals().faint_bg_color;
     frame.inner_margin = egui::Margin::same(16);
     frame.corner_radius = egui::CornerRadius::same(6);
-    frame
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.heading(egui::RichText::new(title).size(16.0).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    actions(ui)
-                });
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.heading(egui::RichText::new(title).size(16.0).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                actions(ui)
             });
-            ui.add_space(8.0);
-            body(ui)
-        })
+        });
+        ui.add_space(8.0);
+        body(ui)
+    })
 }
 
 /// A small filled circle telling the service state at a glance; always
@@ -118,7 +117,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
         visuals.bg_stroke,
         egui::StrokeKind::Inside,
     );
-    icon.paint(&ui.painter(), rect.center(), ui.visuals().text_color());
+    icon.paint(ui.painter(), rect.center(), ui.visuals().text_color());
     response
 }
 
@@ -162,9 +161,14 @@ pub fn primary_button(
         ui.visuals().widgets.inactive.bg_stroke,
         egui::StrokeKind::Inside,
     );
-    icon.paint(&ui.painter(), rect.left_center() + egui::vec2(padding.x + 4.0, 0.0), accent);
+    icon.paint(
+        ui.painter(),
+        rect.left_center() + egui::vec2(padding.x + 4.0, 0.0),
+        accent,
+    );
     let text_pos = rect.left_center() + egui::vec2(padding.x + icon_room, -galley.size().y / 2.0);
-    ui.painter().galley(text_pos, galley, ui.visuals().text_color());
+    ui.painter()
+        .galley(text_pos, galley, ui.visuals().text_color());
     response
 }
 
@@ -179,7 +183,9 @@ pub fn counter(ui: &mut egui::Ui, count: u64, emphasize: bool) -> egui::Response
     } else {
         ui.visuals().text_color()
     };
-    let text = egui::RichText::new(count.to_string()).monospace().color(color);
+    let text = egui::RichText::new(count.to_string())
+        .monospace()
+        .color(color);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.label(text)
     })
@@ -217,8 +223,7 @@ impl WindowButton {
     /// One clickable square of the title bar, its glyph painted with
     /// plain lines and rectangles, never a font.
     pub fn show(self, ui: &mut egui::Ui, maximized: bool) -> egui::Response {
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(36.0, 28.0), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(36.0, 28.0), egui::Sense::click());
         let response = if self == Self::Close {
             response.on_hover_cursor(egui::CursorIcon::PointingHand)
         } else {
@@ -315,14 +320,62 @@ pub fn resize_handles(ui: &egui::Ui, window: egui::Rect) {
         return;
     }
     for (direction, rect) in [
-        (egui::ResizeDirection::North, egui::Rect::from_min_max(egui::pos2(window.left(), window.top()), egui::pos2(window.right(), window.top() + 4.0))),
-        (egui::ResizeDirection::South, egui::Rect::from_min_max(egui::pos2(window.left(), window.bottom() - 4.0), egui::pos2(window.right(), window.bottom()))),
-        (egui::ResizeDirection::West, egui::Rect::from_min_max(egui::pos2(window.left(), window.top()), egui::pos2(window.left() + 4.0, window.bottom()))),
-        (egui::ResizeDirection::East, egui::Rect::from_min_max(egui::pos2(window.right() - 4.0, window.top()), egui::pos2(window.right(), window.bottom()))),
-        (egui::ResizeDirection::NorthWest, egui::Rect::from_min_max(window.left_top(), egui::pos2(window.left() + 8.0, window.top() + 8.0))),
-        (egui::ResizeDirection::NorthEast, egui::Rect::from_min_max(egui::pos2(window.right() - 8.0, window.top()), egui::pos2(window.right(), window.top() + 8.0))),
-        (egui::ResizeDirection::SouthWest, egui::Rect::from_min_max(egui::pos2(window.left(), window.bottom() - 8.0), egui::pos2(window.left() + 8.0, window.bottom()))),
-        (egui::ResizeDirection::SouthEast, egui::Rect::from_min_max(egui::pos2(window.right() - 8.0, window.bottom() - 8.0), window.right_bottom())),
+        (
+            egui::ResizeDirection::North,
+            egui::Rect::from_min_max(
+                egui::pos2(window.left(), window.top()),
+                egui::pos2(window.right(), window.top() + 4.0),
+            ),
+        ),
+        (
+            egui::ResizeDirection::South,
+            egui::Rect::from_min_max(
+                egui::pos2(window.left(), window.bottom() - 4.0),
+                egui::pos2(window.right(), window.bottom()),
+            ),
+        ),
+        (
+            egui::ResizeDirection::West,
+            egui::Rect::from_min_max(
+                egui::pos2(window.left(), window.top()),
+                egui::pos2(window.left() + 4.0, window.bottom()),
+            ),
+        ),
+        (
+            egui::ResizeDirection::East,
+            egui::Rect::from_min_max(
+                egui::pos2(window.right() - 4.0, window.top()),
+                egui::pos2(window.right(), window.bottom()),
+            ),
+        ),
+        (
+            egui::ResizeDirection::NorthWest,
+            egui::Rect::from_min_max(
+                window.left_top(),
+                egui::pos2(window.left() + 8.0, window.top() + 8.0),
+            ),
+        ),
+        (
+            egui::ResizeDirection::NorthEast,
+            egui::Rect::from_min_max(
+                egui::pos2(window.right() - 8.0, window.top()),
+                egui::pos2(window.right(), window.top() + 8.0),
+            ),
+        ),
+        (
+            egui::ResizeDirection::SouthWest,
+            egui::Rect::from_min_max(
+                egui::pos2(window.left(), window.bottom() - 8.0),
+                egui::pos2(window.left() + 8.0, window.bottom()),
+            ),
+        ),
+        (
+            egui::ResizeDirection::SouthEast,
+            egui::Rect::from_min_max(
+                egui::pos2(window.right() - 8.0, window.bottom() - 8.0),
+                window.right_bottom(),
+            ),
+        ),
     ] {
         let response = ui
             .interact(

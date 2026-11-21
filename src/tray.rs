@@ -66,7 +66,9 @@ fn status_text(language: Language, running: bool) -> String {
             .text("● Services actifs", "● Services running")
             .to_owned()
     } else {
-        language.text("● Services arrêtés", "● Services stopped").to_owned()
+        language
+            .text("● Services arrêtés", "● Services stopped")
+            .to_owned()
     }
 }
 fn toggle_text(language: Language, running: bool) -> String {
@@ -123,9 +125,15 @@ fn create(
     }));
     let icons = [state_icon(true), state_icon(false)];
     let tooltip = if running {
-        language.text("NX2 Station — services actifs", "NX2 Station — services running")
+        language.text(
+            "NX2 Station — services actifs",
+            "NX2 Station — services running",
+        )
     } else {
-        language.text("NX2 Station — services arrêtés", "NX2 Station — services stopped")
+        language.text(
+            "NX2 Station — services arrêtés",
+            "NX2 Station — services stopped",
+        )
     };
     let icon = TrayIconBuilder::new()
         .with_tooltip(tooltip)
@@ -236,10 +244,7 @@ impl Tray {
     fn send(&self, update: TrayUpdate) {
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
             match update {
                 TrayUpdate::Language(language) => state.0 = language,
                 TrayUpdate::Running(running) => state.1 = running,
