@@ -123,6 +123,11 @@ pub struct App {
     /// The answer is being typed by hand rather than picked from the
     /// detected addresses: the free-text field shows.
     answer_custom: bool,
+    /// Whether the advanced network options are unfolded.
+    advanced_open: bool,
+    /// Whether the read-only 90DNS list is unfolded in the rules
+    /// dialog.
+    ban_open: bool,
     /// The last start failed or the server died on its own: the state
     /// line says Error until the next successful start or a dismissed
     /// message.
@@ -397,6 +402,8 @@ impl App {
             console_hidden: false,
             local_ips,
             answer_custom,
+            advanced_open: false,
+            ban_open: false,
             service_failed: false,
             banned,
             banned_etag: settings.banned_etag,
@@ -916,11 +923,6 @@ impl App {
                 }
                 ui.add_space(8.0);
                 // The read-only 90DNS list: why some names answer Banned.
-                // A plain toggle, no animation.
-                let ban_id = ui.scope_id().with("ban_open");
-                let mut ban_open = ui
-                    .data_mut(|data| data.get_temp::<bool>(ban_id))
-                    .unwrap_or(false);
                 let summary = format!(
                     "{} · {banned_count} {}",
                     language.text("Liste de blocage 90DNS", "90DNS block list"),
@@ -933,10 +935,10 @@ impl App {
                     ),
                     None => summary,
                 };
-                let header = ui.selectable_label(ban_open, summary);
-                if header.clicked() {
-                    ban_open = !ban_open;
-                    ui.data_mut(|data| data.insert_temp(ban_id, ban_open));
+                let ban_open = self.ban_open;
+                let (_, toggled) = crate::ui::disclosure(ui, ban_open, &summary);
+                if toggled {
+                    self.ban_open = !self.ban_open;
                 }
                 if ban_open {
                     ui.horizontal(|ui| {
@@ -1894,21 +1896,32 @@ impl App {
                 );
             }
             // The rare settings, folded away by default.
-            // Folded away by default; a plain toggle, no animation, so
-            // the fields are clickable the very frame they appear.
-            let open_id = ui.scope_id().with("advanced_open");
-            let mut advanced =
-                ui.data_mut(|data| data.get_temp::<bool>(open_id)).unwrap_or(false);
-            let header = ui.selectable_label(
-                advanced,
-                language.text("Options réseau avancées", "Advanced network options"),
-            );
-            if header.clicked() {
-                advanced = !advanced;
-                ui.data_mut(|data| data.insert_temp(open_id, advanced));
+            // Folded away by default; a plain disclosure, no animation,
+            // so the fields are clickable the very frame it opens.
+            // An error or a requested focus opens it by itself, so the
+            // message and the field always land on something visible.
+            let advanced = self.advanced_open
+                || self.listen_error.is_some()
+                || self.upstream_error.is_some()
+                || self.focus_listen;
+            let mut label = language
+                .text("Options réseau avancées", "Advanced network options")
+                .to_owned();
+            if !advanced
+                && (self.listen.trim() != "0.0.0.0" || !self.override_edit.trim().is_empty())
+            {
+                label.push_str(&format!(
+                    " · {}",
+                    language.text("modifiées", "changed")
+                ));
+            }
+            let (_, toggled) = crate::ui::disclosure(ui, advanced, &label);
+            if toggled {
+                self.advanced_open = !self.advanced_open;
             }
             if advanced
             {
+                ui.indent("advanced_body", |ui| {
                 ui.horizontal(|ui| {
                     fixed_label(ui, language.text("Écouter sur", "Listen on"), label_width);
                     ui.vertical(|ui| {
@@ -1988,6 +2001,7 @@ impl App {
                             );
                         }
                     });
+                });
                 });
             }
         });
@@ -3162,6 +3176,8 @@ mod tests {
                 console_hidden: false,
                 local_ips: Vec::new(),
                 answer_custom: false,
+                advanced_open: false,
+                ban_open: false,
                 service_failed: false,
                 // Tests never spawn the update thread and start from an
                 // empty list, so no test touches the network.
@@ -3291,8 +3307,11 @@ mod tests {
                 check(&shape.shape, shape.clip_rect, &mut found);
             }
             assert!(found >= 1, "The answer field must render unclipped");
-            // The listen field lives in the folded advanced options.
-            let advanced = find(&output, "Options réseau avancées").unwrap().center();
+            // The listen field lives in the folded advanced options,
+            // behind a disclosure that says the section was changed.
+            let advanced = find(&output, "Options réseau avancées · modifiées")
+                .unwrap()
+                .center();
             click(&mut app, &ctx, advanced);
             let mut output = ctx.run_ui(input(width), |root| app.ui(root, &mut frame));
             output.textures_delta.clear();
@@ -5062,6 +5081,33 @@ mod tests {
         assert!(find(&out, "Erreur").is_none());
     }
     #[test]
+    fn a_listen_refusal_opens_the_advanced_section_with_the_error_visible() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        app.listen = "junk".into();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // Folded and clean: the error cannot show yet, and the label
+        // mentions the changed settings.
+        assert!(find(&out, "Adresse d'écoute IPv4 invalide.").is_none());
+        assert!(find(&out, "Options réseau avancées · modifiées").is_some());
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Démarrer DNS + HTTP").unwrap().center(),
+        );
+        assert!(app.listen_error.is_some());
+        assert!(app.focus_listen, "the refused start must focus the field");
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The section opened by itself: the error sits under the
+        // listen field, where the eye already is.
+        assert!(find(&out, "Adresse d'écoute IPv4 invalide.").is_some());
+        // And the field really holds the focus: typing lands in it.
+        type_text(&mut app, &ctx, "0.0.0.0");
+        assert_eq!(app.listen, "junk0.0.0.0");
+        assert!(!app.focus_listen);
+    }
+    #[test]
     fn main_window_has_a_visible_border() {
         let (mut app, _) = app();
         let ctx = egui::Context::default();
@@ -5312,28 +5358,6 @@ mod tests {
         // A valid value is shared with the relay client and saved at
         // once, without any error banner.
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        if std::env::var("NX2_DBG").is_ok() && find(&out, "192.168.1.1").is_none() {
-            fn texts(shape: &egui::epaint::Shape, found: &mut Vec<String>) {
-                match shape {
-                    egui::epaint::Shape::Text(t) => found.push(t.galley.job.text.clone()),
-                    egui::epaint::Shape::Vec(shapes) => {
-                        shapes.iter().for_each(|s| texts(s, found));
-                    }
-                    _ => {}
-                }
-            }
-            let mut all = Vec::new();
-            for shape in &out.shapes {
-                texts(&shape.shape, &mut all);
-            }
-            eprintln!(
-                "DBG MISSING 192.168.1.1; edit={:?} hintclick gone?; containing: {:?}",
-                app.override_edit,
-                all.iter()
-                    .filter(|t| t.contains("192.168"))
-                    .collect::<Vec<_>>()
-            );
-        }
         assert!(find(&out, "192.168.1.1").is_some());
         assert_eq!(app.error, None);
         assert_eq!(*app.upstream_override.lock().unwrap(), "192.168.1.1");

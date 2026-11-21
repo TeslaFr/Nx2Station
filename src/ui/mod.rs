@@ -62,6 +62,10 @@ pub enum Icon {
     Play,
     /// The confirmation check.
     Check,
+    /// The closed-section chevron.
+    ChevronRight,
+    /// The open-section chevron.
+    ChevronDown,
 }
 impl Icon {
     fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
@@ -79,6 +83,23 @@ impl Icon {
                     let to = center + dir * (radius + 2.5);
                     painter.line_segment([from, to], stroke);
                 }
+            }
+            Self::ChevronRight | Self::ChevronDown => {
+                // Two strokes forming a corner, pointing right or down.
+                let (a, b, c) = match self {
+                    Self::ChevronRight => (
+                        center + egui::vec2(-2.5, -4.5),
+                        center + egui::vec2(2.5, 0.0),
+                        center + egui::vec2(-2.5, 4.5),
+                    ),
+                    _ => (
+                        center + egui::vec2(-4.5, -2.0),
+                        center + egui::vec2(0.0, 2.5),
+                        center + egui::vec2(4.5, -2.0),
+                    ),
+                };
+                painter.line_segment([a, b], stroke);
+                painter.line_segment([b, c], stroke);
             }
             Self::Check => {
                 // A short down-right stroke then a longer up-right one.
@@ -239,6 +260,46 @@ pub fn icon_label(
         icon.paint(ui.painter(), rect.center(), color);
         ui.label(egui::RichText::new(text).small().color(color));
     })
+}
+
+/// A fold-open section header: a painted chevron followed by the
+/// label, the whole row clickable, hover-cursored and keyboard-
+/// activatable. No animation, so the fields inside are reachable the
+/// very frame the section opens. Returns the row's response and
+/// whether it was toggled.
+pub fn disclosure(ui: &mut egui::Ui, open: bool, label: &str) -> (egui::Response, bool) {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = ui.visuals().text_color();
+    let icon = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    let chevron_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 7.0, rect.center().y),
+        egui::vec2(14.0, 14.0),
+    );
+    icon.paint(ui.painter(), chevron_rect.center(), color);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui.ctx().fonts_mut(|fonts| {
+        fonts.layout_job(egui::text::LayoutJob::simple(
+            label.to_owned(),
+            font,
+            color,
+            f32::INFINITY,
+        ))
+    });
+    ui.painter().galley(
+        egui::pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    let toggled = response.clicked()
+        || response.has_focus()
+            && ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
+    (response, toggled)
 }
 
 /// A short-lived confirmation shown at the bottom of the window,
