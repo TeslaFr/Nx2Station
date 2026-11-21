@@ -60,6 +60,8 @@ pub enum Icon {
     Gear,
     /// The start triangle.
     Play,
+    /// The confirmation check.
+    Check,
 }
 impl Icon {
     fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
@@ -77,6 +79,14 @@ impl Icon {
                     let to = center + dir * (radius + 2.5);
                     painter.line_segment([from, to], stroke);
                 }
+            }
+            Self::Check => {
+                // A short down-right stroke then a longer up-right one.
+                let from = center + egui::vec2(-4.5, 0.5);
+                let mid = center + egui::vec2(-1.5, 3.5);
+                let to = center + egui::vec2(5.0, -3.0);
+                painter.line_segment([from, mid], egui::Stroke::new(1.8, color));
+                painter.line_segment([mid, to], egui::Stroke::new(1.8, color));
             }
             Self::Play => {
                 let half = 5.0;
@@ -197,6 +207,38 @@ pub fn counter(ui: &mut egui::Ui, count: u64, emphasize: bool) -> egui::Response
         ui.label(text)
     })
     .inner
+}
+
+/// The width a piece of text takes in the body font, so label
+/// columns can be sized to what they actually hold.
+pub fn text_width(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.ctx()
+        .fonts_mut(|fonts| {
+            fonts.layout_job(egui::text::LayoutJob::simple(
+                text.to_owned(),
+                font,
+                ui.visuals().text_color(),
+                f32::INFINITY,
+            ))
+        })
+        .size()
+        .x
+}
+
+/// A painted icon followed by a small label: the interface hint, the
+/// result marks. Returns the response of the whole inline group.
+pub fn icon_label(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    text: String,
+    color: Color32,
+) -> egui::InnerResponse<()> {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+        icon.paint(ui.painter(), rect.center(), color);
+        ui.label(egui::RichText::new(text).small().color(color));
+    })
 }
 
 /// A short-lived confirmation shown at the bottom of the window,

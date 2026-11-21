@@ -116,9 +116,13 @@ pub struct App {
     /// Set by a refused start: the next pass focuses the field.
     focus_answer: bool,
     focus_listen: bool,
-    /// The PC's own IPv4 addresses, read once at startup: they feed
-    /// the answer dropdown and the no-interface warning.
-    local_ips: Vec<Ipv4Addr>,
+    /// The PC's own IPv4 addresses with their interface names, read
+    /// once at startup: they feed the answer dropdown, the interface
+    /// hint and the no-interface warning.
+    local_ips: Vec<crate::locals::Local>,
+    /// The answer is being typed by hand rather than picked from the
+    /// detected addresses: the free-text field shows.
+    answer_custom: bool,
     /// The last start failed or the server died on its own: the state
     /// line says Error until the next successful start or a dismissed
     /// message.
@@ -275,6 +279,13 @@ impl App {
             .insert(0, "Inter".into());
         cc.egui_ctx.set_fonts(fonts);
         let config = settings.network;
+        // The answer field starts with the saved address when it still
+        // belongs to a live interface, else with the best detected
+        // one. Only the buffer changes: the automatic choice is not
+        // written to settings.json until the user confirms or edits it.
+        let local_ips = crate::locals::local_ipv4s();
+        let answer = prefill_answer(config.answer, &local_ips);
+        let answer_custom = !local_ips.iter().any(|(_, ip)| *ip == answer);
         // The saved rules are validated once at startup; the live list then
         // lives in the App and is read by the server on every query.
         let dns_rules = Arc::new(RwLock::new(restore_rules(settings.dns_rules)));
@@ -338,7 +349,7 @@ impl App {
         };
         Self {
             listen: config.listen.to_string(),
-            answer: config.answer.to_string(),
+            answer: answer.to_string(),
             config,
             language,
             language_override: settings.language,
@@ -384,7 +395,8 @@ impl App {
             focus_answer: false,
             focus_listen: false,
             console_hidden: false,
-            local_ips: crate::locals::local_ipv4s(),
+            local_ips,
+            answer_custom,
             service_failed: false,
             banned,
             banned_etag: settings.banned_etag,
@@ -1728,10 +1740,82 @@ impl App {
         // The essential settings, editable only while stopped: an
         // explanation replaces the bare disabled fields.
         ui.add_enabled_ui(!active, |ui| {
+            // The label column is exactly as wide as the longest label
+            // shown in this card, so the fields align without a gap.
+            let label_width = [
+                language.text("IP de ce PC", "This PC's IP"),
+                language.text("Écouter sur", "Listen on"),
+                language.text("DNS des domaines autorisés", "DNS for allowed domains"),
+            ]
+            .iter()
+            .map(|label| crate::ui::text_width(ui, label))
+            .fold(f32::EPSILON, f32::max)
+                + 16.0;
             ui.horizontal(|ui| {
-                fixed_label(ui, language.text("IP de ce PC", "This PC's IP"), 210.0);
+                fixed_label(ui, language.text("IP de ce PC", "This PC's IP"), label_width);
                 ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
+                    // One dropdown for the detected addresses, each
+                    // naming its interface, with a free-text escape;
+                    // the field alone when nothing was detected.
+                    let answer = self.answer.trim().to_owned();
+                    let matched = self
+                        .local_ips
+                        .iter()
+                        .find(|(_, ip)| ip.to_string() == answer);
+                    let mut picked = None;
+                    let mut custom_clicked = false;
+                    if !self.local_ips.is_empty() {
+                        let selected = match matched {
+                            Some((interface, ip)) => format!("{ip} — {interface}"),
+                            None => answer.clone(),
+                        };
+                        let locals = self.local_ips.clone();
+                        egui::ComboBox::from_id_salt("answer")
+                            .selected_text(selected)
+                            .show_ui(ui, |ui| {
+                                for (interface, ip) in &locals {
+                                    let label = format!("{ip} — {interface}");
+                                    let is_current = Some((interface.as_str(), *ip)) == matched.map(|(n, i)| (n.as_str(), *i));
+                                    if ui.selectable_label(is_current, label).clicked() {
+                                        picked = Some(*ip);
+                                    }
+                                }
+                                ui.separator();
+                                if ui
+                                    .selectable_label(
+                                        false,
+                                        language.text("Autre…", "Other…"),
+                                    )
+                                    .clicked()
+                                {
+                                    custom_clicked = true;
+                                }
+                            });
+                    }
+                    // The interface the chosen address belongs to, said
+                    // quietly beside the control.
+                    if let Some((interface, _)) = matched {
+                        let response = crate::ui::icon_label(
+                            ui,
+                            crate::ui::Icon::Check,
+                            format!(
+                                "{} « {interface} »",
+                                language.text("interface", "interface")
+                            ),
+                            colors.success,
+                        );
+                        let _ = response;
+                    }
+                    if custom_clicked {
+                        self.answer_custom = true;
+                    }
+                    if let Some(ip) = picked {
+                        self.answer = ip.to_string();
+                        self.answer_custom = false;
+                        self.commit_answer();
+                    }
+                    // The free-text field, for a hand-typed address.
+                    if self.answer_custom || self.local_ips.is_empty() {
                         let response = ui.add(
                             egui::TextEdit::singleline(&mut self.answer)
                                 .desired_width(180.0)
@@ -1752,26 +1836,7 @@ impl App {
                         if self.commit_now(&response) {
                             self.commit_answer();
                         }
-                        // The addresses detected on this PC, one click
-                        // away; hidden when none were found.
-                        if !self.local_ips.is_empty() {
-                            let mut picked = None;
-                            egui::ComboBox::from_id_salt("answer_pick")
-                                .selected_text(language.text("Détectées", "Detected"))
-                                .show_ui(ui, |ui| {
-                                    for ip in &self.local_ips {
-                                        if ui.selectable_label(false, ip.to_string()).clicked()
-                                        {
-                                            picked = Some(ip.to_string());
-                                        }
-                                    }
-                                });
-                            if let Some(ip) = picked {
-                                self.answer = ip;
-                                self.commit_answer();
-                            }
-                        }
-                    });
+                    }
                     ui.label(
                         RichText::new(language.text(
                             "Adresse à saisir comme DNS primaire sur la console",
@@ -1781,22 +1846,33 @@ impl App {
                         .color(colors.muted),
                     );
                     // A valid address that belongs to no interface of
-                    // this PC is worth a heads-up: the console would
-                    // not reach it.
+                    // this PC is worth a heads-up, with the detected
+                    // best one click away.
                     if !self.local_ips.is_empty()
                         && self.answer_error.is_none()
                         && !self.answer.trim().is_empty()
                         && let Ok(ip) = self.answer.trim().parse::<Ipv4Addr>()
-                        && !self.local_ips.contains(&ip)
+                        && !self.local_ips.iter().any(|(_, other)| *other == ip)
                     {
-                        ui.label(
-                            RichText::new(language.text(
-                                "Cette adresse n'appartient à aucune interface de ce PC.",
-                                "This address belongs to no interface of this PC.",
-                            ))
-                            .small()
-                            .color(colors.warning),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(language.text(
+                                    "Cette adresse n'appartient à aucune interface de ce PC.",
+                                    "This address belongs to no interface of this PC.",
+                                ))
+                                .small()
+                                .color(colors.warning),
+                            );
+                            if let Some(best) = crate::locals::best(&self.local_ips) {
+                                let use_it =
+                                    format!("{} {best}", language.text("Utiliser", "Use"));
+                                if ui.small_button(use_it).clicked() {
+                                    self.answer = best.to_string();
+                                    self.answer_custom = false;
+                                    self.commit_answer();
+                                }
+                            }
+                        });
                     }
                     if let Some(error) = self.answer_error.clone() {
                         ui.label(
@@ -1834,7 +1910,7 @@ impl App {
             if advanced
             {
                 ui.horizontal(|ui| {
-                    fixed_label(ui, language.text("Écouter sur", "Listen on"), 210.0);
+                    fixed_label(ui, language.text("Écouter sur", "Listen on"), label_width);
                     ui.vertical(|ui| {
                         let response = ui.add(
                             egui::TextEdit::singleline(&mut self.listen)
@@ -1870,10 +1946,11 @@ impl App {
                     });
                 });
                 ui.horizontal(|ui| {
-                    fixed_label(ui, language.text(
-                        "DNS des domaines autorisés",
-                        "DNS for allowed domains",
-                    ), 210.0);
+                    fixed_label(
+                        ui,
+                        language.text("DNS des domaines autorisés", "DNS for allowed domains"),
+                        label_width,
+                    );
                     ui.vertical(|ui| {
                         let response = ui.add(
                             egui::TextEdit::singleline(&mut self.override_edit)
@@ -2335,6 +2412,18 @@ fn source_label(language: Language, source: Source) -> String {
         Source::Device(ip) => ip.to_string(),
         Source::Overflow => language.text("autres équipements", "other devices").into(),
         Source::Server => language.message("serveur"),
+    }
+}
+/// The address the answer field starts with: the saved one when it
+/// belongs to a live interface, the best detected one otherwise. Pure,
+/// so the pre-fill rule is tested without a window.
+fn prefill_answer(saved: Ipv4Addr, locals: &[crate::locals::Local]) -> Ipv4Addr {
+    if locals.iter().any(|(_, ip)| *ip == saved) {
+        saved
+    } else if let Some(best) = crate::locals::best(locals) {
+        best
+    } else {
+        saved
     }
 }
 /// A label padded to a fixed width, so stacked fields align without a
@@ -3072,6 +3161,7 @@ mod tests {
                 focus_listen: false,
                 console_hidden: false,
                 local_ips: Vec::new(),
+                answer_custom: false,
                 service_failed: false,
                 // Tests never spawn the update thread and start from an
                 // empty list, so no test touches the network.
@@ -4868,13 +4958,12 @@ mod tests {
         let (mut app, _) = app();
         let path = temp_settings("answer-pick");
         app.path = Some(path.clone());
-        app.local_ips = vec![Ipv4Addr::new(10, 0, 0, 5)];
+        app.local_ips = vec![("eno1".to_owned(), Ipv4Addr::new(10, 0, 0, 5))];
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         // The default answer belongs to none of the interfaces: the
-        // heads-up shows under the field.
-        assert!(find(&out, "Détectées").is_some());
+        // heads-up shows, with the detected address one click away.
         assert!(
             find(
                 &out,
@@ -4882,22 +4971,55 @@ mod tests {
             )
             .is_some()
         );
-        // Picking the detected address adopts it at once.
-        click(&mut app, &ctx, find(&out, "Détectées").unwrap().center());
-        let out = pointer_frame(&mut app, &ctx, vec![]);
-        click(&mut app, &ctx, find(&out, "10.0.0.5").unwrap().center());
+        let use_it = find(&out, "Utiliser 10.0.0.5").unwrap();
+        click(&mut app, &ctx, use_it.center());
         assert_eq!(app.answer, "10.0.0.5");
         assert_eq!(app.config.answer, Ipv4Addr::new(10, 0, 0, 5));
+        assert!(!app.answer_custom);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(
             find(
                 &out,
                 "Cette adresse n'appartient à aucune interface de ce PC."
             )
-            .is_none(),
-            "the adopted address carries no warning"
+            .is_none()
         );
+        // The interface the address belongs to is named beside the
+        // control.
+        assert!(find(&out, "interface « eno1 »").is_some());
+        // The dropdown names the interface beside the address, and
+        // offers the free-text escape.
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "10.0.0.5 — eno1").unwrap().center(),
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Autre…").is_some());
+        click(&mut app, &ctx, find(&out, "Autre…").unwrap().center());
+        assert!(app.answer_custom);
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn the_prefill_adopts_the_best_detected_address() {
+        let local = |name: &str, last: u8| (name.to_owned(), Ipv4Addr::new(192, 168, 1, last));
+        let locals = vec![local("eno1", 27), local("wlan0", 42)];
+        // A saved address that still exists stays: the user chose it.
+        assert_eq!(
+            prefill_answer(Ipv4Addr::new(192, 168, 1, 42), &locals),
+            Ipv4Addr::new(192, 168, 1, 42)
+        );
+        // The shipped default or any foreign address is replaced by
+        // the best detected one.
+        assert_eq!(
+            prefill_answer(Ipv4Addr::new(192, 168, 50, 2), &locals),
+            crate::locals::best(&locals).unwrap()
+        );
+        // Nothing detected: the saved address survives untouched.
+        assert_eq!(
+            prefill_answer(Ipv4Addr::new(192, 168, 50, 2), &[]),
+            Ipv4Addr::new(192, 168, 50, 2)
+        );
     }
     #[test]
     fn a_refused_start_turns_the_state_line_to_error_until_dismissed() {
