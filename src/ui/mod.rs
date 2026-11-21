@@ -7,6 +7,40 @@ use eframe::egui::{self, Color32};
 
 pub use theme::palette;
 
+/// Lay a block out in the language's direction. Right to left, its
+/// lines start from the right edge, and every row and column inside
+/// follows by itself (`ui.horizontal` and `column` look at their
+/// parent). Left to right, nothing is wrapped and nothing changes.
+pub fn directed<R>(ui: &mut egui::Ui, rtl: bool, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if rtl {
+        ui.with_layout(egui::Layout::top_down(egui::Align::Max), body)
+            .inner
+    } else {
+        body(ui)
+    }
+}
+/// A column that keeps the direction of what holds it: plain
+/// `ui.vertical` always starts its lines on the left.
+pub fn column<R>(
+    ui: &mut egui::Ui,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    if ui.layout().prefer_right_to_left() {
+        ui.with_layout(egui::Layout::top_down(egui::Align::Max), body)
+    } else {
+        ui.vertical(body)
+    }
+}
+/// The layout that pushes what follows to the far end of a row: the
+/// right edge left to right, the left edge right to left.
+pub fn trailing(ui: &egui::Ui) -> egui::Layout {
+    if ui.layout().prefer_right_to_left() {
+        egui::Layout::left_to_right(egui::Align::Center)
+    } else {
+        egui::Layout::right_to_left(egui::Align::Center)
+    }
+}
+
 /// One outlined, rounded panel holding a titled group of controls: the
 /// building block of the main window.
 pub fn card<R>(
@@ -33,9 +67,7 @@ pub fn card_with_actions<R, S>(
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.heading(egui::RichText::new(title).size(16.0).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                actions(ui)
-            });
+            ui.with_layout(trailing(ui), |ui| actions(ui));
         });
         ui.add_space(8.0);
         body(ui)
@@ -64,6 +96,8 @@ pub enum Icon {
     Check,
     /// The closed-section chevron.
     ChevronRight,
+    /// The closed-section chevron of a right-to-left row.
+    ChevronLeft,
     /// The open-section chevron.
     ChevronDown,
     /// The row-menu dots.
@@ -100,9 +134,15 @@ impl Icon {
                     painter.line_segment([from, to], stroke);
                 }
             }
-            Self::ChevronRight | Self::ChevronDown => {
-                // Two strokes forming a corner, pointing right or down.
+            Self::ChevronRight | Self::ChevronLeft | Self::ChevronDown => {
+                // Two strokes forming a corner, pointing right, left
+                // or down.
                 let (a, b, c) = match self {
+                    Self::ChevronLeft => (
+                        center + egui::vec2(2.5, -4.5),
+                        center + egui::vec2(-2.5, 0.0),
+                        center + egui::vec2(2.5, 4.5),
+                    ),
                     Self::ChevronRight => (
                         center + egui::vec2(-2.5, -4.5),
                         center + egui::vec2(2.5, 0.0),
@@ -408,13 +448,20 @@ pub fn disclosure(ui: &mut egui::Ui, open: bool, label: &str) -> (egui::Response
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let color = ui.visuals().text_color();
-    let icon = if open {
-        Icon::ChevronDown
+    let rtl = ui.layout().prefer_right_to_left();
+    // Closed, the chevron points the way the text runs.
+    let icon = match (open, rtl) {
+        (true, _) => Icon::ChevronDown,
+        (false, true) => Icon::ChevronLeft,
+        (false, false) => Icon::ChevronRight,
+    };
+    let chevron_x = if rtl {
+        rect.right() - 7.0
     } else {
-        Icon::ChevronRight
+        rect.left() + 7.0
     };
     let chevron_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 7.0, rect.center().y),
+        egui::pos2(chevron_x, rect.center().y),
         egui::vec2(14.0, 14.0),
     );
     icon.paint(ui.painter(), chevron_rect.center(), color);
@@ -427,8 +474,13 @@ pub fn disclosure(ui: &mut egui::Ui, open: bool, label: &str) -> (egui::Response
             f32::INFINITY,
         ))
     });
+    let label_x = if rtl {
+        rect.right() - 18.0 - galley.size().x
+    } else {
+        rect.left() + 18.0
+    };
     ui.painter().galley(
-        egui::pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0),
+        egui::pos2(label_x, rect.center().y - galley.size().y / 2.0),
         galley,
         color,
     );
