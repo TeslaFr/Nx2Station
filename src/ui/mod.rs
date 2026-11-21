@@ -246,7 +246,10 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
 /// whether the button was pressed - by pointer, Enter or Space - since
 /// a hand-painted widget has no egui click of its own to read back.
 pub fn primary_button(ui: &mut egui::Ui, text: String, icon: Icon, accent: Color32) -> bool {
-    let font = egui::TextStyle::Button.resolve(ui.style());
+    // The label carries the heading weight: semibold where the font is
+    // installed, egui's default otherwise.
+    let mut font = egui::TextStyle::Button.resolve(ui.style());
+    font.family = egui::TextStyle::Heading.resolve(ui.style()).family;
     let colors = palette(ui);
     let galley = ui.ctx().fonts_mut(|fonts| {
         fonts.layout_job(egui::text::LayoutJob::simple(

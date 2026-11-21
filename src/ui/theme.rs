@@ -78,9 +78,11 @@ pub fn apply_appearance(ctx: &Context, theme: ThemeChoice, zoom: f32) {
                 TextStyle::Button,
                 FontId::new(14.0, FontFamily::Proportional),
             ),
+            // The headings draw in the semibold family, registered
+            // by install_fonts below.
             (
                 TextStyle::Heading,
-                FontId::new(20.0, FontFamily::Proportional),
+                FontId::new(20.0, FontFamily::Name("semibold".into())),
             ),
             (
                 TextStyle::Monospace,
@@ -94,6 +96,33 @@ pub fn apply_appearance(ctx: &Context, theme: ThemeChoice, zoom: f32) {
         style.spacing.button_padding = egui::vec2(12.0, 5.0);
         style.spacing.interact_size.y = 28.0;
     });
+}
+
+/// The interface fonts: Inter Regular for the text, Inter SemiBold
+/// behind the 'semibold' family for every heading, card and dialog
+/// title, column header and main button label. Callers without these
+/// fonts fall back to egui's defaults through the Heading style.
+pub fn install_fonts(ctx: &Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "Inter".into(),
+        egui::FontData::from_static(include_bytes!("../../assets/fonts/Inter-Regular.ttf")).into(),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "Inter".into());
+    fonts.font_data.insert(
+        "Inter-SemiBold".into(),
+        egui::FontData::from_static(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf")).into(),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Name("semibold".into()))
+        .or_default()
+        .insert(0, "Inter-SemiBold".into());
+    ctx.set_fonts(fonts);
 }
 
 #[cfg(test)]

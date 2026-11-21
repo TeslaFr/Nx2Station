@@ -273,19 +273,9 @@ impl App {
             settings.theme,
             settings.zoom.clamp(0.5, 3.0),
         );
-        // Inter Regular replaces the bundled Ubuntu-Light: a normal
-        // weight reads far better, especially on dark backgrounds.
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert(
-            "Inter".into(),
-            egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf")).into(),
-        );
-        fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(0, "Inter".into());
-        cc.egui_ctx.set_fonts(fonts);
+        // Inter replaces the bundled Ubuntu-Light: a normal weight
+        // reads far better, and its SemiBold marks the headings.
+        crate::ui::theme::install_fonts(&cc.egui_ctx);
         let config = settings.network;
         // The answer field starts with the saved address when it still
         // belongs to a live interface, else with the best detected
@@ -1239,17 +1229,25 @@ impl App {
                     table
                         .header(24.0, |mut header| {
                             header.col(|ui| {
-                                ui.strong(language.text("Équipement", "Device"));
+                                ui.label(
+                                    RichText::new(language.text("Équipement", "Device"))
+                                        .heading()
+                                        .size(14.0),
+                                );
                             });
                             header.col(|ui| {
-                                ui.strong(language.text("Origine", "Origin"));
+                                ui.label(
+                                    RichText::new(language.text("Origine", "Origin"))
+                                        .heading()
+                                        .size(14.0),
+                                );
                             });
                             for title in counter_titles {
                                 header.col(|ui| {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            ui.strong(title);
+                                            ui.label(RichText::new(title).heading().size(14.0));
                                         },
                                     );
                                 });
@@ -1735,10 +1733,16 @@ impl App {
     /// current choice is what shows, never the other one.
     fn language_choice(&mut self, ui: &mut egui::Ui) -> egui::Response {
         let language = self.language;
+        // Following the desktop still names the language actually in
+        // use, with a quiet '(system)' so the choice reads clearly.
         let selected = match self.language_override {
-            Some(Language::Fr) => "Français",
-            Some(Language::En) => "English",
-            None => language.text("Langue du système", "System language"),
+            Some(Language::Fr) => "Français".to_owned(),
+            Some(Language::En) => "English".to_owned(),
+            None => format!(
+                "{} ({})",
+                language.text("Français", "English"),
+                language.text("système", "system")
+            ),
         };
         let mut choice = self.language_override;
         let combo = egui::ComboBox::from_id_salt("language")
@@ -2345,13 +2349,39 @@ impl eframe::App for App {
                             crate::ui::WindowButton::Minimize,
                         ] {
                             let response = kind.show(ui, maximized);
-                            if kind.clicked(&response, &ctx, maximized) {
+                            let should_hide = kind.clicked(&response, &ctx, maximized);
+                            let rect = response.rect;
+                            // What each button does, said out loud: x
+                            // hides without stopping the services.
+                            let tip = match kind {
+                                crate::ui::WindowButton::Close => language.text(
+                                    "Masquer — les services continuent dans la zone de notification",
+                                    "Hide — the services keep running in the notification area",
+                                ),
+                                crate::ui::WindowButton::Maximize => {
+                                    if maximized {
+                                        language.text("Restaurer", "Restore")
+                                    } else {
+                                        language.text("Agrandir", "Maximize")
+                                    }
+                                }
+                                crate::ui::WindowButton::Minimize => {
+                                    language.text("Réduire", "Minimize")
+                                }
+                            };
+                            response.on_hover_text(tip);
+                            if should_hide {
                                 self.hide(&ctx);
                             }
-                            rects.push(response.rect);
+                            rects.push(rect);
                         }
                         ui.add_space(8.0);
-                        let quit = ui.button(language.text("Quitter", "Quit"));
+                        let quit = ui.button(language.text("Quitter", "Quit")).on_hover_text(
+                            language.text(
+                                "Quitter — arrête les services et ferme l'application",
+                                "Quit — stops the services and closes the application",
+                            ),
+                        );
                         if quit.clicked() {
                             self.quit(&ctx);
                         }
@@ -2689,6 +2719,10 @@ fn traffic_ui(
     // regular egui window of the main one, which brings its own frame.
     let embedded = class == egui::ViewportClass::EmbeddedWindow;
     let mut close = !embedded && ui.input(|i| i.viewport().close_requested());
+    // The keyboard way out of a traffic window.
+    if !embedded && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::W)) {
+        close = true;
+    }
     let mut content = |ui: &mut egui::Ui| {
         let colors = crate::ui::palette(ui);
         // The title bar carries the window buttons; here ✕ really
@@ -2704,10 +2738,24 @@ fn traffic_ui(
                     crate::ui::WindowButton::Minimize,
                 ] {
                     let response = kind.show(ui, maximized);
-                    if kind.clicked(&response, ui.ctx(), maximized) {
+                    let should_close = kind.clicked(&response, ui.ctx(), maximized);
+                    let rect = response.rect;
+                    let tip = match kind {
+                        crate::ui::WindowButton::Close => language.text("Fermer", "Close"),
+                        crate::ui::WindowButton::Maximize => {
+                            if maximized {
+                                language.text("Restaurer", "Restore")
+                            } else {
+                                language.text("Agrandir", "Maximize")
+                            }
+                        }
+                        crate::ui::WindowButton::Minimize => language.text("Réduire", "Minimize"),
+                    };
+                    response.on_hover_text(tip);
+                    if should_close {
                         close = true;
                     }
-                    rects.push(response.rect);
+                    rects.push(rect);
                 }
                 rects
             })
@@ -2855,7 +2903,7 @@ fn traffic_ui(
                     "",
                 ] {
                     header.col(|ui| {
-                        ui.strong(title);
+                        ui.label(RichText::new(title).heading().size(14.0));
                     });
                 }
             })
@@ -3778,9 +3826,9 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         let find =
             |out: &egui::FullOutput, text| out.shapes.iter().find_map(|s| text_pos(&s.shape, text));
-        // With no stored preference, the dropdown shows the system
-        // entry, which reads "Langue du système" in French.
-        let toggle = find(&out, "Langue du système").unwrap();
+        // With no stored preference, the dropdown names the language
+        // actually in use, with a quiet "(système)".
+        let toggle = find(&out, "Français (système)").unwrap();
         assert!(toggle.x < find(&out, "Quitter").unwrap().x);
         click(&mut app, &ctx, toggle);
         let out = pointer_frame(&mut app, &ctx, vec![]);
@@ -5373,6 +5421,56 @@ mod tests {
         assert!(find(&out, "Banni").is_some());
         assert!(find(&out, "example.com").is_none());
         assert!(find(&out, "1 ligne(s)").is_some());
+    }
+    #[test]
+    fn ctrl_w_closes_a_traffic_window() {
+        // The keyboard way out, driven like eframe would.
+        let ctx = egui::Context::default();
+        let input = |events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(820.0, 420.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut view = TrafficView::default();
+        let mut allow = None;
+        let mut drive = |events: Vec<egui::Event>| {
+            let mut closed = false;
+            let mut out = ctx.run_ui(input(events), |ui| {
+                closed = traffic_ui(
+                    ui,
+                    egui::ViewportClass::Immediate,
+                    Language::Fr,
+                    "Trafic",
+                    &[],
+                    &mut view,
+                    &mut allow,
+                );
+            });
+            out.textures_delta.clear();
+            closed
+        };
+        assert!(!drive(vec![]));
+        // The backend reports the modifier state before the key, like
+        // winit does.
+        assert!(drive(vec![
+            egui::Event::ModifiersChanged(egui::Modifiers {
+                command: true,
+                ..Default::default()
+            }),
+            egui::Event::Key {
+                key: egui::Key::W,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers {
+                    command: true,
+                    ..Default::default()
+                },
+            },
+        ]));
     }
     #[test]
     fn main_window_has_a_visible_border() {
