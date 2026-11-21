@@ -116,6 +116,9 @@ pub struct App {
     /// Set by a refused start: the next pass focuses the field.
     focus_answer: bool,
     focus_listen: bool,
+    /// The PC's own IPv4 addresses, read once at startup: they feed
+    /// the answer dropdown and the no-interface warning.
+    local_ips: Vec<Ipv4Addr>,
     /// The console was closed by hand: it stays away until the next
     /// script launch, even if the last run's output would linger.
     console_hidden: bool,
@@ -254,6 +257,20 @@ impl App {
             settings.theme,
             settings.zoom.clamp(0.5, 3.0),
         );
+        // Inter Regular replaces the bundled Ubuntu-Light: a normal
+        // weight reads far better, especially on dark backgrounds.
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert(
+            "Inter".into(),
+            egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf"))
+                .into(),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "Inter".into());
+        cc.egui_ctx.set_fonts(fonts);
         let config = settings.network;
         // The saved rules are validated once at startup; the live list then
         // lives in the App and is read by the server on every query.
@@ -364,6 +381,7 @@ impl App {
             focus_answer: false,
             focus_listen: false,
             console_hidden: false,
+            local_ips: crate::locals::local_ipv4s(),
             banned,
             banned_etag: settings.banned_etag,
             ban_dirty,
@@ -1722,26 +1740,47 @@ impl App {
             ui.horizontal(|ui| {
                 fixed_label(ui, language.text("IP de ce PC", "This PC's IP"), 210.0);
                 ui.vertical(|ui| {
-                    let response = ui.add(
-                        egui::TextEdit::singleline(&mut self.answer)
-                            .desired_width(180.0)
-                            .id_salt("answer_ip"),
-                    );
-                    if self.focus_answer {
-                        response.request_focus();
-                    }
-                    if response.has_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    {
-                        response.surrender_focus();
-                    }
-                    if response.changed() {
-                        self.answer = self.answer.trim().to_owned();
-                        self.focus_answer = false;
-                    }
-                    if self.commit_now(&response) {
-                        self.commit_answer();
-                    }
+                    ui.horizontal(|ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.answer)
+                                .desired_width(180.0)
+                                .id_salt("answer_ip"),
+                        );
+                        if self.focus_answer {
+                            response.request_focus();
+                        }
+                        if response.has_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        {
+                            response.surrender_focus();
+                        }
+                        if response.changed() {
+                            self.answer = self.answer.trim().to_owned();
+                            self.focus_answer = false;
+                        }
+                        if self.commit_now(&response) {
+                            self.commit_answer();
+                        }
+                        // The addresses detected on this PC, one click
+                        // away; hidden when none were found.
+                        if !self.local_ips.is_empty() {
+                            let mut picked = None;
+                            egui::ComboBox::from_id_salt("answer_pick")
+                                .selected_text(language.text("Détectées", "Detected"))
+                                .show_ui(ui, |ui| {
+                                    for ip in &self.local_ips {
+                                        if ui.selectable_label(false, ip.to_string()).clicked()
+                                        {
+                                            picked = Some(ip.to_string());
+                                        }
+                                    }
+                                });
+                            if let Some(ip) = picked {
+                                self.answer = ip;
+                                self.commit_answer();
+                            }
+                        }
+                    });
                     ui.label(
                         RichText::new(language.text(
                             "Adresse à saisir comme DNS primaire sur la console",
@@ -1750,6 +1789,24 @@ impl App {
                         .small()
                         .color(colors.muted),
                     );
+                    // A valid address that belongs to no interface of
+                    // this PC is worth a heads-up: the console would
+                    // not reach it.
+                    if !self.local_ips.is_empty()
+                        && self.answer_error.is_none()
+                        && !self.answer.trim().is_empty()
+                        && let Ok(ip) = self.answer.trim().parse::<Ipv4Addr>()
+                        && !self.local_ips.contains(&ip)
+                    {
+                        ui.label(
+                            RichText::new(language.text(
+                                "Cette adresse n'appartient à aucune interface de ce PC.",
+                                "This address belongs to no interface of this PC.",
+                            ))
+                            .small()
+                            .color(colors.warning),
+                        );
+                    }
                     if let Some(error) = self.answer_error.clone() {
                         ui.label(
                             RichText::new(language.message(&error))
@@ -3009,6 +3066,7 @@ mod tests {
                 focus_answer: false,
                 focus_listen: false,
                 console_hidden: false,
+                local_ips: Vec::new(),
                 // Tests never spawn the update thread and start from an
                 // empty list, so no test touches the network.
                 banned: Arc::new(RwLock::new(Vec::new())),
@@ -4771,6 +4829,36 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "ctest.cdn.nintendo.net").is_some());
         assert!(find(&out, "2 ligne(s)").is_some());
+    }
+    #[test]
+    fn the_answer_field_offers_the_detected_addresses() {
+        let (mut app, _) = app();
+        let path = temp_settings("answer-pick");
+        app.path = Some(path.clone());
+        app.local_ips = vec![Ipv4Addr::new(10, 0, 0, 5)];
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The default answer belongs to none of the interfaces: the
+        // heads-up shows under the field.
+        assert!(find(&out, "Détectées").is_some());
+        assert!(find(
+            &out,
+            "Cette adresse n'appartient à aucune interface de ce PC."
+        )
+        .is_some());
+        // Picking the detected address adopts it at once.
+        click(&mut app, &ctx, find(&out, "Détectées").unwrap().center());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(&mut app, &ctx, find(&out, "10.0.0.5").unwrap().center());
+        assert_eq!(app.answer, "10.0.0.5");
+        assert_eq!(app.config.answer, Ipv4Addr::new(10, 0, 0, 5));
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(
+            find(&out, "Cette adresse n'appartient à aucune interface de ce PC.").is_none(),
+            "the adopted address carries no warning"
+        );
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn main_window_has_a_visible_border() {

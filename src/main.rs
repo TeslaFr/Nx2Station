@@ -2,6 +2,7 @@
 mod app;
 mod banned;
 mod i18n;
+mod locals;
 mod neighbors;
 #[cfg(target_os = "linux")]
 mod privileges;
