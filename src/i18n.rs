@@ -2,17 +2,91 @@ use nx2_station::config::Config;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The interface's languages. French and English are written in the
+/// code, side by side at every call; each other language is one file
+/// of `lang/`, keyed by the English text. English is what shows for
+/// anything a file does not translate, and for a system language that
+/// is none of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     En,
     Fr,
+    Es,
+    De,
+    It,
+    Pt,
+    Id,
+    Zh,
+    Hi,
+    Bn,
+    Ar,
+    Ur,
 }
 impl Language {
+    /// Every language, in the order the dropdown lists them.
+    pub const ALL: [Self; 12] = [
+        Self::En,
+        Self::Fr,
+        Self::Es,
+        Self::De,
+        Self::It,
+        Self::Pt,
+        Self::Id,
+        Self::Zh,
+        Self::Hi,
+        Self::Bn,
+        Self::Ar,
+        Self::Ur,
+    ];
+    /// The ISO 639-1 code: the settings value and the file name.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Fr => "fr",
+            Self::Es => "es",
+            Self::De => "de",
+            Self::It => "it",
+            Self::Pt => "pt",
+            Self::Id => "id",
+            Self::Zh => "zh",
+            Self::Hi => "hi",
+            Self::Bn => "bn",
+            Self::Ar => "ar",
+            Self::Ur => "ur",
+        }
+    }
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|language| language.code().eq_ignore_ascii_case(code))
+    }
+    /// The language's own name for itself, so anyone finds theirs
+    /// whatever the interface currently speaks.
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Fr => "Français",
+            Self::Es => "Español",
+            Self::De => "Deutsch",
+            Self::It => "Italiano",
+            Self::Pt => "Português",
+            Self::Id => "Bahasa Indonesia",
+            Self::Zh => "中文",
+            Self::Hi => "हिन्दी",
+            Self::Bn => "বাংলা",
+            Self::Ar => "العربية",
+            Self::Ur => "اردو",
+        }
+    }
+    /// The language of a locale name such as `pt_BR.UTF-8` or `zh-CN`;
+    /// English for anything else.
     pub fn from_locale(locale: &str) -> Self {
-        match locale.trim().split(['-', '_', '.']).next() {
-            Some(code) if code.eq_ignore_ascii_case("fr") => Self::Fr,
-            _ => Self::En,
+        match locale.trim().split(['-', '_', '.', '@']).next() {
+            // The pre-1989 code some systems still report for Indonesian.
+            Some(code) if code.eq_ignore_ascii_case("in") => Self::Id,
+            Some(code) => Self::from_code(code).unwrap_or(Self::En),
+            None => Self::En,
         }
     }
     #[cfg(any(test, target_os = "linux", target_os = "macos"))]
@@ -24,8 +98,53 @@ impl Language {
             .map(Self::from_locale)
             .unwrap_or(Self::En)
     }
+    /// The text in this language: the French or the English given
+    /// here, or the language file's translation of the English.
     pub fn text<'a>(self, french: &'a str, english: &'a str) -> &'a str {
-        if self == Self::Fr { french } else { english }
+        match self {
+            Self::Fr => french,
+            Self::En => english,
+            _ => self.translate(english),
+        }
+    }
+    /// The file's translation of an English text; the English itself
+    /// when the file has none.
+    fn translate(self, english: &str) -> &str {
+        match self.table().get(english) {
+            Some(translation) if !translation.is_empty() => translation,
+            _ => english,
+        }
+    }
+    /// The language file, parsed on first use and kept for good.
+    fn table(self) -> &'static std::collections::HashMap<String, String> {
+        static TABLES: [std::sync::OnceLock<std::collections::HashMap<String, String>>; 12] =
+            [const { std::sync::OnceLock::new() }; 12];
+        let index = Self::ALL
+            .iter()
+            .position(|language| *language == self)
+            .unwrap_or(0);
+        TABLES[index].get_or_init(|| {
+            // A file that does not parse leaves the language in
+            // English; the tests make sure none ships that way.
+            serde_json::from_str(self.file()).unwrap_or_default()
+        })
+    }
+    /// The embedded language file: `{ "English text": "translation" }`.
+    fn file(self) -> &'static str {
+        match self {
+            // The two reference languages live in the code.
+            Self::En | Self::Fr => "{}",
+            Self::Es => include_str!("../lang/es.json"),
+            Self::De => include_str!("../lang/de.json"),
+            Self::It => include_str!("../lang/it.json"),
+            Self::Pt => include_str!("../lang/pt.json"),
+            Self::Id => include_str!("../lang/id.json"),
+            Self::Zh => include_str!("../lang/zh.json"),
+            Self::Hi => include_str!("../lang/hi.json"),
+            Self::Bn => include_str!("../lang/bn.json"),
+            Self::Ar => include_str!("../lang/ar.json"),
+            Self::Ur => include_str!("../lang/ur.json"),
+        }
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -168,13 +287,7 @@ pub fn data_dir() -> Option<PathBuf> {
 fn read_language<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Language>, D::Error> {
-    Ok(
-        Option::<String>::deserialize(deserializer)?.and_then(|value| match value.as_str() {
-            "en" => Some(Language::En),
-            "fr" => Some(Language::Fr),
-            _ => None,
-        }),
-    )
+    Ok(Option::<String>::deserialize(deserializer)?.and_then(|value| Language::from_code(&value)))
 }
 // A hand-edited device list must not make the whole file unreadable: the
 // fallback to default settings would then be saved over the network settings.
@@ -212,7 +325,21 @@ pub fn system_language() -> Language {
         }
         // SAFETY: this Windows query takes no pointers and returns a LANGID.
         let id = unsafe { GetUserDefaultUILanguage() };
-        Language::from_locale(if id & 0x03ff == 0x000c { "fr" } else { "en" })
+        // The primary language of the LANGID.
+        Language::from_locale(match id & 0x03ff {
+            0x0c => "fr",
+            0x0a => "es",
+            0x07 => "de",
+            0x10 => "it",
+            0x16 => "pt",
+            0x21 => "id",
+            0x04 => "zh",
+            0x39 => "hi",
+            0x45 => "bn",
+            0x01 => "ar",
+            0x20 => "ur",
+            _ => "en",
+        })
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -309,18 +436,23 @@ impl Language {
         let mut result = source.to_owned();
         for (french, english) in ERROR_TEXT {
             if result.contains(french) {
-                result = result.replace(french, english);
+                result = result.replace(french, self.text(french, english));
             }
         }
         match result.as_str() {
-            "serveur" => "server".into(),
-            "ERREUR" => "ERROR".into(),
-            "REFUS" => "REFUSED".into(),
+            "serveur" => self.text("serveur", "server").into(),
+            "ERREUR" => self.text("ERREUR", "ERROR").into(),
+            "REFUS" => self.text("REFUS", "REFUSED").into(),
             _ => result,
         }
     }
 }
 const ERROR_TEXT: &[(&str, &str)] = &[
+    ("Domaine invalide.", "Invalid domain."),
+    (
+        "Ce domaine est déjà masqué.",
+        "This domain is already hidden.",
+    ),
     (
         "Un script est déjà en cours.",
         "A script is already running.",
@@ -512,8 +644,24 @@ mod tests {
         for locale in ["fr", "fr_FR.UTF-8", "fr-CA", "FR_be", " fr_CH "] {
             assert_eq!(Language::from_locale(locale), Language::Fr);
         }
-        for locale in ["en-US", "en_GB", "de_DE", "C", "C.UTF-8", ""] {
+        // English for itself and for anything unknown.
+        for locale in ["en-US", "en_GB", "nl_NL", "ja_JP.UTF-8", "C", "C.UTF-8", ""] {
             assert_eq!(Language::from_locale(locale), Language::En);
+        }
+        for (locale, language) in [
+            ("de_DE", Language::De),
+            ("es_MX.UTF-8", Language::Es),
+            ("pt-BR", Language::Pt),
+            ("it_IT@euro", Language::It),
+            ("id_ID", Language::Id),
+            ("in_ID", Language::Id),
+            ("zh_CN.UTF-8", Language::Zh),
+            ("hi_IN", Language::Hi),
+            ("bn_BD", Language::Bn),
+            ("ar_EG", Language::Ar),
+            ("ur_PK", Language::Ur),
+        ] {
+            assert_eq!(Language::from_locale(locale), language, "{locale}");
         }
     }
     #[test]
@@ -564,7 +712,7 @@ mod tests {
     #[test]
     fn unsupported_saved_language_preserves_the_network_settings() {
         let settings: Settings = serde_json::from_str(
-            r#"{"language":"de","listen":"192.168.1.27","answer":"192.168.1.27"}"#,
+            r#"{"language":"nl","listen":"192.168.1.27","answer":"192.168.1.27"}"#,
         )
         .unwrap();
         assert_eq!(settings.language, None);
@@ -747,5 +895,190 @@ mod tests {
             assert_eq!(Language::En.message(french), english, "{french}");
             assert_eq!(Language::Fr.message(french), french);
         }
+    }
+    /// Every `(french, english)` pair of string literals handed to
+    /// `.text(` in the non-test code, read from the sources.
+    fn texts_of_the_code() -> Vec<(String, String)> {
+        /// A Rust string literal starting at `at`; its value and end.
+        fn literal(source: &[char], mut at: usize) -> Option<(String, usize)> {
+            if source.get(at) != Some(&'"') {
+                return None;
+            }
+            at += 1;
+            let mut value = String::new();
+            loop {
+                match *source.get(at)? {
+                    '"' => return Some((value, at + 1)),
+                    '\\' => match *source.get(at + 1)? {
+                        'n' => {
+                            value.push('\n');
+                            at += 2;
+                        }
+                        '\n' => {
+                            // A line continuation eats the indentation.
+                            at += 2;
+                            while source.get(at)?.is_whitespace() {
+                                at += 1;
+                            }
+                        }
+                        'u' => {
+                            let end = (at..).find(|i| source.get(*i) == Some(&'}'))?;
+                            let hex: String = source[at + 3..end].iter().collect();
+                            value.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                            at = end + 1;
+                        }
+                        escaped => {
+                            value.push(escaped);
+                            at += 2;
+                        }
+                    },
+                    plain => {
+                        value.push(plain);
+                        at += 1;
+                    }
+                }
+            }
+        }
+        fn blank(source: &[char], mut at: usize) -> usize {
+            while source.get(at).is_some_and(|c| c.is_whitespace()) {
+                at += 1;
+            }
+            at
+        }
+        fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    // The tests' own files hold no interface text.
+                    if path.file_name().is_some_and(|name| name != "tests") {
+                        sources(&path, found);
+                    }
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut pairs = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            // Stop at the unit tests: they quote texts, they show none.
+            let text = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
+            let source: Vec<char> = text.chars().collect();
+            let call: Vec<char> = ".text(".chars().collect();
+            let mut at = 0;
+            while at + call.len() <= source.len() {
+                if source[at..at + call.len()] != call[..] {
+                    at += 1;
+                    continue;
+                }
+                at += call.len();
+                let start = blank(&source, at);
+                let Some((french, end)) = literal(&source, start) else {
+                    continue;
+                };
+                let comma = blank(&source, end);
+                if source.get(comma) != Some(&',') {
+                    continue;
+                }
+                let Some((english, _)) = literal(&source, blank(&source, comma + 1)) else {
+                    continue;
+                };
+                pairs.push((french, english));
+            }
+        }
+        pairs.extend(
+            ERROR_TEXT
+                .iter()
+                .map(|(french, english)| ((*french).to_owned(), (*english).to_owned())),
+        );
+        pairs
+    }
+    /// `lang/_reference.json`: every English text of the interface with
+    /// its French, the template a new language file starts from.
+    fn reference() -> std::collections::BTreeMap<String, String> {
+        serde_json::from_str(include_str!("../lang/_reference.json")).unwrap()
+    }
+    #[test]
+    fn the_reference_lists_exactly_the_texts_of_the_code() {
+        let pairs = texts_of_the_code();
+        // The scan really finds the interface: a broken scanner would
+        // otherwise pass by listing nothing.
+        assert!(pairs.len() > 200, "only {} texts found", pairs.len());
+        let reference = reference();
+        let english: std::collections::BTreeSet<&str> =
+            pairs.iter().map(|(_, english)| english.as_str()).collect();
+        let missing: Vec<&&str> = english
+            .iter()
+            .filter(|text| !reference.contains_key(**text))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "texts of the code missing from lang/_reference.json: {missing:#?}"
+        );
+        let unused: Vec<&String> = reference
+            .keys()
+            .filter(|text| !english.contains(text.as_str()))
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "lang/_reference.json lists texts the code no longer has: {unused:#?}"
+        );
+    }
+    #[test]
+    fn every_language_file_translates_every_text() {
+        let reference = reference();
+        for language in Language::ALL {
+            if matches!(language, Language::En | Language::Fr) {
+                continue;
+            }
+            let code = language.code();
+            let table: std::collections::BTreeMap<String, String> =
+                serde_json::from_str(language.file())
+                    .unwrap_or_else(|error| panic!("lang/{code}.json does not parse: {error}"));
+            let missing: Vec<&String> = reference
+                .keys()
+                .filter(|text| table.get(*text).is_none_or(|value| value.trim().is_empty()))
+                .collect();
+            assert!(missing.is_empty(), "lang/{code}.json lacks: {missing:#?}");
+            let extra: Vec<&String> = table
+                .keys()
+                .filter(|text| !reference.contains_key(*text))
+                .collect();
+            assert!(
+                extra.is_empty(),
+                "lang/{code}.json has unknown keys: {extra:#?}"
+            );
+            // Direction marks would fight the layout's own ordering.
+            for (text, value) in &table {
+                assert!(
+                    !value.chars().any(|c| matches!(
+                        c,
+                        '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                    )),
+                    "lang/{code}.json: direction mark in the translation of {text:?}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn a_translated_language_falls_back_to_english_text_by_text() {
+        // A text no file knows shows in English, never empty or French.
+        assert_eq!(
+            Language::De.text("Texte inconnu des fichiers", "Text unknown to the files"),
+            "Text unknown to the files"
+        );
+        assert_eq!(Language::Fr.text("Oui", "Yes"), "Oui");
+        assert_eq!(Language::En.text("Oui", "Yes"), "Yes");
+        // Codes round-trip, and every language names itself.
+        for language in Language::ALL {
+            assert_eq!(Language::from_code(language.code()), Some(language));
+            assert!(!language.native_name().is_empty());
+        }
+        assert_eq!(Language::from_code("xx"), None);
     }
 }

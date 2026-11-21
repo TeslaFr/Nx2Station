@@ -58,6 +58,10 @@ impl Snapper {
         let ctx = egui::Context::default();
         crate::ui::theme::apply_appearance(&ctx, theme, zoom);
         crate::ui::theme::install_fonts(&ctx);
+        // The scripts Inter lacks come from the system, as in the app.
+        ctx.add_font_provider(Arc::new(
+            egui_system_font_provider::SystemFontProvider::new(),
+        ));
         Self {
             ctx,
             size,
@@ -335,6 +339,33 @@ fn populate(app: &mut App) {
         .push(Entry::server("DNS TCP", "Connexion interrompue"));
 }
 
+/// The main window and a dialog in every translated language, to
+/// check the fonts, the shaping and what the longer texts do to the
+/// layout.
+#[test]
+#[ignore = "writes pictures for a visual review; run on demand"]
+fn language_snapshots() {
+    for language in Language::ALL {
+        if matches!(language, Language::En | Language::Fr) {
+            continue;
+        }
+        for (name, dialog) in [("main", false), ("close", true)] {
+            let runner = Arc::new(FakeRunner::default());
+            let mut app = staged(runner);
+            app.language = language;
+            app.language_override = Some(language);
+            app.theme = ThemeChoice::Dark;
+            let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [1000, 650]);
+            snapper.frame(&mut app);
+            if dialog {
+                populate(&mut app);
+                app.close_asking = true;
+            }
+            snapper.save(&mut app, &format!("lang-{}-{name}", language.code()));
+        }
+    }
+}
+
 /// The mark in both states, at the tray size and enlarged, on the two
 /// kinds of panel it will sit on.
 #[test]
@@ -364,9 +395,9 @@ fn logo_snapshots() {
                 let i = (y * size as usize + x) * 4;
                 let alpha = f32::from(picture.rgba[i + 3]) / 255.0;
                 let target = &mut canvas[(pad + offset + y) * width + left + offset + x];
-                for c in 0..3 {
-                    let value = f32::from(picture.rgba[i + c]) / 255.0;
-                    target[c] = value * alpha + target[c] * (1.0 - alpha);
+                for (slot, byte) in target.iter_mut().zip(&picture.rgba[i..i + 3]) {
+                    let value = f32::from(*byte) / 255.0;
+                    *slot = value * alpha + *slot * (1.0 - alpha);
                 }
             }
         }

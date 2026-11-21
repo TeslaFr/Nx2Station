@@ -1246,7 +1246,7 @@ impl App {
                         language.text("Terminé, code", "Finished, exit")
                     )
                 }
-                Status::Stopped => language.text("Arrêté", "Stopped").to_string(),
+                Status::Stopped => language.text("Arrêté", "Run stopped").to_string(),
                 Status::Failed { message } => language.message(message),
                 Status::Idle => String::new(),
             };
@@ -1698,7 +1698,7 @@ impl App {
         let Some(ip) = device_ip(source) else {
             return;
         };
-        if ui.button(language.text("Nommer", "Name")).clicked() {
+        if ui.button(language.text("Nommer", "Rename")).clicked() {
             *action = Some(RowAction::Name(ip));
             ui.close();
         }
@@ -2247,20 +2247,23 @@ impl App {
         // Following the desktop still names the language actually in
         // use, with a quiet '(system)' so the choice reads clearly.
         let selected = match self.language_override {
-            Some(Language::Fr) => "Français".to_owned(),
-            Some(Language::En) => "English".to_owned(),
+            Some(chosen) => chosen.native_name().to_owned(),
             None => format!(
                 "{} ({})",
-                language.text("Français", "English"),
+                language.native_name(),
                 language.text("système", "system")
             ),
         };
         let mut choice = self.language_override;
         let combo = egui::ComboBox::from_id_salt("language")
             .selected_text(selected)
+            // Tall enough for every language and the system entry at
+            // once: nothing hides below a scroll.
+            .height(460.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut choice, Some(Language::Fr), "Français");
-                ui.selectable_value(&mut choice, Some(Language::En), "English");
+                for listed in Language::ALL {
+                    ui.selectable_value(&mut choice, Some(listed), listed.native_name());
+                }
                 ui.separator();
                 ui.selectable_value(
                     &mut choice,
@@ -2732,12 +2735,21 @@ impl App {
             ui.horizontal(|ui| {
                 fixed_label(ui, language.text("Thème", "Theme"), LABELS);
                 let mut theme = self.theme;
-                for (value, fr, en) in [
-                    (crate::ui::theme::ThemeChoice::System, "Système", "System"),
-                    (crate::ui::theme::ThemeChoice::Light, "Clair", "Light"),
-                    (crate::ui::theme::ThemeChoice::Dark, "Sombre", "Dark"),
+                for (value, label) in [
+                    (
+                        crate::ui::theme::ThemeChoice::System,
+                        language.text("Système", "System"),
+                    ),
+                    (
+                        crate::ui::theme::ThemeChoice::Light,
+                        language.text("Clair", "Light"),
+                    ),
+                    (
+                        crate::ui::theme::ThemeChoice::Dark,
+                        language.text("Sombre", "Dark"),
+                    ),
                 ] {
-                    ui.selectable_value(&mut theme, value, language.text(fr, en));
+                    ui.selectable_value(&mut theme, value, label);
                 }
                 if theme != self.theme {
                     self.theme = theme;
@@ -2783,12 +2795,18 @@ impl App {
             ui.horizontal(|ui| {
                 fixed_label(ui, language.text("À la fermeture", "On close"), LABELS);
                 let mut action = self.close_action;
-                for (value, fr, en) in [
-                    (None, "Demander", "Ask"),
-                    (Some(i18n::CloseAction::Hide), "Masquer", "Hide"),
-                    (Some(i18n::CloseAction::Quit), "Quitter", "Quit"),
+                for (value, label) in [
+                    (None, language.text("Demander", "Ask")),
+                    (
+                        Some(i18n::CloseAction::Hide),
+                        language.text("Masquer", "Hide"),
+                    ),
+                    (
+                        Some(i18n::CloseAction::Quit),
+                        language.text("Quitter", "Quit"),
+                    ),
                 ] {
-                    ui.selectable_value(&mut action, value, language.text(fr, en));
+                    ui.selectable_value(&mut action, value, label);
                 }
                 if action != self.close_action {
                     self.close_action = action;
