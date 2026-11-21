@@ -42,23 +42,13 @@ pub struct Tray {
     #[cfg(target_os = "linux")]
     task: Option<std::thread::JoinHandle<()>>,
 }
-/// The two tray icons: green when the services run, gray when they
-/// do not, so the state is readable without opening the window.
+/// The two tray icons: the mark lit while the services run, gray with
+/// faded arcs when they do not, so the state is readable without
+/// opening the window.
 fn state_icon(running: bool) -> Icon {
-    let (fill, back) = if running {
-        ([72u8, 211, 168, 255], [16, 48, 38, 255])
-    } else {
-        ([150, 150, 150, 255], [40, 40, 40, 255])
-    };
-    let mut pixels = vec![0u8; 32 * 32 * 4];
-    for y in 0..32 {
-        for x in 0..32 {
-            let i = (y * 32 + x) * 4;
-            let bright = (7..25).contains(&x) && (7..25).contains(&y);
-            pixels[i..i + 4].copy_from_slice(if bright { &fill } else { &back });
-        }
-    }
-    Icon::from_rgba(pixels, 32, 32).unwrap_or_else(|_| unreachable!("32×32 RGBA is valid"))
+    let picture = crate::logo::render(64, running);
+    Icon::from_rgba(picture.rgba, picture.size, picture.size)
+        .unwrap_or_else(|_| unreachable!("a square RGBA picture is valid"))
 }
 fn status_text(language: Language, running: bool) -> String {
     if running {

@@ -335,6 +335,47 @@ fn populate(app: &mut App) {
         .push(Entry::server("DNS TCP", "Connexion interrompue"));
 }
 
+/// The mark in both states, at the tray size and enlarged, on the two
+/// kinds of panel it will sit on.
+#[test]
+#[ignore = "writes pictures for a visual review; run on demand"]
+fn logo_snapshots() {
+    let (cell, pad) = (256_usize, 32_usize);
+    let width = (cell + pad) * 4 + pad;
+    let height = cell + pad * 2;
+    let mut canvas = vec![[0.0_f32; 4]; width * height];
+    for (column, (size, running)) in [(256, true), (256, false), (32, true), (32, false)]
+        .into_iter()
+        .enumerate()
+    {
+        // Light panel behind the left pair of each size, dark behind
+        // the other, to judge the badge on both.
+        let shade = if column % 2 == 0 { 0.93 } else { 0.12 };
+        let left = pad + column * (cell + pad);
+        for y in 0..height {
+            for x in left - pad / 2..left + cell + pad / 2 {
+                canvas[y * width + x] = [shade, shade, shade, 1.0];
+            }
+        }
+        let picture = crate::logo::render(size, running);
+        let offset = (cell - size as usize) / 2;
+        for y in 0..size as usize {
+            for x in 0..size as usize {
+                let i = (y * size as usize + x) * 4;
+                let alpha = f32::from(picture.rgba[i + 3]) / 255.0;
+                let target = &mut canvas[(pad + offset + y) * width + left + offset + x];
+                for c in 0..3 {
+                    let value = f32::from(picture.rgba[i + c]) / 255.0;
+                    target[c] = value * alpha + target[c] * (1.0 - alpha);
+                }
+            }
+        }
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ui-snapshots");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_png(&dir.join("logo.png"), [width, height], &canvas);
+}
+
 #[test]
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn ui_snapshots() {

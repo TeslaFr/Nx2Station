@@ -3,6 +3,7 @@ mod app;
 mod banned;
 mod i18n;
 mod locals;
+mod logo;
 mod neighbors;
 #[cfg(target_os = "linux")]
 mod privileges;
@@ -119,6 +120,16 @@ fn native_options(log: Option<startup::StartupLog>) -> eframe::NativeOptions {
         #[cfg(target_os = "linux")]
         renderer: eframe::Renderer::Glow,
         viewport: eframe::egui::ViewportBuilder::default()
+            // The mark, lit: shown by the taskbar and the window
+            // switcher wherever the system takes icons from windows.
+            .with_icon({
+                let picture = logo::render(256, true);
+                eframe::egui::IconData {
+                    rgba: picture.rgba,
+                    width: picture.size,
+                    height: picture.size,
+                }
+            })
             .with_decorations(false)
             .with_inner_size([1000.0, 650.0])
             .with_min_inner_size([720.0, 480.0]),
