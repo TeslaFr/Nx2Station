@@ -453,18 +453,37 @@ pub fn banner(ui: &mut egui::Ui, severity: Severity, text: String, dismiss: &str
     closed
 }
 
+/// A dialog's validation button: the normal height, but filled with
+/// the accent, like the main Start button.
+pub fn accent_button(ui: &mut egui::Ui, text: &str, accent: Color32) -> egui::Response {
+    let colors = palette(ui);
+    ui.add(
+        egui::Button::new(egui::RichText::new(text.to_owned()).color(colors.on_accent))
+            .fill(accent),
+    )
+}
+
 /// A short-lived confirmation shown at the bottom of the window,
 /// without stealing the focus: "Paramètres enregistrés", "Règle
 /// ajoutée"… The caller drops it when its time is up.
 pub struct Toast {
     pub text: String,
     pub until: std::time::Instant,
+    /// An offered undo: the toast turns clickable and shows this
+    /// label until its time is up.
+    pub action: Option<String>,
 }
 impl Toast {
     pub fn new(text: impl Into<String>) -> Self {
+        Self::with_action(text, None)
+    }
+    /// A toast carrying one action, e.g. 'Règle retirée' with an
+    /// 'Annuler' that puts it back.
+    pub fn with_action(text: impl Into<String>, action: Option<&str>) -> Self {
         Self {
             text: text.into(),
             until: std::time::Instant::now() + std::time::Duration::from_secs(4),
+            action: action.map(str::to_owned),
         }
     }
     pub fn shown(&self) -> bool {

@@ -136,6 +136,29 @@ impl History {
     pub fn snapshot(&self) -> Vec<Entry> {
         self.state().entries.iter().cloned().collect()
     }
+    /// The live counters of every known source, for a snapshot.
+    pub fn counters(&self) -> BTreeMap<Source, Counters> {
+        self.state().counters.clone()
+    }
+    /// Put back a snapshot taken before a clear. Whatever arrived since
+    /// the clear is kept: its lines follow the restored ones and its
+    /// counts are added to theirs.
+    pub fn restore(&self, entries: Vec<Entry>, counters: BTreeMap<Source, Counters>) {
+        let mut state = self.state();
+        let mut merged: VecDeque<Entry> = entries.into();
+        merged.extend(std::mem::take(&mut state.entries));
+        while merged.len() > MAX_ENTRIES {
+            merged.pop_front();
+        }
+        state.entries = merged;
+        for (source, saved) in counters {
+            let live = state.counters.entry(source).or_default();
+            live.dns_refused += saved.dns_refused;
+            live.dns_success += saved.dns_success;
+            live.http += saved.http;
+            live.other += saved.other;
+        }
+    }
     /// Retained lines of one source, oldest first.
     pub fn entries_of(&self, source: Source) -> Vec<Entry> {
         self.state()

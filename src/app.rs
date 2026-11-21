@@ -128,6 +128,8 @@ pub struct App {
     /// Whether the read-only 90DNS list is unfolded in the rules
     /// dialog.
     ban_open: bool,
+    /// What the toast's action undoes, set when the toast carries one.
+    undo: Option<Undo>,
     /// The last start failed or the server died on its own: the state
     /// line says Error until the next successful start or a dismissed
     /// message.
@@ -172,6 +174,16 @@ enum QuickFilter {
 struct TrafficView {
     text: String,
     quick: QuickFilter,
+}
+/// What a toast action can put back.
+enum Undo {
+    /// A rule removed from the list, restored at its position.
+    Rule { index: usize, rule: DnsRule },
+    /// The session's counters and history, back as they were.
+    Counters {
+        entries: Vec<Entry>,
+        counters: BTreeMap<Source, nx2_station::history::Counters>,
+    },
 }
 /// State of a rule-entry form: the pattern typed so far and whether it
 /// should cover every subdomain. Held by the allow dialog opened from a
@@ -397,6 +409,7 @@ impl App {
             answer_custom,
             advanced_open: false,
             ban_open: false,
+            undo: None,
             service_failed: false,
             banned,
             banned_etag: settings.banned_etag,
@@ -691,8 +704,14 @@ impl App {
                         .color(crate::ui::palette(ui).error),
                 );
             }
-            ui.horizontal(|ui| {
-                save |= ui.button(language.text("Enregistrer", "Save")).clicked();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let colors = crate::ui::palette(ui);
+                save |= crate::ui::accent_button(
+                    ui,
+                    language.text("Enregistrer", "Save"),
+                    colors.success,
+                )
+                .clicked();
                 cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
             });
         });
@@ -740,8 +759,14 @@ impl App {
                         .color(crate::ui::palette(ui).error),
                 );
             }
-            ui.horizontal(|ui| {
-                save |= ui.button(language.text("Enregistrer", "Save")).clicked();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let colors = crate::ui::palette(ui);
+                save |= crate::ui::accent_button(
+                    ui,
+                    language.text("Enregistrer", "Save"),
+                    colors.success,
+                )
+                .clicked();
                 cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
             });
         });
@@ -831,152 +856,179 @@ impl App {
                     .unwrap_or_default()
                     .to_owned()
             });
-        let modal =
-            egui::Modal::new(egui::Id::unique("dns_rules")).show(ctx, |ui| {
-                ui.set_max_width(480.0);
-                ui.heading(language.text("Règles DNS", "DNS rules"));
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(language.text(
+        let modal = egui::Modal::new(egui::Id::unique("dns_rules")).show(ctx, |ui| {
+            ui.set_max_width(480.0);
+            ui.heading(language.text("Règles DNS", "DNS rules"));
+            ui.add_space(4.0);
+            // The section title names its count on one line.
+            ui.label(
+                RichText::new(format!(
+                    "{} ({})",
+                    language.text(
                         "Domaines transmis au DNS du PC",
                         "Domains relayed to the PC's DNS",
-                    ))
-                    .strong(),
-                );
+                    ),
+                    rules.len(),
+                ))
+                .strong(),
+            );
+            ui.add_space(4.0);
+            // The list scrolls: a long rule list never grows the
+            // dialog without bound, and an empty one explains
+            // itself instead of reserving blank height.
+            if rules.is_empty() {
                 ui.label(
-                    RichText::new(format!("({})", rules.len()))
-                        .small()
-                        .color(crate::ui::palette(ui).muted),
+                    RichText::new(language.text(
+                        "Aucune règle : aucun domaine n'est transmis au DNS du PC.",
+                        "No rule: no domain is relayed to the PC's DNS.",
+                    ))
+                    .color(crate::ui::palette(ui).muted),
                 );
-                ui.add_space(4.0);
-                // The list scrolls: a long rule list never grows the
-                // dialog without bound.
-                egui::ScrollArea::vertical()
-                    .max_height(180.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for (index, rule) in rules.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.label(&rule.pattern);
-                                // The mark only makes sense when the flag is set.
-                                if rule.subdomains {
-                                    ui.label(
-                                        RichText::new(language.text(
+            }
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (index, rule) in rules.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&rule.pattern).monospace());
+                            // The mark only makes sense when the flag is set.
+                            if rule.subdomains {
+                                ui.label(
+                                    RichText::new(
+                                        language.text(
                                             "• sous-domaines inclus",
                                             "• subdomains included",
-                                        ))
-                                        .small()
-                                        .color(crate::ui::palette(ui).muted),
-                                    );
-                                }
-                                if ui
-                                    .small_button(language.text("Retirer", "Remove"))
-                                    .clicked()
-                                {
-                                    remove = Some(index);
-                                }
-                            });
-                        }
-                    });
-                ui.add_space(8.0);
-                ui.label(RichText::new(language.text("Ajouter une règle", "Add a rule")).strong());
-                ui.horizontal(|ui| {
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut add.text)
-                            .desired_width(240.0)
-                            .hint_text(language.text(
-                                "exemple.com ou *.exemple.com",
-                                "example.com or *.example.com",
-                            )),
-                    );
-                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        add_clicked = true;
-                    }
-                    // Ready to type as soon as the dialog opens.
-                    if ui.memory(|memory| memory.focused().is_none()) {
-                        field.request_focus();
-                    }
-                    add_clicked |= ui.button(language.text("Ajouter", "Add")).clicked();
-                });
-                // A wildcard pattern covers whole labels and ignores the
-                // flag, so the checkbox only makes sense for a plain
-                // domain; typing one hides it again.
-                if dns::is_plain_domain(&add.text) {
-                    ui.checkbox(
-                        &mut add.subdomains,
-                        language.text("Inclure tous les sous-domaines", "Include all subdomains"),
-                    );
-                }
-                if let Some(error) = self.rules_error.clone() {
-                    ui.label(
-                        RichText::new(language.message(&error))
-                            .small()
-                            .color(crate::ui::palette(ui).error),
-                    );
-                }
-                ui.add_space(8.0);
-                // The read-only 90DNS list: why some names answer Banned.
-                let summary = format!(
-                    "{} · {banned_count} {}",
-                    language.text("Liste de blocage 90DNS", "90DNS block list"),
-                    language.text("domaines", "domains"),
-                );
-                let summary = match &ban_updated {
-                    Some(date) => format!(
-                        "{summary} · {} {date}",
-                        language.text("mise à jour le", "updated on")
-                    ),
-                    None => summary,
-                };
-                let ban_open = self.ban_open;
-                let (_, toggled) = crate::ui::disclosure(ui, ban_open, &summary);
-                if toggled {
-                    self.ban_open = !self.ban_open;
-                }
-                if ban_open {
-                    ui.horizontal(|ui| {
-                        let search = egui::TextEdit::singleline(&mut self.ban_search)
-                            .hint_text(language.text("Rechercher", "Search"))
-                            .desired_width(200.0);
-                        ui.add(search);
-                    });
-                    let needle = self.ban_search.to_lowercase();
-                    let banned: Vec<String> = self
-                        .banned
-                        .read()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .iter()
-                        .map(|rule| rule.pattern.clone())
-                        .filter(|pattern| needle.is_empty() || pattern.contains(&needle))
-                        .take(200)
-                        .collect();
-                    egui::ScrollArea::vertical()
-                        .max_height(150.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(language.text("(lecture seule)", "(read-only)"))
+                                        ),
+                                    )
                                     .small()
                                     .color(crate::ui::palette(ui).muted),
-                            );
-                            for pattern in banned {
-                                ui.label(RichText::new(pattern).monospace());
+                                );
                             }
+                            // The removal sits at the right end of
+                            // the row, a painted cross behind its
+                            // translated tooltip.
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let cross = crate::ui::icon_button(ui, crate::ui::Icon::Cross)
+                                        .on_hover_text(language.text("Retirer", "Remove"));
+                                    if cross.clicked() {
+                                        remove = Some(index);
+                                    }
+                                },
+                            );
                         });
-                }
-                ui.add_space(8.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close_clicked |= ui.button(language.text("Fermer", "Close")).clicked();
+                    }
                 });
+            ui.add_space(8.0);
+            ui.label(RichText::new(language.text("Ajouter une règle", "Add a rule")).strong());
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut add.text)
+                        .desired_width(240.0)
+                        .hint_text(language.text(
+                            "exemple.com ou *.exemple.com",
+                            "example.com or *.example.com",
+                        )),
+                );
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    add_clicked = true;
+                }
+                // Ready to type as soon as the dialog opens.
+                if ui.memory(|memory| memory.focused().is_none()) {
+                    field.request_focus();
+                }
+                add_clicked |= ui.button(language.text("Ajouter", "Add")).clicked();
             });
+            // A wildcard pattern covers whole labels and ignores the
+            // flag, so the checkbox only makes sense for a plain
+            // domain; typing one hides it again.
+            if dns::is_plain_domain(&add.text) {
+                ui.checkbox(
+                    &mut add.subdomains,
+                    language.text("Inclure tous les sous-domaines", "Include all subdomains"),
+                );
+            }
+            if let Some(error) = self.rules_error.clone() {
+                ui.label(
+                    RichText::new(language.message(&error))
+                        .small()
+                        .color(crate::ui::palette(ui).error),
+                );
+            }
+            ui.add_space(8.0);
+            // The read-only 90DNS list: why some names answer Banned.
+            let summary = format!(
+                "{} · {banned_count} {}",
+                language.text("Liste de blocage 90DNS", "90DNS block list"),
+                language.text("domaines", "domains"),
+            );
+            let summary = match &ban_updated {
+                Some(date) => format!(
+                    "{summary} · {} {date}",
+                    language.text("mise à jour le", "updated on")
+                ),
+                None => summary,
+            };
+            let ban_open = self.ban_open;
+            let (_, toggled) = crate::ui::disclosure(ui, ban_open, &summary);
+            if toggled {
+                self.ban_open = !self.ban_open;
+            }
+            if ban_open {
+                ui.horizontal(|ui| {
+                    let search = egui::TextEdit::singleline(&mut self.ban_search)
+                        .hint_text(language.text("Rechercher", "Search"))
+                        .desired_width(200.0);
+                    ui.add(search);
+                });
+                let needle = self.ban_search.to_lowercase();
+                let banned: Vec<String> = self
+                    .banned
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .iter()
+                    .map(|rule| rule.pattern.clone())
+                    .filter(|pattern| needle.is_empty() || pattern.contains(&needle))
+                    .take(200)
+                    .collect();
+                egui::ScrollArea::vertical()
+                    .max_height(150.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(language.text("(lecture seule)", "(read-only)"))
+                                .small()
+                                .color(crate::ui::palette(ui).muted),
+                        );
+                        for pattern in banned {
+                            ui.label(RichText::new(pattern).monospace());
+                        }
+                    });
+            }
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close_clicked |= ui.button(language.text("Fermer", "Close")).clicked();
+            });
+        });
         if let Some(index) = remove {
             // Scoped: the write guard must be released before persist()
             // re-reads the list.
-            self.dns_rules
-                .write()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(index);
-            let _ = self.persist();
+            let mut rules = self.dns_rules.write().unwrap_or_else(|p| p.into_inner());
+            let rule = rules.get(index).cloned();
+            if let Some(rule) = rule {
+                rules.remove(index);
+                drop(rules);
+                let _ = self.persist();
+                // Removals are immediate; the toast's action puts the
+                // rule back where it was.
+                self.undo = Some(Undo::Rule { index, rule });
+                self.toast = Some(crate::ui::Toast::with_action(
+                    self.language.text("Règle retirée.", "Rule removed."),
+                    Some(self.language.text("Annuler", "Undo")),
+                ));
+            }
         }
         if add_clicked {
             // Taken out so add_rule can borrow the app; a refusal
@@ -1079,8 +1131,10 @@ impl App {
             ));
             ui.monospace(&url);
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                run |= ui.button(language.text("Lancer", "Run")).clicked();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let colors = crate::ui::palette(ui);
+                run |= crate::ui::accent_button(ui, language.text("Lancer", "Run"), colors.success)
+                    .clicked();
                 cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
             });
         });
@@ -1389,8 +1443,11 @@ impl App {
             // The Enter path above covers the address field.
 
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                add |= ui.button(language.text("Ajouter", "Add")).clicked();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let colors = crate::ui::palette(ui);
+                add |=
+                    crate::ui::accent_button(ui, language.text("Ajouter", "Add"), colors.success)
+                        .clicked();
                 cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
             });
         });
@@ -1429,18 +1486,29 @@ impl App {
                 "This session's counters and history will be erased.",
             ));
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                reset |= ui.button(language.text("Réinitialiser", "Reset")).clicked();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let colors = crate::ui::palette(ui);
+                reset |= crate::ui::accent_button(
+                    ui,
+                    language.text("Réinitialiser", "Reset"),
+                    colors.error,
+                )
+                .clicked();
                 cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
             });
         });
         if reset {
+            // The snapshot is small (the last 5,000 lines at most) and
+            // lives only until the toast expires.
+            let entries = self.history.snapshot();
+            let counters = self.history.counters();
             self.history.clear();
             self.confirm_clear = false;
-            self.toast = Some(crate::ui::Toast::new(
+            self.undo = Some(Undo::Counters { entries, counters });
+            self.toast = Some(crate::ui::Toast::with_action(
                 self.language
-                    .text("Compteurs réinitialisés.", "Counters reset.")
-                    .to_owned(),
+                    .text("Compteurs réinitialisés.", "Counters reset."),
+                Some(self.language.text("Annuler", "Undo")),
             ));
         } else if cancel || modal.should_close() {
             self.confirm_clear = false;
@@ -1612,18 +1680,34 @@ impl App {
                     .button(language.text("Guide de configuration", "Configuration guide"))
                     .clicked()
                 {
-                    let file = if self.language == Language::Fr {
-                        "README-FR.md"
-                    } else {
-                        "README.md"
-                    };
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
-                        "{}/src/main/{file}",
-                        env!("CARGO_PKG_REPOSITORY")
-                    )));
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab(repository_file(readme_file(
+                            self.language,
+                        ))));
                 }
             });
         });
+    }
+    /// Run the toast's action: put back what the last step removed.
+    fn apply_undo(&mut self) {
+        match self.undo.take() {
+            Some(Undo::Rule { index, rule }) => {
+                // Scoped: the write guard must be released before
+                // persist() re-reads the list.
+                {
+                    let mut rules = self.dns_rules.write().unwrap_or_else(|p| p.into_inner());
+                    if !rules.contains(&rule) {
+                        let at = index.min(rules.len());
+                        rules.insert(at, rule);
+                    }
+                }
+                let _ = self.persist();
+            }
+            Some(Undo::Counters { entries, counters }) => {
+                self.history.restore(entries, counters);
+            }
+            None => {}
+        }
     }
     /// A row action, once the pass that collected it is over.
     fn apply_row_action(&mut self, action: RowAction, ctx: &egui::Context) {
@@ -2212,12 +2296,14 @@ impl App {
             ui.heading(language.text("Paramètres", "Settings"));
             ui.add_space(8.0);
             ui.label(RichText::new(language.text("Apparence", "Appearance")).strong());
+            // One label column, so the three controls line up.
+            const LABELS: f32 = 130.0;
             ui.horizontal(|ui| {
-                ui.label(language.text("Langue", "Language"));
+                fixed_label(ui, language.text("Langue", "Language"), LABELS);
                 self.language_choice(ui);
             });
             ui.horizontal(|ui| {
-                ui.label(language.text("Thème", "Theme"));
+                fixed_label(ui, language.text("Thème", "Theme"), LABELS);
                 let mut theme = self.theme;
                 for (value, fr, en) in [
                     (crate::ui::theme::ThemeChoice::System, "Système", "System"),
@@ -2233,15 +2319,30 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                ui.label(language.text("Taille du texte", "Text size"));
+                fixed_label(ui, language.text("Taille du texte", "Text size"), LABELS);
                 let mut zoom = self.zoom;
-                for (value, label) in [
+                let presets = [
                     (0.9, "90 %"),
                     (1.0, "100 %"),
                     (1.25, "125 %"),
                     (1.5, "150 %"),
-                ] {
-                    ui.selectable_value(&mut zoom, value, label);
+                ];
+                for (value, label) in presets {
+                    let selected = (self.zoom - value).abs() <= 0.01;
+                    if ui.selectable_label(selected, label).clicked() {
+                        zoom = value;
+                    }
+                }
+                // A size reached with Ctrl +/- matches no preset: say
+                // what it really is.
+                if presets
+                    .iter()
+                    .all(|(value, _)| (self.zoom - value).abs() > 0.01)
+                {
+                    ui.label(
+                        RichText::new(format!("{} %", (self.zoom * 100.0).round()))
+                            .color(crate::ui::palette(ui).muted),
+                    );
                 }
                 if (zoom - self.zoom).abs() > 0.01 {
                     self.zoom = zoom;
@@ -2268,10 +2369,36 @@ impl App {
                 env!("CARGO_PKG_VERSION"),
                 language.text("Licence MIT", "MIT license")
             ));
-            ui.small(language.text(
-                "Notices tierces : THIRD_PARTY_NOTICES.md",
-                "Third-party notices: THIRD_PARTY_NOTICES.md",
-            ));
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .link(language.text("Guide de configuration", "Configuration guide"))
+                    .clicked()
+                {
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab(repository_file(readme_file(
+                            language,
+                        ))));
+                }
+                // Only offered when the settings file has a home.
+                if let Some(folder) = self.path.as_deref().and_then(Path::parent)
+                    && ui
+                        .link(language.text("Dossier de configuration", "Configuration folder"))
+                        .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
+                        "file://{}",
+                        folder.display()
+                    )));
+                }
+                if ui
+                    .link(language.text("Notices tierces", "Third-party notices"))
+                    .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(repository_file(
+                        "THIRD_PARTY_NOTICES.md",
+                    )));
+                }
+            });
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 close |= ui.button(language.text("Fermer", "Close")).clicked();
@@ -2474,10 +2601,13 @@ impl eframe::App for App {
         });
         paint_window_border(root, window);
         // A brief confirmation floats above the bottom edge, without
-        // stealing the focus and without shifting the layout.
+        // stealing the focus and without shifting the layout. With an
+        // action, it stays clickable until its time is up.
         self.toast = self.toast.take().filter(crate::ui::Toast::shown);
         if let Some(toast) = &self.toast {
             let text = language.message(&toast.text);
+            let action = toast.action.clone();
+            let mut undo_clicked = false;
             let mut frame = egui::Frame::NONE;
             frame.fill = root.visuals().panel_fill;
             frame.stroke = root.visuals().widgets.noninteractive.bg_stroke;
@@ -2486,13 +2616,26 @@ impl eframe::App for App {
             egui::Area::new(egui::Id::unique("toast"))
                 .order(egui::Order::Tooltip)
                 .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
-                .interactable(false)
+                .interactable(action.is_some())
                 // No fade-in: the toast must appear at once, and stay
                 // testable frame by frame.
                 .fade_in(false)
                 .show(&ctx, |ui| {
-                    frame.show(ui, |ui| ui.label(text.clone()));
+                    frame.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(text.clone());
+                            if let Some(action) = &action
+                                && ui.small_button(action.clone()).clicked()
+                            {
+                                undo_clicked = true;
+                            }
+                        });
+                    });
                 });
+            if undo_clicked {
+                self.toast = None;
+                self.apply_undo();
+            }
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         // The window has no system decorations: thin drag zones along
@@ -2551,6 +2694,18 @@ fn prefill_answer(saved: Ipv4Addr, locals: &[crate::locals::Local]) -> Ipv4Addr 
     } else {
         saved
     }
+}
+/// The README written in the interface's language.
+fn readme_file(language: Language) -> &'static str {
+    if language == Language::Fr {
+        "README-FR.md"
+    } else {
+        "README.md"
+    }
+}
+/// The web address of a file of the repository named in Cargo.toml.
+fn repository_file(file: &str) -> String {
+    format!("{}/src/branch/master/{file}", env!("CARGO_PKG_REPOSITORY"))
 }
 /// A label padded to a fixed width, so stacked fields align without a
 /// Grid: Grids trigger egui sizing passes, which make the tables
@@ -3379,6 +3534,7 @@ mod tests {
                 answer_custom: false,
                 advanced_open: false,
                 ban_open: false,
+                undo: None,
                 service_failed: false,
                 // Tests never spawn the update thread and start from an
                 // empty list, so no test touches the network.
@@ -4790,8 +4946,8 @@ mod tests {
         assert!(app.rules_open);
         for text in [
             "Règles DNS",
-            "Domaines transmis au DNS du PC",
-            "(0)",
+            "Domaines transmis au DNS du PC (0)",
+            "Aucune règle : aucun domaine n'est transmis au DNS du PC.",
             "Ajouter une règle",
             "Ajouter",
             "Fermer",
@@ -4800,8 +4956,6 @@ mod tests {
         ] {
             assert!(find(&out, text).is_some(), "Missing: {text}");
         }
-        // No rules yet: no row, hence no Remove button.
-        assert!(find(&out, "Retirer").is_none());
     }
     #[test]
     fn rules_dialog_lists_every_rule_and_remove_persists_the_shorter_list() {
@@ -4823,20 +4977,22 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "Règles DNS · 2").is_some());
         let out = open_rules_dialog(&mut app, &ctx, 2);
-        // The rule count sits under the list title...
-        assert!(find(&out, "(2)").is_some());
+        // The rule count sits in the list title...
+        assert!(find(&out, "Domaines transmis au DNS du PC (2)").is_some());
         // ...each row shows its pattern, the mark only when the flag is
         // set, so the wildcard row carries none.
         assert!(find(&out, "example.org").is_some());
         assert!(find(&out, "*.nintendo.net").is_some());
         assert_eq!(find_all(&out, "• sous-domaines inclus").len(), 1);
-        // The Remove button of the example.org row.
+        // The removal cross of the example.org row is painted, not
+        // text: it ends the row, right above the Close button's edge.
         let row = find(&out, "example.org").unwrap();
-        let remove = find_all(&out, "Retirer")
-            .into_iter()
-            .find(|button| button.top() < row.bottom() && button.bottom() > row.top())
-            .unwrap();
-        click(&mut app, &ctx, remove.center());
+        let close = find(&out, "Fermer").unwrap();
+        click(
+            &mut app,
+            &ctx,
+            egui::pos2(close.right() - 2.0, row.center().y),
+        );
         // The rule is gone from the live list and the saved file, and
         // the dialog stays open with the remaining rule.
         assert!(app.rules_open);
@@ -4860,9 +5016,88 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         assert!(find(&out, "example.org").is_none());
         assert!(find(&out, "• sous-domaines inclus").is_none());
-        assert!(find(&out, "(1)").is_some());
+        assert!(find(&out, "Domaines transmis au DNS du PC (1)").is_some());
         assert!(find(&out, "*.nintendo.net").is_some());
+        // The toast offers to undo: the rule comes back at its place,
+        // in the live list and in the saved file. The anchored toast
+        // needs one frame to measure its place.
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Règle retirée.").is_some());
+        click(&mut app, &ctx, find(&out, "Annuler").unwrap().center());
+        assert_eq!(
+            app.dns_rules
+                .read()
+                .unwrap()
+                .iter()
+                .map(|rule| rule.pattern.as_str())
+                .collect::<Vec<_>>(),
+            ["example.org", "*.nintendo.net"]
+        );
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.dns_rules.len(), 2);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Règle retirée.").is_none());
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn dialogs_end_with_their_validation_after_cancel() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        app.add_open = true;
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let cancel = find(&out, "Annuler").unwrap();
+        // "Ajouter" also names nothing else while the dialog covers
+        // the header button "+ Ajouter".
+        let add = find(&out, "Ajouter").unwrap();
+        assert!(cancel.right() < add.left());
+        app.add_open = false;
+        app.confirm_clear = true;
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let cancel = find(&out, "Annuler").unwrap();
+        let reset = find(&out, "Réinitialiser").unwrap();
+        assert!(cancel.right() < reset.left());
+    }
+    #[test]
+    fn a_counter_reset_can_be_undone_without_losing_newer_traffic() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        push(&app, 20, 4000, Category::DnsRefused, "a.example", "REFUSED");
+        push(&app, 20, 4000, Category::DnsSuccess, "b.example", "NOERROR");
+        app.confirm_clear = true;
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Réinitialiser").unwrap().center(),
+        );
+        assert!(app.history.snapshot().is_empty());
+        // A line arriving before the undo is kept, after the old ones.
+        push(&app, 20, 4000, Category::Http, "/c", "200");
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Compteurs réinitialisés.").is_some());
+        click(&mut app, &ctx, find(&out, "Annuler").unwrap().center());
+        let targets: Vec<String> = app
+            .history
+            .snapshot()
+            .into_iter()
+            .map(|entry| entry.target)
+            .collect();
+        assert_eq!(targets, ["a.example", "b.example", "/c"]);
+        let row = app.history.devices()[0];
+        assert_eq!(
+            (
+                row.counters.dns_refused,
+                row.counters.dns_success,
+                row.counters.http
+            ),
+            (1, 1, 1)
+        );
     }
     #[test]
     fn adding_a_rule_from_the_rules_dialog_with_no_traffic_persists_it() {
@@ -5351,7 +5586,7 @@ mod tests {
         assert_eq!(
             opened,
             [format!(
-                "{}/src/main/README-FR.md",
+                "{}/src/branch/master/README-FR.md",
                 env!("CARGO_PKG_REPOSITORY")
             )]
         );
