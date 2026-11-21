@@ -478,6 +478,7 @@ impl App {
     fn toggle(&mut self) {
         if self.active() {
             self.server.take();
+            self.push_running_state();
             return;
         }
         self.server.take();
@@ -512,6 +513,7 @@ impl App {
             Ok((cfg, server)) => {
                 self.config = cfg;
                 self.server = Some(server);
+                self.push_running_state();
                 if let Err(e) = self.persist() {
                     self.error = Some(e);
                 }
@@ -521,6 +523,13 @@ impl App {
                     "Démarrage impossible : {e}. Vérifier les ports, l'adresse et les permissions."
                 ))
             }
+        }
+    }
+    /// Tell the tray what runs, so its labels and icon follow. The
+    /// server's own death is caught by the periodic check in logic().
+    fn push_running_state(&self) {
+        if let Some(tray) = &self.tray {
+            tray.set_running(self.active());
         }
     }
     fn quit(&mut self, ctx: &egui::Context) {
@@ -2070,6 +2079,7 @@ impl eframe::App for App {
                 "Les services se sont arrêtés. Consulter la ligne « serveur » avant de redémarrer."
                     .into(),
             );
+            self.push_running_state();
             Self::show(ctx);
         }
         ctx.request_repaint_after(Duration::from_millis(500));
