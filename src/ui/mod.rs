@@ -14,6 +14,16 @@ pub fn card<R>(
     title: &str,
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
+    card_with_actions(ui, title, |_| {}, body)
+}
+/// A card whose title line also carries right-aligned actions, like
+/// the devices card's Add and DNS rules buttons.
+pub fn card_with_actions<R, S>(
+    ui: &mut egui::Ui,
+    title: &str,
+    actions: impl FnOnce(&mut egui::Ui) -> S,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
     let mut frame = egui::Frame::NONE;
     frame.stroke = ui.visuals().widgets.noninteractive.bg_stroke;
     frame.fill = ui.visuals().faint_bg_color;
@@ -22,7 +32,12 @@ pub fn card<R>(
     frame
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.heading(egui::RichText::new(title).size(16.0).strong());
+            ui.horizontal(|ui| {
+                ui.heading(egui::RichText::new(title).size(16.0).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    actions(ui)
+                });
+            });
             ui.add_space(8.0);
             body(ui)
         })

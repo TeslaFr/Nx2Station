@@ -14,7 +14,7 @@ use eframe::egui::{self, Color32, RichText};
 use nx2_station::{
     config::{Config, DNS_PORT, HTTP_PORT},
     dns::{self, DnsRule},
-    history::{Category, Entry, History, Source},
+    history::{Category, Entry, History, Row, Source},
     server::{DnsForwarding, Server},
 };
 use std::{
@@ -70,6 +70,12 @@ pub struct App {
     allowing: Option<AllowState>,
     /// Whether the DNS rules dialog is open.
     rules_open: bool,
+    /// Whether the add-device dialog is open.
+    add_open: bool,
+    /// Whether the counter-reset confirmation is open.
+    confirm_clear: bool,
+    /// The add-device dialog's own refusal, shown under its field.
+    add_error: Option<String>,
     /// State of the add area in the rules dialog.
     rules_add: AllowState,
     neighbors: Neighbors,
@@ -196,6 +202,10 @@ enum RowAction {
     Remove(Ipv4Addr),
     /// Run the script against the device; the bool is the update-first flag.
     Run(Script, Ipv4Addr, bool),
+    /// Copy the device address to the clipboard.
+    CopyIp(Ipv4Addr),
+    /// Copy the device's hardware address to the clipboard.
+    CopyMac(String),
 }
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -293,6 +303,9 @@ impl App {
             naming: None,
             allowing: None,
             rules_open: false,
+            add_open: false,
+            confirm_clear: false,
+            add_error: None,
             rules_add: AllowState::default(),
             neighbors: Neighbors::default(),
             history,
@@ -509,17 +522,13 @@ impl App {
             }
         }
     }
-    fn add_device(&mut self) {
+    fn add_device(&mut self) -> Result<(), String> {
         let ip = match self.new_device.trim().parse::<Ipv4Addr>() {
             Ok(ip) if !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast()) => ip,
-            _ => {
-                self.error = Some("Adresse IPv4 de l'équipement invalide.".into());
-                return;
-            }
+            _ => return Err("Adresse IPv4 de l'équipement invalide.".into()),
         };
         if self.devices.get(&ip).is_some_and(|device| device.added) {
-            self.error = Some("Cet équipement est déjà ajouté.".into());
-            return;
+            return Err("Cet équipement est déjà ajouté.".into());
         }
         // A detected or merely named device becomes an added one and keeps
         // its name unless a new one was typed.
@@ -535,7 +544,7 @@ impl App {
         self.history.add_device(ip.into());
         self.new_device.clear();
         self.new_name.clear();
-        self.error = self.persist().err();
+        self.persist()
     }
     /// Forgets a saved device, name included. Its row stays, as detected,
     /// only if it has traffic in this session.
@@ -910,146 +919,441 @@ impl App {
     fn devices_ui(&mut self, ui: &mut egui::Ui) {
         let language = self.language;
         let rows = self.history.devices();
-        ui.horizontal(|ui| {
-            ui.heading(language.text("Équipements", "Devices"));
-            ui.label(rows.len().to_string());
-            if ui.button(language.text("Effacer", "Clear")).clicked() {
-                self.history.clear();
-            }
-            if ui
-                .button(language.text("Règles DNS", "DNS rules"))
-                .clicked()
-            {
-                self.rules_open = !self.rules_open;
-                // Every opening starts from an empty add area.
-                if self.rules_open {
-                    self.rules_add = AllowState::default();
+        let rules = self
+            .dns_rules
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .len();
+        let count = rows
+            .iter()
+            .filter(|row| device_ip(row.source).is_some())
+            .count();
+        let title = format!("{} · {count}", language.text("Équipements", "Devices"));
+        // The header buttons only raise flags: applying them after the
+        // card keeps the two closures from borrowing the app at once.
+        let (mut open_rules, mut open_add, mut reset) = (false, false, false);
+        crate::ui::card_with_actions(
+            ui,
+            &title,
+            |ui| {
+                ui.menu_button("...", |ui| {
+                    if ui
+                        .button(language.text(
+                            "Réinitialiser les compteurs",
+                            "Reset counters",
+                        ))
+                        .clicked()
+                    {
+                        reset = true;
+                        ui.close();
+                    }
+                });
+                let rules_label =
+                    format!("{} · {rules}", language.text("Règles DNS", "DNS rules"));
+                if ui.button(rules_label).clicked() {
+                    open_rules = true;
                 }
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.new_device)
-                    .hint_text(language.text("Adresse IPv4", "IPv4 address"))
-                    .desired_width(140.0),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut self.new_name)
-                    .hint_text(language.text("Nom (facultatif)", "Name (optional)"))
-                    .char_limit(MAX_NAME)
-                    .desired_width(160.0),
-            );
-            let add = language.text("Ajouter un équipement", "Add a device");
-            if ui.button(add).clicked() {
-                self.add_device();
-            }
-        });
-        ui.small(language.text(
-            "Compteurs et historique conservés en mémoire pendant cette session",
-            "Counters and history are kept in memory for this session",
-        ));
-        let mut action = None;
-        egui::ScrollArea::both()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("devices")
+                if ui.button(language.text("+ Ajouter", "+ Add")).clicked() {
+                    open_add = true;
+                }
+            },
+            |ui| {
+                if rows.is_empty() {
+                    self.empty_devices_ui(ui);
+                    return;
+                }
+                let mut action = None;
+                let devices: Vec<&Row> = rows.iter().collect();
+                let table = egui_extras::TableBuilder::new(ui)
                     .striped(true)
-                    .spacing([14.0, 6.0])
-                    .show(ui, |ui| {
-                        for title in [
-                            "IP",
-                            language.text("Nom", "Name"),
-                            language.text("Origine", "Origin"),
-                            language.text("Refus DNS", "DNS refusals"),
-                            language.text("Succès DNS", "DNS successes"),
-                            "HTTP",
-                            language.text("Autres", "Others"),
-                            "",
-                        ] {
-                            ui.strong(title);
+                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                    .column(egui_extras::Column::remainder().at_least(150.0))
+                    .column(egui_extras::Column::initial(70.0).at_least(45.0))
+                    .column(egui_extras::Column::exact(64.0))
+                    .column(egui_extras::Column::exact(64.0))
+                    .column(egui_extras::Column::exact(64.0))
+                    .column(egui_extras::Column::exact(64.0))
+                    .column(egui_extras::Column::exact(190.0))
+                    .resizable(false)
+                    .min_scrolled_height(100.0);
+                let counter_titles = [
+                    language.text("Refus", "Refused"),
+                    language.text("Succès", "Success"),
+                    "HTTP",
+                    language.text("Autres", "Others"),
+                ];
+                table
+                    .header(24.0, |mut header| {
+                        header.col(|ui| {
+                            ui.strong(language.text("Équipement", "Device"));
+                        });
+                        header.col(|ui| {
+                            ui.strong(language.text("Origine", "Origin"));
+                        });
+                        for title in counter_titles {
+                            header.col(|ui| {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.strong(title);
+                                    },
+                                );
+                            });
                         }
-                        ui.end_row();
-                        for row in &rows {
-                            let address = ui.label(source_label(language, row.source));
-                            if let Some(ip) = device_ip(row.source) {
-                                // Looked up only while the pointer is over it.
-                                address.on_hover_ui(|ui| {
-                                    ui.label(match self.neighbors.mac(ip) {
-                                        Some(mac) => {
-                                            format!("{} {mac}", language.text("MAC :", "MAC:"))
-                                        }
-                                        None => language
-                                            .text("Adresse MAC inconnue", "Unknown MAC address")
-                                            .into(),
-                                    });
-                                });
-                            }
-                            ui.label(self.name_of(row.source).unwrap_or_default());
-                            ui.label(match row.source {
-                                Source::Device(_) if row.added => language.text("Ajouté", "Added"),
-                                Source::Device(_) => language.text("Détecté", "Detected"),
-                                Source::Overflow | Source::Server => "",
-                            });
+                        header.col(|_| {});
+                    })
+                    .body(|mut body| {
+                        for row in devices {
                             let counters = row.counters;
-                            for count in [
-                                counters.dns_refused,
-                                counters.dns_success,
-                                counters.http,
-                                counters.other,
-                            ] {
-                                ui.label(count.to_string());
-                            }
-                            // Keyed by device so an open menu follows its row
-                            // when new devices are inserted above it.
-                            ui.push_id(row.source, |ui| {
-                                ui.horizontal(|ui| {
-                                    if let Some(ip) = device_ip(row.source)
-                                        && let Some(run) = self.scripts_menu(ui, ip)
-                                    {
-                                        action = Some(run);
-                                    }
-                                    ui.menu_button("...", |ui| {
-                                        let view = language.text(
-                                            "Voir le trafic DNS/HTTP",
-                                            "View DNS/HTTP traffic",
-                                        );
-                                        if ui.button(view).clicked() {
-                                            action = Some(RowAction::Traffic(row.source));
-                                            ui.close();
+                            let source = row.source;
+                            body.row(30.0, |mut table_row| {
+                                table_row.col(|ui| {
+                                    self.device_cell(ui, source, &mut action);
+                                });
+                                table_row.col(|ui| {
+                                    let text = match source {
+                                        Source::Device(_) if row.added => {
+                                            language.text("Ajouté", "Added")
                                         }
-                                        let Some(ip) = device_ip(row.source) else {
-                                            return;
-                                        };
-                                        if ui.button(language.text("Nommer", "Name")).clicked() {
-                                            action = Some(RowAction::Name(ip));
-                                            ui.close();
-                                        }
-                                        if row.added
-                                            && ui
-                                                .button(language.text("Retirer", "Remove"))
-                                                .clicked()
-                                        {
-                                            action = Some(RowAction::Remove(ip));
-                                            ui.close();
-                                        }
-                                    })
-                                    .response
-                                    .on_hover_text("Actions");
+                                        Source::Device(_) => language.text("Détecté", "Detected"),
+                                        Source::Overflow | Source::Server => "",
+                                    };
+                                    ui.label(
+                                        RichText::new(text)
+                                            .small()
+                                            .color(crate::ui::palette(ui).muted),
+                                    );
+                                });
+                                table_row.col(|ui| {
+                                    crate::ui::counter(ui, counters.dns_refused, true);
+                                });
+                                table_row.col(|ui| {
+                                    crate::ui::counter(ui, counters.dns_success, false);
+                                });
+                                table_row.col(|ui| {
+                                    crate::ui::counter(ui, counters.http, false);
+                                });
+                                table_row.col(|ui| {
+                                    crate::ui::counter(ui, counters.other, false);
+                                });
+                                table_row.col(|ui| {
+                                    self.row_actions(ui, source, &mut action);
                                 });
                             });
-                            ui.end_row();
                         }
                     });
+                if let Some(picked) = action {
+                    self.apply_row_action(picked, ui.ctx());
+                }
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(language.text(
+                        "Compteurs et historique conservés en mémoire pendant cette session.",
+                        "Counters and history are kept in memory for this session.",
+                    ))
+                    .small()
+                    .color(crate::ui::palette(ui).muted),
+                );
+            },
+        );
+        if open_rules {
+            self.rules_open = !self.rules_open;
+            // Every opening starts from an empty add area.
+            if self.rules_open {
+                self.rules_add = AllowState::default();
+            }
+        }
+        if open_add {
+            self.add_open = true;
+            self.add_error = None;
+        }
+        if reset {
+            self.confirm_clear = true;
+        }
+    }
+    /// The add-device dialog, with labelled fields: the permanent
+    /// two-field row of the main window is gone, adding is a secondary
+    /// action. The refusal shows under the address field.
+    fn add_device_dialog(&mut self, ctx: &egui::Context) {
+        if !self.add_open {
+            return;
+        }
+        let language = self.language;
+        let (mut add, mut cancel) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("add_device")).show(ctx, |ui| {
+            ui.set_max_width(380.0);
+            ui.heading(language.text("Ajouter un équipement", "Add a device"));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                fixed_label(ui, language.text("Adresse IPv4", "IPv4 address"), 130.0);
+                ui.vertical(|ui| {
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.new_device)
+                            .desired_width(200.0)
+                            .hint_text("192.168.1.60"),
+                    );
+                    // Ready to type as soon as the dialog opens.
+                    if ui.memory(|memory| memory.focused().is_none()) {
+                        field.request_focus();
+                    }
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        add = true;
+                    }
+                    if let Some(error) = self.add_error.clone() {
+                        ui.label(
+                            RichText::new(language.message(&error))
+                                .small()
+                                .color(crate::ui::palette(ui).error),
+                        );
+                    }
+                });
             });
+            ui.horizontal(|ui| {
+                fixed_label(ui, language.text("Nom (facultatif)", "Name (optional)"), 130.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_name)
+                        .desired_width(200.0)
+                        .char_limit(MAX_NAME),
+                );
+            });
+            // The Enter path above covers the address field.
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                add |= ui.button(language.text("Ajouter", "Add")).clicked();
+                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+            });
+        });
+        if add {
+            match self.add_device() {
+                Ok(()) => {
+                    self.add_open = false;
+                    self.add_error = None;
+                    self.toast = Some(crate::ui::Toast::new(
+                        self.language
+                            .text("Équipement ajouté.", "Device added.")
+                            .to_owned(),
+                    ));
+                }
+                Err(e) => self.add_error = Some(e),
+            }
+        } else if cancel || modal.should_close() {
+            self.add_open = false;
+            self.add_error = None;
+        }
+    }
+    /// The reset confirmation: clearing the session's counters and
+    /// history is immediate and irreversible, so it asks first.
+    fn clear_confirm_dialog(&mut self, ctx: &egui::Context) {
+        if !self.confirm_clear {
+            return;
+        }
+        let language = self.language;
+        let (mut reset, mut cancel) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("confirm_clear")).show(ctx, |ui| {
+            ui.set_max_width(380.0);
+            ui.heading(language.text(
+                "Réinitialiser les compteurs ?",
+                "Reset the counters?",
+            ));
+            ui.add_space(6.0);
+            ui.label(language.text(
+                "Les compteurs et l'historique de cette session seront effacés.",
+                "This session's counters and history will be erased.",
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                reset |= ui
+                    .button(language.text("Réinitialiser", "Reset"))
+                    .clicked();
+                cancel |= ui.button(language.text("Annuler", "Cancel")).clicked();
+            });
+        });
+        if reset {
+            self.history.clear();
+            self.confirm_clear = false;
+            self.toast = Some(crate::ui::Toast::new(
+                self.language
+                    .text("Compteurs réinitialisés.", "Counters reset.")
+                    .to_owned(),
+            ));
+        } else if cancel || modal.should_close() {
+            self.confirm_clear = false;
+        }
+    }
+    /// What a device row shows: the name above, the address below in
+    /// small monospace, quieter for the special rows. Hovering tells
+    /// the MAC, the right click opens the row menu.
+    fn device_cell(
+        &self,
+        ui: &mut egui::Ui,
+        source: Source,
+        action: &mut Option<RowAction>,
+    ) {
+        let language = self.language;
+        let colors = crate::ui::palette(ui);
+        let special = matches!(source, Source::Overflow | Source::Server);
+        let address = source_label(language, source);
+        let name = self.name_of(source);
+        let mut cell = ui
+            .vertical(|ui| {
+                match name {
+                    Some(name) if !special => {
+                        ui.label(RichText::new(name).strong());
+                        ui.label(
+                            RichText::new(&address)
+                                .small()
+                                .monospace()
+                                .color(colors.muted),
+                        );
+                    }
+                    _ if special => {
+                        ui.label(RichText::new(&address).weak());
+                    }
+                    _ => {
+                        ui.label(RichText::new(&address).monospace());
+                    }
+                }
+            })
+            .response;
+        if let Some(ip) = device_ip(source) {
+            let neighbors = self.neighbors.clone();
+            let language = self.language;
+            cell = cell.on_hover_ui(move |ui| {
+                ui.label(match neighbors.mac(ip) {
+                    Some(mac) => format!("{} {mac}", language.text("MAC :", "MAC:")),
+                    None => language
+                        .text("Adresse MAC inconnue", "Unknown MAC address")
+                        .into(),
+                });
+            });
+        }
+        cell.context_menu(|ui| self.row_menu(ui, source, action));
+    }
+    /// The actions of one row: a visible Traffic button, the Scripts
+    /// menu only when scripts exist, and the ... menu, its tooltip
+    /// translated like everything else.
+    fn row_actions(
+        &self,
+        ui: &mut egui::Ui,
+        source: Source,
+        action: &mut Option<RowAction>,
+    ) {
+        let language = self.language;
+        ui.horizontal(|ui| {
+            if ui
+                .button(language.text("Trafic", "Traffic"))
+                .clicked()
+            {
+                *action = Some(RowAction::Traffic(source));
+            }
+            if let Some(ip) = device_ip(source)
+                && runner::config::visible(&self.scripts).next().is_some()
+                && let Some(run) = self.scripts_menu(ui, ip)
+            {
+                *action = Some(run);
+            }
+            ui.menu_button("...", |ui| self.row_menu(ui, source, action))
+                .response
+                .on_hover_text(language.text("Actions", "Actions"));
+        });
+    }
+    /// The per-row menu, behind both the ... button and the right
+    /// click: naming, copying, removal. Traffic has its own button.
+    fn row_menu(&self, ui: &mut egui::Ui, source: Source, action: &mut Option<RowAction>) {
+        let language = self.language;
+        let Some(ip) = device_ip(source) else {
+            return;
+        };
+        if ui.button(language.text("Nommer", "Name")).clicked() {
+            *action = Some(RowAction::Name(ip));
+            ui.close();
+        }
+        if ui.button(language.text("Copier l'IP", "Copy IP")).clicked() {
+            *action = Some(RowAction::CopyIp(ip));
+            ui.close();
+        }
+        if let Some(mac) = self.neighbors.mac(ip)
+            && ui
+                .button(language.text("Copier la MAC", "Copy MAC"))
+                .clicked()
+        {
+            *action = Some(RowAction::CopyMac(mac));
+            ui.close();
+        }
+        if self.devices.get(&ip).is_some_and(|device| device.added)
+            && ui.button(language.text("Retirer", "Remove")).clicked()
+        {
+            *action = Some(RowAction::Remove(ip));
+            ui.close();
+        }
+    }
+    /// The empty table guides the first launch: start, type the
+    /// address on the console, run the test.
+    fn empty_devices_ui(&self, ui: &mut egui::Ui) {
+        let language = self.language;
+        let colors = crate::ui::palette(ui);
+        ui.vertical_centered(|ui| {
+            ui.add_space(8.0);
+            ui.label(language.text(
+                "Aucun équipement pour l'instant.",
+                "No device yet.",
+            ));
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(language.text(
+                    "1. Démarrez DNS + HTTP.",
+                    "1. Start DNS + HTTP.",
+                ))
+                .color(colors.muted),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "{} {}.",
+                    language.text(
+                        "2. Sur la console, réglez le DNS primaire sur",
+                        "2. On the console, set the primary DNS to",
+                    ),
+                    self.answer.trim()
+                ))
+                .color(colors.muted),
+            );
+            ui.label(
+                RichText::new(language.text(
+                    "3. Lancez le test de connexion : la console apparaîtra ici.",
+                    "3. Run the connection test: the console will show up here.",
+                ))
+                .color(colors.muted),
+            );
+            ui.add_space(8.0);
+        });
+    }
+    /// A row action, once the pass that collected it is over.
+    fn apply_row_action(&mut self, action: RowAction, ctx: &egui::Context) {
         match action {
-            Some(RowAction::Traffic(source)) => self.open_traffic(ui.ctx(), source),
-            Some(RowAction::Name(ip)) => {
+            RowAction::Traffic(source) => self.open_traffic(ctx, source),
+            RowAction::Name(ip) => {
                 let name = self.devices.get(&ip).and_then(|device| device.name.clone());
                 self.naming = Some((ip, name.unwrap_or_default()));
             }
-            Some(RowAction::Remove(ip)) => self.remove_device(ip),
-            Some(RowAction::Run(script, ip, update)) => self.request_run(script, ip, update),
-            None => {}
+            RowAction::Remove(ip) => self.remove_device(ip),
+            RowAction::Run(script, ip, update) => self.request_run(script, ip, update),
+            RowAction::CopyIp(ip) => {
+                ctx.copy_text(ip.to_string());
+                self.toast = Some(crate::ui::Toast::new(
+                    self.language
+                        .text("Adresse IP copiée.", "IP address copied.")
+                        .to_owned(),
+                ));
+            }
+            RowAction::CopyMac(mac) => {
+                ctx.copy_text(mac);
+                self.toast = Some(crate::ui::Toast::new(
+                    self.language
+                        .text("Adresse MAC copiée.", "MAC address copied.")
+                        .to_owned(),
+                ));
+            }
         }
     }
     fn traffic_windows(&mut self, ctx: &egui::Context) {
@@ -1208,50 +1512,46 @@ impl App {
         // The essential settings, editable only while stopped: an
         // explanation replaces the bare disabled fields.
         ui.add_enabled_ui(!active, |ui| {
-            egui::Grid::new("services_fields")
-                .num_columns(2)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    ui.label(language.text("IP de ce PC", "This PC's IP"));
-                    ui.vertical(|ui| {
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut self.answer)
-                                .desired_width(180.0)
-                                .id_salt("answer_ip"),
-                        );
-                        if self.focus_answer {
-                            response.request_focus();
-                        }
-                        if response.has_focus()
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                        {
-                            response.surrender_focus();
-                        }
-                        if response.changed() {
-                            self.answer = self.answer.trim().to_owned();
-                            self.focus_answer = false;
-                        }
-                        if self.commit_now(&response) {
-                            self.commit_answer();
-                        }
+            ui.horizontal(|ui| {
+                fixed_label(ui, language.text("IP de ce PC", "This PC's IP"), 210.0);
+                ui.vertical(|ui| {
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut self.answer)
+                            .desired_width(180.0)
+                            .id_salt("answer_ip"),
+                    );
+                    if self.focus_answer {
+                        response.request_focus();
+                    }
+                    if response.has_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    {
+                        response.surrender_focus();
+                    }
+                    if response.changed() {
+                        self.answer = self.answer.trim().to_owned();
+                        self.focus_answer = false;
+                    }
+                    if self.commit_now(&response) {
+                        self.commit_answer();
+                    }
+                    ui.label(
+                        RichText::new(language.text(
+                            "Adresse à saisir comme DNS primaire sur la console",
+                            "Enter it as the primary DNS on the console",
+                        ))
+                        .small()
+                        .color(colors.muted),
+                    );
+                    if let Some(error) = self.answer_error.clone() {
                         ui.label(
-                            RichText::new(language.text(
-                                "Adresse à saisir comme DNS primaire sur la console",
-                                "Enter it as the primary DNS on the console",
-                            ))
-                            .small()
-                            .color(colors.muted),
+                            RichText::new(language.message(&error))
+                                .small()
+                                .color(colors.error),
                         );
-                        if let Some(error) = self.answer_error.clone() {
-                            ui.label(
-                                RichText::new(language.message(&error))
-                                    .small()
-                                    .color(colors.error),
-                            );
-                        }
-                    });
-                    ui.end_row();
+                    }
                 });
+            });
             if active {
                 ui.label(
                     RichText::new(language.text(
@@ -1263,95 +1563,101 @@ impl App {
                 );
             }
             // The rare settings, folded away by default.
-            egui::CollapsingHeader::new(language.text(
-                "Options réseau avancées",
-                "Advanced network options",
-            ))
-            .default_open(false)
-            .show(ui, |ui| {
-                egui::Grid::new("advanced_fields")
-                    .num_columns(2)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label(language.text("Écouter sur", "Listen on"));
-                        ui.vertical(|ui| {
-                            let response = ui.add(
-                                egui::TextEdit::singleline(&mut self.listen)
-                                    .desired_width(180.0)
-                                    .hint_text("0.0.0.0")
-                                    .id_salt("listen_addr"),
-                            );
-                            if self.focus_listen {
-                                response.request_focus();
-                            }
-                            if response.changed() {
-                                self.listen = self.listen.trim().to_owned();
-                                self.focus_listen = false;
-                            }
-                            if self.commit_now(&response) {
-                                self.commit_listen();
-                            }
+            // Folded away by default; a plain toggle, no animation, so
+            // the fields are clickable the very frame they appear.
+            let open_id = ui.scope_id().with("advanced_open");
+            let mut advanced =
+                ui.data_mut(|data| data.get_temp::<bool>(open_id)).unwrap_or(false);
+            let header = ui.selectable_label(
+                advanced,
+                language.text("Options réseau avancées", "Advanced network options"),
+            );
+            if header.clicked() {
+                advanced = !advanced;
+                ui.data_mut(|data| data.insert_temp(open_id, advanced));
+            }
+            if advanced
+            {
+                ui.horizontal(|ui| {
+                    fixed_label(ui, language.text("Écouter sur", "Listen on"), 210.0);
+                    ui.vertical(|ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.listen)
+                                .desired_width(180.0)
+                                .hint_text("0.0.0.0")
+                                .id_salt("listen_addr"),
+                        );
+                        if self.focus_listen {
+                            response.request_focus();
+                        }
+                        if response.changed() {
+                            self.listen = self.listen.trim().to_owned();
+                            self.focus_listen = false;
+                        }
+                        if self.commit_now(&response) {
+                            self.commit_listen();
+                        }
+                        ui.label(
+                            RichText::new(language.text(
+                                "Toutes les interfaces (0.0.0.0)",
+                                "All interfaces (0.0.0.0)",
+                            ))
+                            .small()
+                            .color(colors.muted),
+                        );
+                        if let Some(error) = self.listen_error.clone() {
                             ui.label(
-                                RichText::new(language.text(
-                                    "Toutes les interfaces (0.0.0.0)",
-                                    "All interfaces (0.0.0.0)",
-                                ))
-                                .small()
-                                .color(colors.muted),
+                                RichText::new(language.message(&error))
+                                    .small()
+                                    .color(colors.error),
                             );
-                            if let Some(error) = self.listen_error.clone() {
-                                ui.label(
-                                    RichText::new(language.message(&error))
-                                        .small()
-                                        .color(colors.error),
-                                );
-                            }
-                        });
-                        ui.end_row();
-                        ui.label(language.text(
-                            "DNS des domaines autorisés",
-                            "DNS for allowed domains",
-                        ));
-                        ui.vertical(|ui| {
-                            let response = ui.add(
-                                egui::TextEdit::singleline(&mut self.override_edit)
-                                    .desired_width(180.0)
-                                    .hint_text(language.text(
-                                        "Automatique (DNS du PC)",
-                                        "Automatic (the PC's DNS)",
-                                    ))
-                                    .id_salt("upstream_override"),
-                            );
-                            if response.changed() {
-                                self.commit_upstream_live();
-                            }
-                            if self.commit_now(&response) {
-                                self.commit_upstream_live();
-                                self.upstream_error = if self.upstream_is_valid() {
-                                    None
-                                } else {
-                                    Some("Adresse DNS amont invalide.".into())
-                                };
-                            }
-                            ui.label(
-                                RichText::new(language.text(
-                                    "Adresse IP, ip:port ou [adresse]:port pour IPv6 ; vide = automatique",
-                                    "IP address, ip:port or [address]:port for IPv6; empty = automatic",
-                                ))
-                                .small()
-                                .color(colors.muted),
-                            );
-                            if let Some(error) = self.upstream_error.clone() {
-                                ui.label(
-                                    RichText::new(language.message(&error))
-                                        .small()
-                                        .color(colors.error),
-                                );
-                            }
-                        });
-                        ui.end_row();
+                        }
                     });
-            });
+                });
+                ui.horizontal(|ui| {
+                    fixed_label(ui, language.text(
+                        "DNS des domaines autorisés",
+                        "DNS for allowed domains",
+                    ), 210.0);
+                    ui.vertical(|ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.override_edit)
+                                .desired_width(180.0)
+                                .hint_text(language.text(
+                                    "Automatique (DNS du PC)",
+                                    "Automatic (the PC's DNS)",
+                                ))
+                                .id_salt("upstream_override"),
+                        );
+                        if response.changed() {
+                            self.commit_upstream_live();
+                        }
+                        if self.commit_now(&response) {
+                            self.commit_upstream_live();
+                            self.upstream_error = if self.upstream_is_valid() {
+                                None
+                            } else {
+                                Some("Adresse DNS amont invalide.".into())
+                            };
+                        }
+                        ui.label(
+                            RichText::new(language.text(
+                                "Adresse IP, ip:port ou [adresse]:port pour IPv6 ; vide = automatique",
+                                "IP address, ip:port or [address]:port for IPv6; empty = automatic",
+                            ))
+                            .small()
+                            .color(colors.muted),
+                        );
+                        if let Some(error) = self.upstream_error.clone() {
+                            ui.label(
+                                RichText::new(language.message(&error))
+                                    .small()
+                                    .color(colors.error),
+                            );
+                        }
+                    });
+                });
+            }
         });
         // The link between the app and the console procedure: the two
         // values to type, with the address one click away.
@@ -1717,6 +2023,10 @@ impl eframe::App for App {
         self.allow_dialog(&ctx);
         // The rules dialog is opened from the devices heading row above.
         self.rules_dialog(&ctx);
+        // The add-device dialog, from the same heading row.
+        self.add_device_dialog(&ctx);
+        // The counter-reset confirmation, from the ... menu.
+        self.clear_confirm_dialog(&ctx);
         // Settings: opened from the header's gear button.
         self.settings_dialog(&ctx);
         // A zoom chosen in Settings is applied after the frame; any
@@ -1741,6 +2051,17 @@ fn source_label(language: Language, source: Source) -> String {
         Source::Overflow => language.text("autres équipements", "other devices").into(),
         Source::Server => language.message("serveur"),
     }
+}
+/// A label padded to a fixed width, so stacked fields align without a
+/// Grid: Grids trigger egui sizing passes, which make the tables
+/// collapse their fixed columns.
+fn fixed_label(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
+    let response = ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+    let slack = (width - response.rect.width()).max(0.0);
+    if slack > 0.0 {
+        ui.add_space(slack);
+    }
+    response
 }
 /// Strokes the inside edge of a window, over the content painted so far.
 fn paint_window_border(ui: &egui::Ui, window: egui::Rect) {
@@ -2067,7 +2388,18 @@ mod tests {
         fn visit(shape: &egui::epaint::Shape, text: &str, found: &mut Vec<egui::Rect>) {
             match shape {
                 egui::epaint::Shape::Text(t) if t.galley.job.text == text => {
-                    found.push(egui::Rect::from_min_size(t.pos, t.galley.size()));
+                    // The shape's pos anchors at the left, center or
+                    // right edge depending on the galley's alignment.
+                    let size = t.galley.size();
+                    let min_x = match t.galley.job.halign {
+                        egui::Align::Max => t.pos.x - size.x,
+                        egui::Align::Center => t.pos.x - size.x / 2.0,
+                        _ => t.pos.x,
+                    };
+                    found.push(egui::Rect::from_min_size(
+                        egui::pos2(min_x, t.pos.y),
+                        size,
+                    ));
                 }
                 egui::epaint::Shape::Vec(shapes) => {
                     shapes.iter().for_each(|shape| visit(shape, text, found));
@@ -2126,26 +2458,36 @@ mod tests {
         pointer_frame(&mut app, &ctx, vec![]);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         for (header, value) in [
-            ("Refus DNS", "12"),
-            ("Succès DNS", "4"),
+            ("Refus", "12"),
+            ("Succès", "4"),
             ("HTTP", "3"),
             ("Autres", "5"),
         ] {
             let header = find(&out, header).unwrap_or_else(|| panic!("Missing: {header}"));
             let value = find(&out, value).unwrap_or_else(|| panic!("Missing: {value}"));
+            // The counters are right-aligned under their header.
             assert!(
-                (header.left() - value.left()).abs() < 1.0,
+                (header.right() - value.right()).abs() < 4.0,
                 "counter not under its column"
             );
         }
-        for text in ["Équipements", "IP", "192.168.1.42", "serveur"] {
+        for text in [
+            "Équipements · 1",
+            "Équipement",
+            "192.168.1.42",
+            "serveur",
+        ] {
             assert!(find(&out, text).is_some(), "Missing: {text}");
         }
+        // The .42 device row sits above the special rows at the bottom.
         assert!(find(&out, "192.168.1.42").unwrap().top() < find(&out, "serveur").unwrap().top());
-        for gone in ["Historique", "Filtrer", "192.168.1.42:1000"] {
+        for gone in ["Historique", "Filtrer", "192.168.1.42:1000", "Refus DNS"] {
             assert!(find(&out, gone).is_none(), "Still shown: {gone}");
         }
-        assert_eq!(dots(&out).len(), 2);
+        // One ... menu per row, plus the card's own.
+        assert_eq!(dots(&out).len(), 3);
+        // The Trafic button is visible on every row.
+        assert_eq!(find_all(&out, "Trafic").len(), 2);
     }
 
     /// Records launches and serves a scripted status and console, so the UI can
@@ -2250,6 +2592,9 @@ mod tests {
                 naming: None,
                 allowing: None,
                 rules_open: false,
+                add_open: false,
+                confirm_clear: false,
+                add_error: None,
                 rules_add: AllowState::default(),
                 // Tests never read the system neighbour table.
                 neighbors: Neighbors::fixed(BTreeMap::new()),
@@ -2720,7 +3065,7 @@ mod tests {
             "Services",
             "Stopped",
             "This PC's IP",
-            "Devices",
+            "Devices · 0",
             "Start DNS + HTTP",
             "On the console:",
         ] {
@@ -2824,7 +3169,7 @@ mod tests {
         );
     }
     #[test]
-    fn dots_menu_opens_a_traffic_window_for_that_device_only() {
+    fn the_traffic_button_opens_a_window_for_that_device_only() {
         let (mut app, _) = app();
         push(
             &app,
@@ -2845,13 +3190,11 @@ mod tests {
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        click(&mut app, &ctx, dots(&out)[0]);
-        let out = pointer_frame(&mut app, &ctx, vec![]);
-        click(
-            &mut app,
-            &ctx,
-            find(&out, "Voir le trafic DNS/HTTP").unwrap().center(),
-        );
+        // The first Trafic button belongs to .42, the lowest row above
+        // the others; the special rows have none until they carry
+        // traffic themselves.
+        let traffic = find_all(&out, "Trafic");
+        click(&mut app, &ctx, traffic[0].center());
         let device = Source::Device(IpAddr::from([192, 168, 1, 42]));
         assert_eq!(app.traffic.keys().copied().collect::<Vec<_>>(), [device]);
         pointer_frame(&mut app, &ctx, vec![]);
@@ -2942,8 +3285,7 @@ mod tests {
         app.path = Some(path.clone());
         app.new_device = " 192.168.1.60 ".into();
         app.new_name = " Switch salon ".into();
-        app.add_device();
-        assert_eq!(app.error, None);
+        app.add_device().unwrap();
         assert_eq!((app.new_device.as_str(), app.new_name.as_str()), ("", ""));
         assert_eq!(
             saved_devices(&path),
@@ -2961,38 +3303,36 @@ mod tests {
             "255.255.255.255",
             "",
         ] {
-            app.error = None;
             app.new_device = bad.into();
-            app.add_device();
-            assert!(app.error.is_some(), "Accepted: {bad:?}");
+            assert!(app.add_device().is_err(), "Accepted: {bad:?}");
             assert_eq!(app.devices.len(), 1);
         }
-        app.error = None;
         app.new_device.clear();
         push(&app, 42, 1000, Category::Http, "x", "y");
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         for text in [
-            "Nom",
+            "Équipement",
             "Origine",
             "Détecté",
             "Ajouté",
             "Switch salon",
             "192.168.1.60",
-            "Ajouter un équipement",
+            "+ Ajouter",
         ] {
             assert!(find(&out, text).is_some(), "Missing: {text}");
         }
-        // Rows are sorted by IP: .42 (detected) then .60 (added).
+        // Rows are sorted by IP: .42 (detected) then .60 (added). The
+        // card's own ... menu comes first.
         let buttons = dots(&out);
-        assert_eq!(buttons.len(), 2);
-        click(&mut app, &ctx, buttons[0]);
-        let out = pointer_frame(&mut app, &ctx, vec![]);
-        assert!(find(&out, "Voir le trafic DNS/HTTP").is_some());
-        assert!(find(&out, "Retirer").is_none());
-        click(&mut app, &ctx, buttons[0]);
+        assert_eq!(buttons.len(), 3);
         click(&mut app, &ctx, buttons[1]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Nommer").is_some());
+        assert!(find(&out, "Retirer").is_none(), "a detected row cannot be removed");
+        click(&mut app, &ctx, buttons[1]);
+        click(&mut app, &ctx, buttons[2]);
         let out = pointer_frame(&mut app, &ctx, vec![]);
         click(&mut app, &ctx, find(&out, "Retirer").unwrap().center());
         assert!(app.devices.is_empty());
@@ -3034,7 +3374,7 @@ mod tests {
         // Clearing the name of an added device keeps the device.
         app.new_device = "192.168.1.60".into();
         app.new_name = "Dock".into();
-        app.add_device();
+        app.add_device().unwrap();
         app.set_name(D60, "");
         assert_eq!(
             saved_devices(&path),
@@ -3056,7 +3396,8 @@ mod tests {
         let open_dialog = |app: &mut App| {
             pointer_frame(app, &ctx, vec![]);
             let out = pointer_frame(app, &ctx, vec![]);
-            click(app, &ctx, dots(&out)[0]);
+            // The card's own ... menu comes first; the device row's is next.
+            click(app, &ctx, dots(&out)[1]);
             let out = pointer_frame(app, &ctx, vec![]);
             click(app, &ctx, find(&out, "Nommer").unwrap().center());
             pointer_frame(app, &ctx, vec![]);
@@ -3624,11 +3965,13 @@ mod tests {
         assert_eq!(app.allowing, None);
     }
     /// Clicks the heading-row button that opens the rules dialog and
-    /// returns the frame with the dialog painted.
-    fn open_rules_dialog(app: &mut App, ctx: &egui::Context) -> egui::FullOutput {
+    /// returns the frame with the dialog painted. `count` is the number
+    /// of live rules the button shows.
+    fn open_rules_dialog(app: &mut App, ctx: &egui::Context, count: usize) -> egui::FullOutput {
         pointer_frame(app, ctx, vec![]);
         let out = pointer_frame(app, ctx, vec![]);
-        click(app, ctx, find(&out, "Règles DNS").unwrap().center());
+        let label = format!("Règles DNS · {count}");
+        click(app, ctx, find(&out, &label).unwrap().center());
         pointer_frame(app, ctx, vec![])
     }
     #[test]
@@ -3637,16 +3980,11 @@ mod tests {
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        // The button sits beside Clear, in the devices heading row.
-        let clear = find(&out, "Effacer").unwrap();
-        let rules = find(&out, "Règles DNS").unwrap();
-        assert!(
-            rules.left() > clear.right(),
-            "the rules button must sit beside Clear"
-        );
-        click(&mut app, &ctx, rules.center());
+        // The button names its rule count, beside the add button.
+        assert!(find(&out, "Règles DNS · 0").is_some());
+        assert!(find(&out, "+ Ajouter").is_some());
+        let out = open_rules_dialog(&mut app, &ctx, 0);
         assert!(app.rules_open);
-        let out = pointer_frame(&mut app, &ctx, vec![]);
         for text in ["Règles DNS", "Enregistrer", "Annuler"] {
             assert!(find(&out, text).is_some(), "Missing: {text}");
         }
@@ -3669,10 +4007,10 @@ mod tests {
             },
         ];
         let ctx = egui::Context::default();
-        // Closed, the count is not painted yet.
+        // The heading shows the count even closed.
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        assert!(find(&out, "2").is_none());
-        let out = open_rules_dialog(&mut app, &ctx);
+        assert!(find(&out, "Règles DNS · 2").is_some());
+        let out = open_rules_dialog(&mut app, &ctx, 2);
         // The rule count sits in the title...
         assert!(find(&out, "2").is_some());
         // ...each row shows its pattern, the mark only when the flag is
@@ -3722,7 +4060,7 @@ mod tests {
         // Pre-authorization: no traffic entry anywhere, the device
         // table is empty and the dialog is the only way to the rule.
         let ctx = egui::Context::default();
-        let out = open_rules_dialog(&mut app, &ctx);
+        let out = open_rules_dialog(&mut app, &ctx, 0);
         // The add area starts empty.
         assert!(find(&out, "example.org").is_none());
         type_text(&mut app, &ctx, "example.org");
@@ -3768,7 +4106,7 @@ mod tests {
         let path = temp_settings("rules-cancel");
         app.path = Some(path.clone());
         let ctx = egui::Context::default();
-        open_rules_dialog(&mut app, &ctx);
+        open_rules_dialog(&mut app, &ctx, 0);
         // A pattern worth saving, then Cancel instead. The checkbox the
         // plain domain brings up moves the buttons, so find Annuler in
         // the frame that already shows it.
@@ -3784,7 +4122,7 @@ mod tests {
         assert!(find(&out, "Enregistrer").is_none());
         assert!(find(&out, "Annuler").is_none());
         // Reopening starts from an empty add area again.
-        let out = open_rules_dialog(&mut app, &ctx);
+        let out = open_rules_dialog(&mut app, &ctx, 0);
         assert!(find(&out, "example.org").is_none());
         let _ = std::fs::remove_file(&path);
     }
@@ -3794,7 +4132,7 @@ mod tests {
         let path = temp_settings("rules-wildcard-ui");
         app.path = Some(path.clone());
         let ctx = egui::Context::default();
-        open_rules_dialog(&mut app, &ctx);
+        open_rules_dialog(&mut app, &ctx, 0);
         // A plain domain shows the checkbox; tick it for the flag.
         type_text(&mut app, &ctx, "example.org");
         let out = pointer_frame(&mut app, &ctx, vec![]);
@@ -4139,6 +4477,22 @@ mod tests {
         // A valid value is shared with the relay client and saved at
         // once, without any error banner.
         let out = pointer_frame(&mut app, &ctx, vec![]);
+        if std::env::var("NX2_DBG").is_ok() && find(&out, "192.168.1.1").is_none() {
+            fn texts(shape: &egui::epaint::Shape, found: &mut Vec<String>) {
+                match shape {
+                    egui::epaint::Shape::Text(t) => found.push(t.galley.job.text.clone()),
+                    egui::epaint::Shape::Vec(shapes) => {
+                        shapes.iter().for_each(|s| texts(s, found));
+                    }
+                    _ => {}
+                }
+            }
+            let mut all = Vec::new();
+            for shape in &out.shapes {
+                texts(&shape.shape, &mut all);
+            }
+            eprintln!("DBG MISSING 192.168.1.1; edit={:?} hintclick gone?; containing: {:?}", app.override_edit, all.iter().filter(|t| t.contains("192.168")).collect::<Vec<_>>());
+        }
         assert!(find(&out, "192.168.1.1").is_some());
         assert_eq!(app.error, None);
         assert_eq!(*app.upstream_override.lock().unwrap(), "192.168.1.1");
