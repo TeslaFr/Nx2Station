@@ -93,6 +93,25 @@ pub fn local_ipv4s() -> Vec<Local> {
     usable(read_system())
 }
 
+/// The address held by a `sockaddr_in`'s `s_addr`. The field keeps the
+/// octets in network order *in memory*, whatever the CPU: its native
+/// bytes are the address, first octet first. Reading it as a number
+/// and asking for big-endian bytes would reverse them on x86.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn from_network_order(s_addr: u32) -> Ipv4Addr {
+    Ipv4Addr::from(s_addr.to_ne_bytes())
+}
+
+/// The address inside the raw bytes of a `sockaddr_in`: two bytes of
+/// family, two of port, then the four octets.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn from_sockaddr_in(bytes: &[u8]) -> Option<Ipv4Addr> {
+    let [_, _, _, _, a, b, c, d, ..] = bytes else {
+        return None;
+    };
+    Some(Ipv4Addr::new(*a, *b, *c, *d))
+}
+
 #[cfg(unix)]
 fn read_system() -> Vec<Local> {
     let mut found = Vec::new();
@@ -114,10 +133,7 @@ fn read_system() -> Vec<Local> {
                     .to_string_lossy()
                     .into_owned();
                 let sockaddr = ifa.ifa_addr.cast::<libc::sockaddr_in>();
-                // sin_addr.s_addr arrives in network byte order: the
-                // big-endian bytes are the address octets in order.
-                let [a, b, c, d] = (*sockaddr).sin_addr.s_addr.to_be_bytes();
-                found.push((interface, Ipv4Addr::new(a, b, c, d)));
+                found.push((interface, from_network_order((*sockaddr).sin_addr.s_addr)));
             }
             cursor = ifa.ifa_next;
         }
@@ -154,15 +170,12 @@ fn read_system() -> Vec<Local> {
                 let address = unsafe { &*entry };
                 let sockaddr = address.Address;
                 if !sockaddr.lpSockaddr.is_null() && sockaddr.iSockaddrLength >= 8 {
-                    // SAFETY: iSockaddrLength proves 8 readable bytes;
-                    // the IPv4 octets sit right after the 2-byte family.
+                    // SAFETY: iSockaddrLength proves 8 readable bytes.
                     let bytes =
                         unsafe { std::slice::from_raw_parts(sockaddr.lpSockaddr.cast::<u8>(), 8) };
-                    let [_, _, a, b, c, d, _, _] = bytes else {
-                        continue;
-                    };
-                    let ip = Ipv4Addr::new(*a, *b, *c, *d);
-                    found.push((friendly_name(current), ip));
+                    if let Some(ip) = from_sockaddr_in(bytes) {
+                        found.push((friendly_name(current), ip));
+                    }
                 }
                 entry = address.Next;
             }
@@ -280,6 +293,32 @@ mod tests {
         assert_eq!(parse_route_default(""), None);
     }
 
+    #[test]
+    fn addresses_keep_their_octet_order() {
+        // 192.168.1.27 as it sits in memory in a sockaddr_in.
+        let s_addr = u32::from_ne_bytes([192, 168, 1, 27]);
+        assert_eq!(from_network_order(s_addr), Ipv4Addr::new(192, 168, 1, 27));
+        // Family, port 53, then the octets.
+        let raw = [2, 0, 0, 53, 192, 168, 1, 27];
+        assert_eq!(from_sockaddr_in(&raw), Some(Ipv4Addr::new(192, 168, 1, 27)));
+        assert_eq!(from_sockaddr_in(&raw[..7]), None);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn the_system_listing_reads_the_loopback_the_right_way_round() {
+        // Every machine has 127.0.0.1: a reversed read would show
+        // 1.0.0.127 and let it through the loopback filter.
+        let system = read_system();
+        assert!(
+            system
+                .iter()
+                .all(|(_, ip)| *ip != Ipv4Addr::new(1, 0, 0, 127))
+        );
+        assert!(local_ipv4s().iter().all(|(_, ip)| !ip.is_loopback()));
+        if system.iter().any(|(name, _)| name == "lo") {
+            assert!(system.contains(&("lo".to_owned(), Ipv4Addr::LOCALHOST)));
+        }
+    }
     #[test]
     fn the_default_route_interface_wins_the_prefill() {
         let local = |name: &str, last: u8| (name.to_owned(), Ipv4Addr::new(192, 168, 1, last));
