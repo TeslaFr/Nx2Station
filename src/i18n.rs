@@ -79,6 +79,10 @@ impl Language {
             Self::Ur => "اردو",
         }
     }
+    /// Written right to left.
+    pub fn rtl(self) -> bool {
+        matches!(self, Self::Ar | Self::Ur)
+    }
     /// The language of a locale name such as `pt_BR.UTF-8` or `zh-CN`;
     /// English for anything else.
     pub fn from_locale(locale: &str) -> Self {
@@ -127,7 +131,14 @@ impl Language {
         TABLES[index].get_or_init(|| {
             // A file that does not parse leaves the language in
             // English; the tests make sure none ships that way.
-            serde_json::from_str(self.file()).unwrap_or_default()
+            let mut table: std::collections::HashMap<String, String> =
+                serde_json::from_str(self.file()).unwrap_or_default();
+            if self.rtl() {
+                for text in table.values_mut() {
+                    *text = visual_order(text);
+                }
+            }
+            table
         })
     }
     /// The language file, embedded at build time:
@@ -447,6 +458,106 @@ impl Language {
             _ => result,
         }
     }
+}
+/// Longest line, in characters, a right-to-left text is given before
+/// it is broken here rather than by the layout: see `visual_order`.
+const RTL_LINE: usize = 48;
+/// A right-to-left text, arranged so that egui 0.37 displays it in
+/// reading order.
+///
+/// egui shapes Arabic script properly, word by word: the letters of a
+/// word join and run right to left. But it then lays the words, the
+/// spaces, the punctuation and any Latin text out left to right, in
+/// the order of the string, so an untouched sentence shows its words
+/// backwards. This applies the Unicode bidirectional algorithm and
+/// hands egui the pieces in the order they must appear from left to
+/// right, each Arabic word still written in its natural order for the
+/// shaper.
+///
+/// The layout breaks long lines after the fact, which would put the
+/// end of a reordered sentence on the first line; long texts are
+/// therefore broken here first, in reading order, at `RTL_LINE`
+/// characters.
+fn visual_order(text: &str) -> String {
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        for word in paragraph.split(' ') {
+            if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > RTL_LINE {
+                lines.push(visual_line(&line));
+                line.clear();
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        lines.push(visual_line(&line));
+    }
+    lines.join("\n")
+}
+/// One line of right-to-left text, its pieces in left-to-right order.
+fn visual_line(line: &str) -> String {
+    /// Drawn by the Arabic font and shaped with its neighbours: the
+    /// shaper puts a run of these in visual order by itself.
+    fn shaped(c: char) -> bool {
+        matches!(c,
+            '\u{0600}'..='\u{06FF}'
+            | '\u{0750}'..='\u{077F}'
+            | '\u{08A0}'..='\u{08FF}'
+            | '\u{FB50}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFF}'
+            | '\u{200C}'
+            | '\u{200D}')
+    }
+    /// A bracket inside right-to-left text faces the other way.
+    fn mirrored(c: char) -> char {
+        match c {
+            '(' => ')',
+            ')' => '(',
+            '[' => ']',
+            ']' => '[',
+            '«' => '»',
+            '»' => '«',
+            '<' => '>',
+            '>' => '<',
+            other => other,
+        }
+    }
+    let info = unicode_bidi::BidiInfo::new(line, Some(unicode_bidi::Level::rtl()));
+    let Some(paragraph) = info.paragraphs.first() else {
+        return line.to_owned();
+    };
+    let (levels, runs) = info.visual_runs(paragraph, paragraph.range.clone());
+    let mut visual = String::with_capacity(line.len());
+    for run in runs {
+        let piece = &line[run.clone()];
+        if !levels[run.start].is_rtl() {
+            // Latin text and numbers already read left to right.
+            visual.push_str(piece);
+            continue;
+        }
+        // A right-to-left run reads from its last piece to its first.
+        // Each shaped word is one piece, kept as written; anything
+        // else (space, punctuation) is a piece of its own.
+        let mut pieces: Vec<String> = Vec::new();
+        let mut in_word = false;
+        for c in piece.chars() {
+            if shaped(c) {
+                if in_word && let Some(word) = pieces.last_mut() {
+                    word.push(c);
+                } else {
+                    pieces.push(c.to_string());
+                }
+                in_word = true;
+            } else {
+                pieces.push(mirrored(c).to_string());
+                in_word = false;
+            }
+        }
+        visual.extend(pieces.into_iter().rev());
+    }
+    visual
 }
 const ERROR_TEXT: &[(&str, &str)] = &[
     ("Domaine invalide.", "Invalid domain."),
@@ -1072,5 +1183,55 @@ mod tests {
             assert!(!language.native_name().is_empty());
         }
         assert_eq!(Language::from_code("xx"), None);
+    }
+    #[test]
+    fn right_to_left_texts_are_handed_over_in_display_order() {
+        // Three words: last word first, each word as written.
+        assert_eq!(visual_line("لا توجد بعد"), "بعد توجد لا");
+        // The full stop ends the sentence, on the left.
+        assert_eq!(visual_line("لا توجد."), ".توجد لا");
+        // Latin text keeps its own order, and sits where the sentence
+        // puts it: here at its end, hence on the left.
+        assert_eq!(visual_line("ابدأ DNS + HTTP"), "DNS + HTTP ابدأ");
+        // A number is read left to right inside the sentence.
+        assert_eq!(visual_line("منفذ 53 مغلق"), "مغلق 53 منفذ");
+        // Brackets turn around with the text they hold.
+        assert_eq!(visual_line("نص (بعد)"), "(بعد) نص");
+        // The Arabic question mark belongs to its word's run: the
+        // shaper places it.
+        assert_eq!(visual_line("بعد؟"), "بعد؟");
+        // A purely left-to-right line is left alone.
+        assert_eq!(visual_line("192.168.1.27"), "192.168.1.27");
+    }
+    #[test]
+    fn long_right_to_left_texts_break_in_reading_order() {
+        let word = "كلمة";
+        let text = vec![word; 30].join(" ");
+        let shown = visual_order(&text);
+        let lines: Vec<&str> = shown.split('\n').collect();
+        assert!(lines.len() > 1);
+        for line in &lines {
+            assert!(line.chars().count() <= RTL_LINE, "{line}");
+        }
+        // Nothing lost: the same thirty words.
+        assert_eq!(shown.split_whitespace().count(), 30);
+        // The first line holds the start of the text: marked here by a
+        // different first word, which must sit at its right end.
+        let marked = format!("بداية {text}");
+        let shown = visual_order(&marked);
+        assert!(shown.split('\n').next().unwrap().ends_with("بداية"));
+    }
+    #[test]
+    fn only_the_right_to_left_languages_are_reordered() {
+        assert!(Language::Ar.rtl() && Language::Ur.rtl());
+        for language in Language::ALL {
+            if !language.rtl() {
+                assert_eq!(language.text("Close"), file_of(language)["Close"]);
+            }
+        }
+        // The loaded Arabic table is in display order, not as filed.
+        let filed = &file_of(Language::Ar)["No device yet."];
+        assert_eq!(Language::Ar.text("No device yet."), visual_order(filed));
+        assert_ne!(Language::Ar.text("No device yet."), filed.as_str());
     }
 }

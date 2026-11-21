@@ -535,3 +535,53 @@ fn ui_snapshots() {
         }
     }
 }
+
+/// The proof that right-to-left texts display in reading order, read
+/// from where egui really puts the glyphs: for every Arabic and Urdu
+/// text that starts with a letter of its script, that first letter
+/// must be the rightmost glyph of its line.
+#[test]
+#[ignore = "needs the system's Arabic font; run on demand"]
+fn right_to_left_texts_start_on_the_right() {
+    let snapper = Snapper::new(ThemeChoice::Dark, 1.0, [400, 100]);
+    let mut first = snapper.ctx.run_ui(egui::RawInput::default(), |_| {});
+    first.textures_delta.clear();
+    let arabic = |c: char| ('\u{0600}'..='\u{06FF}').contains(&c);
+    let mut checked = 0;
+    for (language, file) in [
+        (Language::Ar, include_str!("../../../lang/ar.json")),
+        (Language::Ur, include_str!("../../../lang/ur.json")),
+    ] {
+        let filed: BTreeMap<String, String> = serde_json::from_str(file).unwrap();
+        for (key, written) in filed {
+            let Some(start) = written.chars().next().filter(|c| arabic(*c)) else {
+                continue;
+            };
+            let shown = language.text(&key).to_owned();
+            let line = shown.split('\n').next().unwrap().to_owned();
+            let galley = snapper.ctx.fonts_mut(|fonts| {
+                fonts.layout_no_wrap(line, egui::FontId::proportional(14.0), egui::Color32::WHITE)
+            });
+            let glyphs = &galley.rows[0].glyphs;
+            let rightmost = glyphs
+                .iter()
+                .map(|glyph| glyph.pos.x)
+                .fold(f32::MIN, f32::max);
+            let at = glyphs
+                .iter()
+                .filter(|glyph| glyph.chr == start)
+                .map(|glyph| glyph.pos.x)
+                .fold(f32::MIN, f32::max);
+            // The first letter may be drawn as part of a ligature a
+            // few points in; it still belongs to the last word.
+            assert!(
+                rightmost - at < 40.0,
+                "{}: {key:?} starts {:.0} points from the right edge",
+                language.code(),
+                rightmost - at
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 300, "only {checked} texts checked");
+}
