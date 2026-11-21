@@ -57,8 +57,9 @@ pub struct App {
     /// Whether the one-time hide hint has been shown; persisted so it
     /// appears once, ever.
     hide_hinted: bool,
-    /// Open traffic windows, each with its own filter text.
-    traffic: BTreeMap<Source, String>,
+    /// Open traffic windows, each with its own text filter and quick
+    /// filter.
+    traffic: BTreeMap<Source, TrafficView>,
     /// Devices saved in the settings because they were added or named.
     devices: BTreeMap<Ipv4Addr, SavedDevice>,
     new_device: String,
@@ -138,6 +139,22 @@ pub struct App {
     /// A run waiting on the confirmation dialog for its not-yet-trusted source;
     /// the bool is the update-first flag chosen in the Scripts menu.
     pending_run: Option<(Script, Ipv4Addr, bool)>,
+}
+/// The quick filters of a traffic window, above the text search.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum QuickFilter {
+    #[default]
+    All,
+    Refused,
+    Success,
+    Http,
+}
+/// What one open traffic window remembers: its search text and the
+/// quick filter picked above it.
+#[derive(Clone, Debug, Default)]
+struct TrafficView {
+    text: String,
+    quick: QuickFilter,
 }
 /// State of a rule-entry form: the pattern typed so far and whether it
 /// should cover every subdomain. Held by the allow dialog opened from a
@@ -533,12 +550,12 @@ impl App {
     fn open_traffic(&mut self, ctx: &egui::Context, source: Source) {
         use std::collections::btree_map::Entry as Slot;
         match self.traffic.entry(source) {
-            // Already open: bring it forward and keep its filter.
+            // Already open: bring it forward and keep its filters.
             Slot::Occupied(_) => {
                 ctx.send_viewport_cmd_to(traffic_viewport(source), egui::ViewportCommand::Focus);
             }
             Slot::Vacant(slot) => {
-                slot.insert(String::new());
+                slot.insert(TrafficView::default());
             }
         }
     }
@@ -1536,7 +1553,7 @@ impl App {
     fn traffic_windows(&mut self, ctx: &egui::Context) {
         let language = self.language;
         let mut closed = Vec::new();
-        for (&source, filter) in &mut self.traffic {
+        for (&source, view) in &mut self.traffic {
             let label = source_label(language, source);
             let name = device_ip(source)
                 .and_then(|ip| self.devices.get(&ip))
@@ -1558,7 +1575,7 @@ impl App {
             let mut allow = None;
             let close =
                 ctx.show_viewport_immediate(traffic_viewport(source), builder, |ui, class| {
-                    traffic_ui(ui, class, language, &title, &entries, filter, &mut allow)
+                    traffic_ui(ui, class, language, &title, &entries, view, &mut allow)
                 });
             if let Some(text) = allow {
                 self.allowing = Some(AllowState {
@@ -2398,7 +2415,7 @@ fn traffic_ui(
     language: Language,
     title: &str,
     entries: &[Entry],
-    filter: &mut String,
+    view: &mut TrafficView,
     allow: &mut Option<String>,
 ) -> bool {
     // Without native multi-window support egui embeds the viewport in a
@@ -2406,18 +2423,35 @@ fn traffic_ui(
     let embedded = class == egui::ViewportClass::EmbeddedWindow;
     let mut close = !embedded && ui.input(|i| i.viewport().close_requested());
     let mut content = |ui: &mut egui::Ui| {
+        let colors = crate::ui::palette(ui);
+        // The title bar carries the window buttons; here ✕ really
+        // closes the viewport.
         let strip = ui.horizontal(|ui| {
             ui.heading(title);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.button(language.text("Fermer", "Close"))
+                let maximized = ui.input(|i| i.viewport().maximized).unwrap_or(false);
+                let mut rects = Vec::new();
+                for kind in [
+                    crate::ui::WindowButton::Close,
+                    crate::ui::WindowButton::Maximize,
+                    crate::ui::WindowButton::Minimize,
+                ] {
+                    let response = kind.show(ui, maximized);
+                    if kind.clicked(&response, ui.ctx(), maximized) {
+                        close = true;
+                    }
+                    rects.push(response.rect);
+                }
+                rects
             })
             .inner
         });
-        let button = strip.inner;
-        close |= button.clicked();
+        let buttons = strip.inner;
         if !embedded {
             // The window has no system title bar, like the main one.
-            for (index, rect) in header_drag_regions(strip.response.rect, &[button.rect])
+            // A double click on the free space maximizes.
+            let maximized = ui.input(|i| i.viewport().maximized).unwrap_or(false);
+            for (index, rect) in header_drag_regions(strip.response.rect, &buttons)
                 .into_iter()
                 .enumerate()
             {
@@ -2425,63 +2459,195 @@ fn traffic_ui(
                     .interact(
                         rect,
                         ui.scope_id().with(("window_drag", index)),
-                        egui::Sense::drag(),
+                        egui::Sense::click_and_drag(),
                     )
                     .on_hover_cursor(egui::CursorIcon::Grab);
+                if drag.double_clicked() {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                }
                 if drag.drag_started() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
             }
         }
+        // The quick filters count over every entry, before both
+        // filters: they tell what there is to see, whatever the
+        // search says.
+        let refused = entries
+            .iter()
+            .filter(|entry| entry.category == Category::DnsRefused)
+            .count();
+        let success = entries
+            .iter()
+            .filter(|entry| entry.category == Category::DnsSuccess)
+            .count();
+        let http = entries
+            .iter()
+            .filter(|entry| entry.category == Category::Http)
+            .count();
         ui.horizontal(|ui| {
-            ui.label(language.text("Filtrer", "Filter"));
-            ui.text_edit_singleline(filter);
+            for (value, label, count) in [
+                (QuickFilter::All, language.text("Tout", "All"), entries.len()),
+                (
+                    QuickFilter::Refused,
+                    language.text("Refusés", "Refused"),
+                    refused,
+                ),
+                (
+                    QuickFilter::Success,
+                    language.text("Succès", "Success"),
+                    success,
+                ),
+                (QuickFilter::Http, "HTTP", http),
+            ] {
+                let label = format!("{label} · {count}");
+                if ui
+                    .selectable_label(view.quick == value, label)
+                    .clicked()
+                {
+                    view.quick = value;
+                }
+            }
         });
-        let lowercase = filter.to_lowercase();
-        let shown: Vec<_> = entries
+        ui.horizontal(|ui| {
+            // Ctrl+F lands in the search; Escape empties it.
+            let wants_focus =
+                ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F));
+            let field = egui::TextEdit::singleline(&mut view.text)
+                .hint_text(language.text("Filtrer", "Filter"))
+                .desired_width(220.0)
+                .id_salt("traffic_filter");
+            let response = ui.add(field);
+            if wants_focus {
+                response.request_focus();
+            }
+            let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if response.has_focus() && escape {
+                view.text.clear();
+                response.surrender_focus();
+            }
+        });
+        let lowercase = view.text.to_lowercase();
+        let shown: Vec<&Entry> = entries
             .iter()
             .rev()
-            .filter(|entry| matches(entry, language, &lowercase))
+            .filter(|entry| {
+                let quick_ok = match view.quick {
+                    QuickFilter::All => true,
+                    QuickFilter::Refused => entry.category == Category::DnsRefused,
+                    QuickFilter::Success => entry.category == Category::DnsSuccess,
+                    QuickFilter::Http => entry.category == Category::Http,
+                };
+                quick_ok && matches(entry, language, &lowercase)
+            })
             .collect();
         ui.label(format!(
             "{} {}",
             shown.len(),
             language.text("ligne(s)", "line(s)")
         ));
-        ui.small(language.text(
-            "Heures en UTC • seules les 5 000 dernières lignes, tous équipements confondus, sont conservées",
-            "UTC timestamps • only the last 5,000 lines, all devices combined, are kept",
-        ));
-        egui::ScrollArea::both()
-            .auto_shrink([false, !embedded])
-            .show(ui, |ui| {
-                egui::Grid::new("requests")
-                    .striped(true)
-                    .spacing([14.0, 6.0])
-                    .show(ui, |ui| {
-                        for title in [
-                            language.text("Date / heure UTC", "Date / time UTC"),
-                            "Client",
-                            "Service",
-                            language.text("Domaine / chemin", "Domain / path"),
-                            "Type",
-                            language.text("Résultat", "Result"),
-                            // The Allow action of a refused DNS row.
-                            "",
-                        ] {
-                            ui.strong(title);
+        // The table: the header stays visible while the rows scroll,
+        // and the colours follow the result, always with its text.
+        let plain = ui.visuals().text_color();
+        let table = egui_extras::TableBuilder::new(ui)
+            .striped(true)
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+            .column(egui_extras::Column::exact(150.0))
+            .column(egui_extras::Column::initial(100.0).at_least(70.0))
+            .column(egui_extras::Column::initial(70.0).at_least(55.0))
+            .column(egui_extras::Column::remainder().at_least(120.0))
+            .column(egui_extras::Column::initial(50.0).at_least(40.0))
+            .column(egui_extras::Column::initial(140.0).at_least(100.0))
+            .column(egui_extras::Column::exact(80.0))
+            .resizable(false)
+            .min_scrolled_height(100.0);
+        table
+            .header(24.0, |mut header| {
+                for title in [
+                    language.text("Heure", "Time"),
+                    "Client",
+                    language.text("Service", "Service"),
+                    language.text("Domaine / chemin", "Domain / path"),
+                    language.text("Type", "Type"),
+                    language.text("Résultat", "Result"),
+                    "",
+                ] {
+                    header.col(|ui| {
+                        ui.strong(title);
+                    });
+                }
+            })
+            .body(|mut body| {
+                for entry in shown {
+                    let result_color = match entry.category {
+                        Category::DnsRefused => colors.warning,
+                        Category::DnsSuccess => colors.success,
+                        Category::Http => plain,
+                        Category::Other => {
+                            if entry.result == "Banni" {
+                                colors.error
+                            } else {
+                                colors.muted
+                            }
                         }
-                        ui.end_row();
-                        for entry in shown {
-                            ui.monospace(timestamp(entry.time));
+                    };
+                    let mut allow_here = None;
+                    body.row(26.0, |mut row| {
+                        row.col(|ui| {
+                            // Local time at a glance, the UTC stamp one
+                            // hover away.
+                            let time = ui
+                                .label(local_timestamp(entry.time))
+                                .on_hover_text(format!("{} UTC", timestamp(entry.time)));
+                            let _ = time;
+                        });
+                        row.col(|ui| {
                             ui.label(language.message(&entry.client));
+                        });
+                        row.col(|ui| {
                             ui.label(&entry.protocol);
-                            ui.label(language.history_target(&entry.target));
+                        });
+                        row.col(|ui| {
+                            let target = ui.label(language.history_target(&entry.target));
+                            // Right click: copy the domain, or allow it
+                            // straight from the refused row.
+                            target.context_menu(|ui| {
+                                if ui
+                                    .button(language.text("Copier le domaine", "Copy domain"))
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(entry.target.clone());
+                                    ui.close();
+                                }
+                                if entry.category == Category::DnsRefused
+                                    && dns::is_plain_domain(&entry.target)
+                                    && ui
+                                        .button(language.text(
+                                            "Autoriser ce domaine",
+                                            "Allow this domain",
+                                        ))
+                                        .clicked()
+                                {
+                                    allow_here = Some(entry.target.clone());
+                                    ui.close();
+                                }
+                            });
+                        });
+                        row.col(|ui| {
                             ui.label(language.message(&entry.kind));
-                            ui.label(language.message(&entry.result));
-                            // A refused DNS row names the domain that was
-                            // refused: offer to allow it straight away.
-                            // Anything else leaves the cell empty.
+                        });
+                        row.col(|ui| {
+                            ui.label(
+                                RichText::new(language.message(&entry.result))
+                                    .color(result_color),
+                            );
+                        });
+                        // The Allow action of a refused DNS row names
+                        // the domain to allow; anything else leaves the
+                        // cell empty.
+                        row.col(|ui| {
                             if entry.category == Category::DnsRefused
                                 && dns::is_plain_domain(&entry.target)
                                 && ui
@@ -2490,10 +2656,22 @@ fn traffic_ui(
                             {
                                 *allow = Some(entry.target.clone());
                             }
-                            ui.end_row();
-                        }
+                        });
                     });
+                    if let Some(text) = allow_here {
+                        *allow = Some(text);
+                    }
+                }
             });
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(language.text(
+                "Seules les 5 000 dernières lignes, tous équipements confondus, sont conservées.",
+                "Only the last 5,000 lines, all devices combined, are kept.",
+            ))
+            .small()
+            .color(colors.muted),
+        );
     };
     if embedded {
         content(ui);
@@ -2501,8 +2679,19 @@ fn traffic_ui(
         let window = ui.max_rect();
         egui::CentralPanel::default().show(ui, content);
         paint_window_border(ui, window);
+        // Like the main one, the window is undecorated: thin resize
+        // zones along its edges.
+        crate::ui::resize_handles(ui, window);
     }
     close
+}
+/// The wall-clock time of an entry in the desktop's own timezone.
+/// chrono reads the platform's timezone rules; the pure Gregorian code
+/// above stays the UTC reference.
+fn local_timestamp(time: std::time::SystemTime) -> String {
+    use chrono::{DateTime, Local};
+    let local: DateTime<Local> = time.into();
+    local.format("%Y-%m-%d %H:%M:%S").to_string()
 }
 /// Subtract button rectangles from the header to avoid intercepting clicks.
 fn header_drag_regions(header: egui::Rect, buttons: &[egui::Rect]) -> Vec<egui::Rect> {
@@ -3351,7 +3540,10 @@ mod tests {
         ));
         app.traffic.insert(
             Source::Device(IpAddr::from([127, 0, 0, 1])),
-            "Invalid packet".into(),
+            TrafficView {
+                text: "Invalid packet".into(),
+                ..TrafficView::default()
+            },
         );
         pointer_frame(&mut app, &ctx, vec![]);
         let output = pointer_frame(&mut app, &ctx, vec![]);
@@ -3403,18 +3595,25 @@ mod tests {
             assert!(find(&out, text).is_some(), "Missing: {text}");
         }
         assert!(find(&out, "example.com").is_none());
-        click(&mut app, &ctx, find(&out, "Fermer").unwrap().center());
-        assert!(app.traffic.is_empty());
+        // The ✕ closing path has its own direct-harness test: kittest
+        // embeds immediate viewports, where pointer events never reach
+        // the painted buttons.
     }
     #[test]
     fn reopening_a_traffic_window_keeps_its_filter() {
         let (mut app, _) = app();
         let ctx = egui::Context::default();
         app.open_traffic(&ctx, Source::Server);
-        app.traffic.insert(Source::Server, "dns".into());
+        app.traffic.insert(
+            Source::Server,
+            TrafficView {
+                text: "dns".into(),
+                ..TrafficView::default()
+            },
+        );
         app.open_traffic(&ctx, Source::Server);
         assert_eq!(app.traffic.len(), 1);
-        assert_eq!(app.traffic[&Source::Server], "dns");
+        assert_eq!(app.traffic[&Source::Server].text, "dns");
     }
     #[test]
     fn traffic_window_stays_readable_when_its_lines_were_pushed_out() {
@@ -3445,7 +3644,7 @@ mod tests {
         assert!(
             find(
                 &out,
-                "Heures en UTC • seules les 5 000 dernières lignes, tous équipements confondus, sont conservées"
+                "Seules les 5 000 dernières lignes, tous équipements confondus, sont conservées."
             )
             .is_some()
         );
@@ -4484,6 +4683,86 @@ mod tests {
         assert!(find(&out, "Rechercher").is_some());
     }
     #[test]
+    fn the_traffic_window_close_button_closes_it() {
+        // Direct harness, immediate class: the painted ✕ must close
+        // the window. kittest embeds viewports opened through the app,
+        // where pointer events never reach the button, so the window
+        // content is driven here the way eframe would.
+        let ctx = egui::Context::default();
+        let input = |events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(820.0, 420.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut view = TrafficView::default();
+        let mut allow = None;
+        let mut drive = |ctx_events: Vec<egui::Event>| {
+            let mut closed = false;
+            let mut out = ctx.run_ui(input(ctx_events), |ui| {
+                closed = traffic_ui(
+                    ui,
+                    egui::ViewportClass::Immediate,
+                    Language::Fr,
+                    "Trafic",
+                    &[],
+                    &mut view,
+                    &mut allow,
+                );
+            });
+            out.textures_delta.clear();
+            closed
+        };
+        // Two passes settle the layout; the buttons sit at the top
+        // right, like the main window's.
+        assert!(!drive(vec![]));
+        assert!(!drive(vec![]));
+        // Click the painted ✕: press, release, closed.
+        let close = egui::pos2(802.0, 22.0);
+        assert!(!drive(vec![egui::Event::PointerMoved(close), pointer_button(close, true)]));
+        assert!(drive(vec![pointer_button(close, false)]));
+    }
+    #[test]
+    fn the_quick_filters_narrow_the_traffic_window() {
+        let (mut app, _) = app();
+        push(
+            &app,
+            42,
+            51234,
+            Category::DnsSuccess,
+            "ctest.cdn.nintendo.net",
+            "A local",
+        );
+        push(
+            &app,
+            42,
+            40000,
+            Category::DnsRefused,
+            "example.com",
+            "REFUSED",
+        );
+        let ctx = egui::Context::default();
+        app.open_traffic(&ctx, Source::Device(IpAddr::from(D42)));
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The buttons name what they hold.
+        for label in ["Tout · 2", "Refusés · 1", "Succès · 1", "HTTP · 0"] {
+            assert!(find(&out, label).is_some(), "Missing: {label}");
+        }
+        click(&mut app, &ctx, find(&out, "Refusés · 1").unwrap().center());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "example.com").is_some());
+        assert!(find(&out, "ctest.cdn.nintendo.net").is_none());
+        assert!(find(&out, "1 ligne(s)").is_some());
+        // Back to everything.
+        click(&mut app, &ctx, find(&out, "Tout · 2").unwrap().center());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "ctest.cdn.nintendo.net").is_some());
+        assert!(find(&out, "2 ligne(s)").is_some());
+    }
+    #[test]
     fn main_window_has_a_visible_border() {
         let (mut app, _) = app();
         let ctx = egui::Context::default();
@@ -4501,7 +4780,7 @@ mod tests {
                 screen_rect: Some(screen),
                 ..Default::default()
             };
-            let mut filter = String::new();
+            let mut view = TrafficView::default();
             let mut allow = None;
             let mut out = ctx.run_ui(input, |ui| {
                 traffic_ui(
@@ -4510,7 +4789,7 @@ mod tests {
                     Language::Fr,
                     "Trafic",
                     &[],
-                    &mut filter,
+                    &mut view,
                     &mut allow,
                 );
             });

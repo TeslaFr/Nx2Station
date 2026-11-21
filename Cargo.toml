@@ -6,12 +6,16 @@ license = "MIT"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:eframe", "dep:egui_extras", "dep:tray-icon", "dep:gtk", "dep:directories", "dep:serde", "dep:serde_json", "dep:serde_norway", "dep:sha2", "dep:flate2", "dep:tar", "dep:zip", "dep:ureq", "dep:libc", "dep:windows-sys"]
+desktop = ["dep:eframe", "dep:egui_extras", "dep:chrono", "dep:tray-icon", "dep:gtk", "dep:directories", "dep:serde", "dep:serde_json", "dep:serde_norway", "dep:sha2", "dep:flate2", "dep:tar", "dep:zip", "dep:ureq", "dep:libc", "dep:windows-sys"]
 
 [dependencies]
 # Fixed table headers and resizable columns for the devices and the
 # traffic windows; same author as egui, no extra features needed.
 egui_extras = { version = "0.37", optional = true, default-features = false }
+# Local timestamps in the traffic windows: the pure Gregorian code
+# covers UTC only, and reading the desktop's own timezone rules
+# without a library is a project of its own.
+chrono = { version = "0.4", optional = true, default-features = false, features = ["clock", "std"] }
 tray-icon = { version = "0.21", optional = true, default-features = false }
 directories = { version = "6", optional = true }
 serde = { version = "1", optional = true, features = ["derive"] }
