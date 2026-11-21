@@ -182,7 +182,7 @@ impl Server {
                                         // Only a reply that was actually sent counts as an answer.
                                         let (result, category) = match &response {
                                             Ok(r) => match udp.send_to(r, peer) {
-                                                Ok(_) => ("Banni".to_owned(), Category::Other),
+                                                Ok(_) => ("Banni".to_owned(), Category::Banned),
                                                 Err(e) => (e.to_string(), Category::Other),
                                             },
                                             Err(e) => (e.clone(), Category::Other),
@@ -696,7 +696,7 @@ fn handle(
                 Routed::Banned => {
                     let reply = dns::sinkhole(&packet)
                         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                    (reply, "Banni", Category::Other)
+                    (reply, "Banni", Category::Banned)
                 }
                 // Today's answer path, unchanged: hosted names answered,
                 // the rest REFUSED, invalid packets reported as an error.

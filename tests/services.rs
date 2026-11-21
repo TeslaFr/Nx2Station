@@ -1064,7 +1064,7 @@ fn banned_names_answer_the_sinkhole_ahead_of_user_rules() {
     for row in &rows {
         assert_eq!(row.target, "telemetry.nintendo.net");
         assert_eq!(row.result, "Banni");
-        assert_eq!(row.category, Category::Other);
+        assert_eq!(row.category, Category::Banned);
     }
 }
 #[test]
@@ -1121,7 +1121,7 @@ fn banned_answers_over_dns_tcp_mirror_udp() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].target, "telemetry.nintendo.net");
     assert_eq!(entries[0].result, "Banni");
-    assert_eq!(entries[0].category, Category::Other);
+    assert_eq!(entries[0].category, Category::Banned);
     assert_eq!(entries[0].protocol, "DNS TCP");
 }
 #[test]

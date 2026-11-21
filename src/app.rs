@@ -10,7 +10,7 @@ use crate::{
     tray::{Action, Tray},
     upstream::{self, HostUpstream},
 };
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use nx2_station::{
     config::{Config, DNS_PORT, HTTP_PORT},
     dns::{self, DnsRule},
@@ -164,6 +164,7 @@ enum QuickFilter {
     Refused,
     Success,
     Http,
+    Banned,
 }
 /// What one open traffic window remembers: its search text and the
 /// quick filter picked above it.
@@ -236,12 +237,14 @@ impl ScriptRunner for Runner {
         Runner::active(self)
     }
 }
-/// Outline of every window: they have no system decorations and share one
-/// background colour, so overlapping ones would otherwise blend together.
-const WINDOW_BORDER: egui::Stroke = egui::Stroke {
-    width: 1.0,
-    color: Color32::from_gray(120),
-};
+/// Outline of every window, read from the live visuals so it stays
+/// visible in light and dark alike: the undecorated windows share one
+/// background colour, so overlapping ones would otherwise blend
+/// together.
+fn window_border(ui: &egui::Ui) -> egui::Stroke {
+    let base = ui.visuals().widgets.noninteractive.bg_stroke;
+    egui::Stroke::new((base.width + 0.5).max(1.0), base.color)
+}
 /// Longest device name kept, in characters.
 const MAX_NAME: usize = 40;
 enum RowAction {
@@ -1150,8 +1153,8 @@ impl App {
                 for line in self.runner.console_lines() {
                     let text = RichText::new(&line.text).monospace();
                     match line.stream {
-                        Stream::Err => ui.label(text.color(Color32::from_rgb(255, 181, 104))),
-                        Stream::Status => ui.label(text.color(Color32::GRAY)),
+                        Stream::Err => ui.label(text.color(crate::ui::palette(ui).error)),
+                        Stream::Status => ui.label(text.color(crate::ui::palette(ui).muted)),
                         Stream::Out => ui.label(text),
                     };
                 }
@@ -1724,7 +1727,7 @@ impl App {
             self.traffic.clear();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
-            self.error=Some("La zone de notification est indisponible. La fenêtre reste accessible ; utilisez le bouton de réduction du système ou Quitter.".into());
+            self.error=Some("La zone de notification est indisponible. La fenêtre reste ouverte ; utilisez son bouton Réduire ou Quitter.".into());
         }
     }
     /// The language dropdown: each language written in its own tongue,
@@ -2412,28 +2415,26 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(root, |ui| {
             // Global alerts sit above the cards: one line each, closable.
             // Errors are red, the one-time hide hint stays quiet.
-            if let Some(error) = self.error.clone() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(crate::ui::palette(ui).error, language.message(&error));
-                    if ui
-                        .small_button(language.text("Effacer le message", "Dismiss"))
-                        .clicked()
-                    {
-                        self.error = None;
-                        self.service_failed = false;
-                    }
-                });
+            if let Some(error) = self.error.clone()
+                && crate::ui::banner(
+                    ui,
+                    crate::ui::Severity::Error,
+                    language.message(&error),
+                    language.text("Effacer le message", "Dismiss"),
+                )
+            {
+                self.error = None;
+                self.service_failed = false;
             }
-            if let Some(notice) = self.notice.clone() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(crate::ui::palette(ui).muted, language.message(&notice));
-                    if ui
-                        .small_button(language.text("Effacer le message", "Dismiss"))
-                        .clicked()
-                    {
-                        self.notice = None;
-                    }
-                });
+            if let Some(notice) = self.notice.clone()
+                && crate::ui::banner(
+                    ui,
+                    crate::ui::Severity::Info,
+                    language.message(&notice),
+                    language.text("Effacer le message", "Dismiss"),
+                )
+            {
+                self.notice = None;
             }
             crate::ui::card(ui, language.text("Services", "Services"), |ui| {
                 self.services_card(ui);
@@ -2535,7 +2536,7 @@ fn fixed_label(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
 /// Strokes the inside edge of a window, over the content painted so far.
 fn paint_window_border(ui: &egui::Ui, window: egui::Rect) {
     ui.painter()
-        .rect_stroke(window, 0, WINDOW_BORDER, egui::StrokeKind::Inside);
+        .rect_stroke(window, 0, window_border(ui), egui::StrokeKind::Inside);
 }
 /// The URL identifying a script source, used both to name it in the run
 /// confirmation and as the key remembered in `confirmed_sources`.
@@ -2752,6 +2753,10 @@ fn traffic_ui(
             .iter()
             .filter(|entry| entry.category == Category::Http)
             .count();
+        let banned = entries
+            .iter()
+            .filter(|entry| entry.category == Category::Banned)
+            .count();
         ui.horizontal(|ui| {
             for (value, label, count) in [
                 (
@@ -2770,7 +2775,16 @@ fn traffic_ui(
                     success,
                 ),
                 (QuickFilter::Http, "HTTP", http),
+                // A quick filter for bans only once there is one.
+                (
+                    QuickFilter::Banned,
+                    language.text("Bannis", "Banned"),
+                    banned,
+                ),
             ] {
+                if value == QuickFilter::Banned && count == 0 {
+                    continue;
+                }
                 let label = format!("{label} · {count}");
                 if ui.selectable_label(view.quick == value, label).clicked() {
                     view.quick = value;
@@ -2804,6 +2818,7 @@ fn traffic_ui(
                     QuickFilter::Refused => entry.category == Category::DnsRefused,
                     QuickFilter::Success => entry.category == Category::DnsSuccess,
                     QuickFilter::Http => entry.category == Category::Http,
+                    QuickFilter::Banned => entry.category == Category::Banned,
                 };
                 quick_ok && matches(entry, language, &lowercase)
             })
@@ -2846,17 +2861,18 @@ fn traffic_ui(
             })
             .body(|mut body| {
                 for entry in shown {
-                    let result_color = match entry.category {
-                        Category::DnsRefused => colors.warning,
-                        Category::DnsSuccess => colors.success,
-                        Category::Http => plain,
-                        Category::Other => {
-                            if entry.result == "Banni" {
-                                colors.error
-                            } else {
-                                colors.muted
-                            }
-                        }
+                    // The result follows its category, always with its
+                    // text and most of the time with a pictogram, so
+                    // nothing rides on colour alone. NODATA is the one
+                    // neutral answer in Others; everything else there
+                    // is a real error.
+                    let (result_color, result_icon) = match entry.category {
+                        Category::DnsRefused => (colors.warning, Some(crate::ui::Icon::Slash)),
+                        Category::DnsSuccess => (colors.success, Some(crate::ui::Icon::Check)),
+                        Category::Banned => (colors.error, Some(crate::ui::Icon::Ban)),
+                        Category::Http => (plain, None),
+                        Category::Other if entry.result == "NODATA" => (colors.muted, None),
+                        Category::Other => (colors.error, Some(crate::ui::Icon::Warn)),
                     };
                     let mut allow_here = None;
                     body.row(26.0, |mut row| {
@@ -2904,9 +2920,15 @@ fn traffic_ui(
                             ui.label(language.message(&entry.kind));
                         });
                         row.col(|ui| {
-                            ui.label(
-                                RichText::new(language.message(&entry.result)).color(result_color),
-                            );
+                            let text = language.message(&entry.result);
+                            match result_icon {
+                                Some(icon) => {
+                                    let _ = crate::ui::icon_label(ui, icon, text, result_color);
+                                }
+                                None => {
+                                    ui.label(RichText::new(text).color(result_color));
+                                }
+                            }
                         });
                         // The Allow action of a refused DNS row names
                         // the domain to allow; anything else leaves the
@@ -3050,6 +3072,51 @@ mod tests {
         found
     }
     /// Centre of every row menu button, top to bottom.
+    /// The rect of the first painted text containing `needle`, for
+    /// banner lines whose exact wording varies with the OS.
+    fn find_containing(out: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
+        fn visit(shape: &egui::epaint::Shape, needle: &str, found: &mut Option<egui::Rect>) {
+            match shape {
+                egui::epaint::Shape::Text(t) if t.galley.job.text.contains(needle) => {
+                    let size = t.galley.size();
+                    let min_x = match t.galley.job.halign {
+                        egui::Align::Max => t.pos.x - size.x,
+                        egui::Align::Center => t.pos.x - size.x / 2.0,
+                        _ => t.pos.x,
+                    };
+                    *found = Some(egui::Rect::from_min_size(egui::pos2(min_x, t.pos.y), size));
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| visit(shape, needle, found));
+                }
+                _ => {}
+            }
+        }
+        let mut found = None;
+        for shape in &out.shapes {
+            visit(&shape.shape, needle, &mut found);
+        }
+        found
+    }
+    /// Clicks the painted closing cross of the banner showing
+    /// `text`, located on that banner's row, at the right edge.
+    fn close_banner(app: &mut App, ctx: &egui::Context, out: &egui::FullOutput, text: &str) {
+        let banner = find(out, text).expect("the banner text must show");
+        let close = egui::pos2(974.0, banner.center().y);
+        click(app, ctx, close);
+    }
+    /// Clicks the closing cross of the banner whose wording varies:
+    /// located through a text it contains.
+    fn close_banner_containing(
+        app: &mut App,
+        ctx: &egui::Context,
+        out: &egui::FullOutput,
+        needle: &str,
+    ) {
+        let banner = find_containing(out, needle).expect("the banner text must show");
+        let close = egui::pos2(974.0, banner.center().y);
+        click(app, ctx, close);
+    }
     /// A secondary-button click, the row menus' other door.
     fn right_click(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
         let secondary = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
@@ -3635,15 +3702,12 @@ mod tests {
             )
             .is_some()
         );
-        assert_eq!(
-            find_all(&out, "Effacer le message").len(),
-            1,
-            "the hint is dismissable"
-        );
-        click(
+        // The quiet info banner closes with its painted cross.
+        close_banner(
             &mut app,
             &ctx,
-            find(&out, "Effacer le message").unwrap().center(),
+            &out,
+            "NX2 Station continue dans la zone de notification ; les services restent actifs.",
         );
         assert!(app.notice.is_none());
         // The second hide shows nothing: the hint was seen once, ever.
@@ -4870,11 +4934,18 @@ mod tests {
         assert!(app.rules_open, "a successful add keeps the dialog open");
         std::fs::remove_file(path).unwrap();
     }
-    /// Rectangles outlined with the window border stroke.
+    /// Rectangles outlining a whole window, whatever the theme's
+    /// border stroke happens to be.
     fn borders(out: &egui::FullOutput) -> Vec<egui::Rect> {
         fn visit(shape: &egui::epaint::Shape, found: &mut Vec<egui::Rect>) {
             match shape {
-                egui::epaint::Shape::Rect(rect) if rect.stroke == WINDOW_BORDER => {
+                egui::epaint::Shape::Rect(rect)
+                    if rect.stroke.width > 0.0
+                        && rect.rect.width() > 400.0
+                        && rect.rect.height() > 200.0
+                        && rect.rect.min.x <= 1.0
+                        && rect.rect.min.y <= 1.0 =>
+                {
                     found.push(rect.rect);
                 }
                 egui::epaint::Shape::Vec(shapes) => {
@@ -5156,12 +5227,9 @@ mod tests {
         assert!(app.service_failed);
         assert!(find(&out, "Erreur").is_some());
 
-        // Dismissing the message returns the quiet state.
-        click(
-            &mut app,
-            &ctx,
-            find(&out, "Effacer le message").unwrap().center(),
-        );
+        // Dismissing the message returns the quiet state: the error
+        // banner closes with its painted cross.
+        close_banner_containing(&mut app, &ctx, &out, "Démarrage impossible");
         assert_eq!(app.error, None);
         assert!(!app.service_failed);
         let out = pointer_frame(&mut app, &ctx, vec![]);
@@ -5257,6 +5325,54 @@ mod tests {
         click(&mut app, &ctx, cell);
         let device = Source::Device(IpAddr::from(D42));
         assert_eq!(app.traffic.keys().copied().collect::<Vec<_>>(), [device]);
+    }
+    #[test]
+    fn no_hardcoded_colours_outside_the_tests() {
+        // Every colour goes through crate::ui::palette or the live
+        // visuals, so both themes stay readable. The scanner reads
+        // this very file, up to the test module.
+        let source = include_str!("app.rs");
+        let before_tests = source.split("mod tests {").next().unwrap();
+        assert!(
+            !before_tests.contains("Color32::from_rgb"),
+            "use crate::ui::palette or ui.visuals() instead"
+        );
+        assert!(
+            !before_tests.contains("Color32::GRAY"),
+            "use crate::ui::palette or ui.visuals() instead"
+        );
+    }
+    #[test]
+    fn a_banned_row_gets_its_own_filter() {
+        let (mut app, _) = app();
+        push(
+            &app,
+            42,
+            40000,
+            Category::DnsRefused,
+            "example.com",
+            "REFUSED",
+        );
+        app.history.push(Entry::device(
+            SocketAddr::from(([192, 168, 1, 42], 5353)),
+            Category::Banned,
+            "DNS UDP",
+            "nintendo.com",
+            "A",
+            "Banni",
+        ));
+        let ctx = egui::Context::default();
+        app.open_traffic(&ctx, Source::Device(IpAddr::from(D42)));
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The banned filter appears once it holds something.
+        assert!(find(&out, "Bannis · 1").is_some());
+        click(&mut app, &ctx, find(&out, "Bannis · 1").unwrap().center());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "nintendo.com").is_some());
+        assert!(find(&out, "Banni").is_some());
+        assert!(find(&out, "example.com").is_none());
+        assert!(find(&out, "1 ligne(s)").is_some());
     }
     #[test]
     fn main_window_has_a_visible_border() {

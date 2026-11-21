@@ -16,6 +16,10 @@ pub enum Category {
     DnsSuccess,
     Http,
     Other,
+    /// A name on the 90DNS block list, answered with the sinkhole:
+    /// shown as its own result in the traffic windows, still counted
+    /// in Others.
+    Banned,
 }
 /// Who an entry is attributed to. The variant order is the display order:
 /// devices by ascending address, then the overflow row, then the server.
@@ -122,7 +126,7 @@ impl History {
             Category::DnsRefused => counters.dns_refused += 1,
             Category::DnsSuccess => counters.dns_success += 1,
             Category::Http => counters.http += 1,
-            Category::Other => counters.other += 1,
+            Category::Other | Category::Banned => counters.other += 1,
         }
         if state.entries.len() == MAX_ENTRIES {
             state.entries.pop_front();

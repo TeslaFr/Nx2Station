@@ -320,8 +320,8 @@ const ERROR_TEXT: &[(&str, &str)] = &[
         "This device is already added.",
     ),
     (
-        "La zone de notification est indisponible. La fenêtre reste accessible ; utilisez le bouton de réduction du système ou Quitter.",
-        "The system tray is unavailable. The window remains accessible; use the taskbar or Quit.",
+        "La zone de notification est indisponible. La fenêtre reste ouverte ; utilisez son bouton Réduire ou Quitter.",
+        "The notification area is unavailable. The window stays open; use its Minimize button or Quit.",
     ),
     (
         "Zone de notification indisponible : activer AppIndicator/StatusNotifier sur le bureau et installer gdbus.",

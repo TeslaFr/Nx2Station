@@ -68,6 +68,16 @@ pub enum Icon {
     ChevronDown,
     /// The row-menu dots.
     Dots,
+    /// The refused mark: an outlined circle with a slash.
+    Slash,
+    /// The banned mark: a filled circle with a slash.
+    Ban,
+    /// The error mark: a warning triangle.
+    Warn,
+    /// The quiet-information mark: an i.
+    Info,
+    /// The closing cross.
+    Cross,
 }
 impl Icon {
     fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
@@ -102,6 +112,84 @@ impl Icon {
                 };
                 painter.line_segment([a, b], stroke);
                 painter.line_segment([b, c], stroke);
+            }
+            Self::Slash | Self::Ban => {
+                // A circle, filled for a ban, with a diagonal bar.
+                let radius = 5.5;
+                if matches!(self, Self::Ban) {
+                    painter.circle_filled(center, radius, color);
+                    painter.line_segment(
+                        [
+                            center + egui::vec2(-radius * 0.62, -radius * 0.62),
+                            center + egui::vec2(radius * 0.62, radius * 0.62),
+                        ],
+                        egui::Stroke::new(1.8, color.gamma_multiply(2.2)),
+                    );
+                } else {
+                    painter.circle_stroke(center, radius, stroke);
+                    painter.line_segment(
+                        [
+                            center + egui::vec2(-radius * 0.62, -radius * 0.62),
+                            center + egui::vec2(radius * 0.62, radius * 0.62),
+                        ],
+                        stroke,
+                    );
+                }
+            }
+            Self::Warn => {
+                // A warning triangle with an exclamation stroke.
+                let half = 6.0;
+                let points = [
+                    egui::pos2(center.x, center.y - half),
+                    egui::pos2(center.x + half * 0.9, center.y + half * 0.7),
+                    egui::pos2(center.x - half * 0.9, center.y + half * 0.7),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    points.to_vec(),
+                    color,
+                    egui::Stroke::NONE,
+                ));
+                let bar = egui::Stroke::new(1.6, color.gamma_multiply(0.15));
+                painter.line_segment(
+                    [
+                        center + egui::vec2(0.0, -2.0),
+                        center + egui::vec2(0.0, 2.5),
+                    ],
+                    bar,
+                );
+                painter.circle_filled(
+                    center + egui::vec2(0.0, 4.5),
+                    0.9,
+                    color.gamma_multiply(0.15),
+                );
+            }
+            Self::Info => {
+                // A quiet i: a dot above a short bar.
+                painter.circle_filled(center + egui::vec2(0.0, -3.5), 1.3, color);
+                painter.line_segment(
+                    [
+                        center + egui::vec2(0.0, -1.0),
+                        center + egui::vec2(0.0, 4.5),
+                    ],
+                    stroke,
+                );
+            }
+            Self::Cross => {
+                let half = 4.5;
+                painter.line_segment(
+                    [
+                        center + egui::vec2(-half, -half),
+                        center + egui::vec2(half, half),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        center + egui::vec2(-half, half),
+                        center + egui::vec2(half, -half),
+                    ],
+                    stroke,
+                );
             }
             Self::Dots => {
                 let radius = 1.5;
@@ -309,6 +397,57 @@ pub fn disclosure(ui: &mut egui::Ui, open: bool, label: &str) -> (egui::Response
         || response.has_focus()
             && ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
     (response, toggled)
+}
+
+/// How loud a banner is: its colour and its pictogram follow.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Info,
+}
+
+/// A full-width alert banner: a tinted rounded frame, a painted
+/// pictogram, text that wraps, and a closing cross with a translated
+/// tooltip. Returns whether the user closed it.
+pub fn banner(ui: &mut egui::Ui, severity: Severity, text: String, dismiss: &str) -> bool {
+    let colors = palette(ui);
+    let (color, icon) = match severity {
+        Severity::Error => (colors.error, Icon::Cross),
+        Severity::Info => (colors.muted, Icon::Info),
+    };
+    let mut frame = egui::Frame::NONE;
+    frame.fill = color.gamma_multiply(0.12);
+    frame.inner_margin = egui::Margin::symmetric(10, 6);
+    frame.corner_radius = egui::CornerRadius::same(6);
+    let mut closed = false;
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            icon.paint(ui.painter(), rect.center(), color);
+            ui.label(
+                egui::RichText::new(text)
+                    .small()
+                    .color(ui.visuals().text_color()),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+                if response.clicked() {
+                    closed = true;
+                }
+                let hover = response.hovered();
+                let cross_color = if hover {
+                    ui.visuals().text_color()
+                } else {
+                    colors.muted
+                };
+                Icon::Cross.paint(ui.painter(), rect.center(), cross_color);
+                response.on_hover_text(dismiss);
+            });
+        });
+    });
+    closed
 }
 
 /// A short-lived confirmation shown at the bottom of the window,
