@@ -416,11 +416,24 @@ fn logo_snapshots() {
     write_png(&dir.join("logo.png"), [width, height], &canvas);
 }
 
+/// The assistant open on the page of the primary DNS step, in the
+/// automatic mode.
+fn tuto_step(app: &mut App) {
+    use crate::app::tuto::steps::{self, Mode};
+    app.open_tuto();
+    let wizard = app.tuto.as_mut().unwrap();
+    wizard.set_mode(Mode::Auto);
+    wizard.page = 2 + steps::steps_for(Mode::Auto)
+        .iter()
+        .position(|step| step.id == "dnsPrimary")
+        .unwrap();
+}
+
 #[test]
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn ui_snapshots() {
     type Stage = fn(&mut App, &Arc<FakeRunner>, &egui::Context);
-    let stages: [(&str, [usize; 2], Stage); 12] = [
+    let stages: [(&str, [usize; 2], Stage); 18] = [
         ("1-empty", [1000, 650], |_, _, _| {}),
         ("2-running", [1000, 650], |app, _, _| populate(app)),
         ("3-advanced-error", [1000, 650], |app, _, _| {
@@ -519,6 +532,27 @@ fn ui_snapshots() {
         ("8-english-empty", [1000, 650], |app, _, _| {
             app.language = Language::En;
             app.language_override = Some(Language::En);
+        }),
+        ("9a-tuto-connection", [1000, 650], |app, _, _| {
+            app.open_tuto()
+        }),
+        ("9b-tuto-mode", [1000, 650], |app, _, _| {
+            app.open_tuto();
+            app.tuto.as_mut().unwrap().page = 1;
+        }),
+        ("9c-tuto-step", [1000, 650], |app, _, _| tuto_step(app)),
+        ("9d-tuto-end", [1000, 650], |app, _, _| {
+            app.open_tuto();
+            let wizard = app.tuto.as_mut().unwrap();
+            wizard.page = wizard.pages() - 1;
+        }),
+        ("9e-tuto-step-english", [1000, 650], |app, _, _| {
+            app.language = Language::En;
+            app.language_override = Some(Language::En);
+            tuto_step(app);
+        }),
+        ("9f-tuto-step-narrow", [700, 650], |app, _, _| {
+            tuto_step(app)
         }),
     ];
     for (theme, theme_name) in [(ThemeChoice::Dark, "dark"), (ThemeChoice::Light, "light")] {

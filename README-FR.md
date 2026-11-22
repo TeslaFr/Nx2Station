@@ -19,6 +19,10 @@ L’interface parle douze langues : anglais, français, espagnol, allemand, ital
 
 Le thème suit le bureau par défaut (**Système**) ; **Clair** et **Sombre** sont proposés dans **Paramètres**, ainsi que la taille du texte (les raccourcis Ctrl +/- continuent de fonctionner et sont mémorisés). Les lecteurs d’écran sont pris en charge via accesskit.
 
+## Premier lancement
+
+L'assistant de configuration s'ouvre au premier démarrage de l'application. L'étape 1 demande quelle connexion relie ce PC à la console ; l'adresse de cette connexion est celle que la console utilisera comme DNS. L'assistant montre ensuite, pas à pas et avec les écrans reproduits, la configuration Wi-Fi de la console dans trois modes d'adresse : adresse IP automatique, IP fixe avec Internet et IP fixe sans Internet. Vous pouvez le passer à tout moment avec **Passer le tutoriel**. Pour le rouvrir, utilisez **Assistant de configuration** dans la liste d'équipements vide ou dans les **Paramètres**. Il est disponible en français et en anglais pour l'instant ; les autres langues le voient en anglais.
+
 ## Configurer l'application et la Nintendo Switch
 
 ### 1. Préparer le réseau
