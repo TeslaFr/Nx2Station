@@ -3,7 +3,7 @@
   "modes": {
    "auto": {
     "label": "Dirección IP automática",
-    "description": "Lo más sencillo: el router asigna la dirección IP. La consola mantiene el acceso a internet."
+    "description": "Lo más sencillo: el router asigna la IP y la consola conserva internet."
    },
    "static": {
     "label": "IP fija con internet",
@@ -11,7 +11,7 @@
    },
    "offline": {
     "label": "IP fija sin internet",
-    "description": "Una puerta de enlace falsa corta el acceso a internet. Solo se puede acceder a la red local."
+    "description": "Una puerta de enlace falsa corta internet. Solo queda la red local."
    }
   },
   "summaryTitle": "Ajustes que debes aplicar",
@@ -21,9 +21,9 @@
  "summary": {
   "ipv6": "{c:ipv6Connection}: desactivada",
   "ipAuto": "{c:ipv4Settings}: {c:automatic}",
-  "ipStatic": "{c:ipv4Settings}: {c:manual} — dirección {v:staticIp}, máscara {v:subnetMask}",
+  "ipStatic": "{c:ipv4Settings}: {c:manual} — {v:staticIp}, máscara {v:subnetMask}",
   "gateway": "{c:gatewayV4}: {v:gateway} (la dirección de tu router)",
-  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (dirección falsa, sin acceso a internet)",
+  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (falsa, sin internet)",
   "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
   "autoConnect": "{c:autoConnect}: desactivado"
  },

@@ -1,5 +1,5 @@
 //! The assistant's texts: one JSON file per language, English behind
-//! each of them and behind every language that has no file here.
+//! each of them and behind every interface language that has no file.
 
 use super::steps::{Link, Mode, Values};
 use crate::i18n::Language;
@@ -34,11 +34,20 @@ pub struct Texts {
 }
 
 impl Texts {
-    /// French has its own file; every other language reads English.
+    /// The file of an interface language; the languages without one read
+    /// English. Six files have no interface language yet (en-GB, nl, ru,
+    /// ja, ko, zh-Hant): they ship and the tests check them, but nothing
+    /// shows them.
     pub fn of(language: Language) -> &'static Texts {
         Self::file(match language {
+            Language::En => "en",
             Language::Fr => "fr",
-            _ => "en",
+            Language::Es => "es",
+            Language::De => "de",
+            Language::It => "it",
+            Language::Pt => "pt",
+            Language::Zh => "zh-Hans",
+            Language::Id | Language::Hi | Language::Bn | Language::Ar | Language::Ur => "en",
         })
     }
 
@@ -367,15 +376,33 @@ mod tests {
     }
 
     #[test]
-    fn french_and_english_load_and_other_languages_read_english() {
+    fn each_interface_language_reads_its_own_file_or_english() {
         assert_eq!(
             Texts::of(Language::Fr).get("steps.dnsPrimary.title"),
             Some("Saisir le DNS primaire")
         );
         assert_eq!(
-            Texts::of(Language::De).get("wizard.next"),
-            Texts::of(Language::En).get("wizard.next")
+            Texts::of(Language::Es).get("wizard.next"),
+            Some("Siguiente")
         );
+        assert_eq!(Texts::of(Language::Id).get("wizard.next"), Some("Next"));
+        // Chinese reads the simplified file, whose Proxy section differs.
+        assert_eq!(Texts::of(Language::Zh).console("proxy"), "代理服务器");
+        for language in Language::ALL {
+            let file = match language {
+                Language::Fr => "fr",
+                Language::Es => "es",
+                Language::De => "de",
+                Language::It => "it",
+                Language::Pt => "pt",
+                Language::Zh => "zh-Hans",
+                _ => "en",
+            };
+            assert!(
+                std::ptr::eq(Texts::of(language), Texts::file(file)),
+                "{language:?} reads {file}"
+            );
+        }
         assert_eq!(Texts::of(Language::Fr).get("steps.nope.title"), None);
         assert_eq!(Texts::of(Language::Fr).console("nope"), "nope");
         assert_eq!(Texts::file("nope").get("wizard.next"), Some("Next"));

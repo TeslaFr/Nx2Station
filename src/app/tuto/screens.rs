@@ -1069,6 +1069,16 @@ mod tests {
 
     /// Every text the screen paints in `mode` and on `link`.
     fn painted_on(screen: &Screen, mode: Mode, link: Link) -> Vec<String> {
+        painted_in_language(screen, Language::Fr, mode, link)
+    }
+
+    /// Every text the screen paints in `language`, `mode` and on `link`.
+    fn painted_in_language(
+        screen: &Screen,
+        language: Language,
+        mode: Mode,
+        link: Link,
+    ) -> Vec<String> {
         fn visit(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
             match shape {
                 egui::epaint::Shape::Text(t) => out.push(t.galley.job.text.clone()),
@@ -1076,7 +1086,7 @@ mod tests {
                 _ => {}
             }
         }
-        let (_, output) = run_in(screen, 1280.0, Language::Fr, mode, link);
+        let (_, output) = run_in(screen, 1280.0, language, mode, link);
         let mut out = Vec::new();
         for clipped in &output.shapes {
             visit(&clipped.shape, &mut out);
@@ -1148,6 +1158,28 @@ mod tests {
     }
 
     #[test]
+    fn the_security_choices_are_written_as_the_console_writes_them() {
+        let popup = form_with_popup(Popup::Security);
+        let chinese = painted_in_language(&popup, Language::Zh, Mode::Auto, Link::Wifi);
+        for label in ["WPA Personal", "WPA2 Personal", "WPA3 Personal"] {
+            assert!(chinese.contains(&label.to_owned()), "{label}");
+        }
+        assert!(!chinese.iter().any(|text| text.contains("-Personal")));
+        let german = painted_in_language(&popup, Language::De, Mode::Auto, Link::Wifi);
+        assert!(german.contains(&"WPA2-Personal".to_owned()));
+        // The filled-in row too.
+        let form = Screen::Form {
+            lvl: 5,
+            top: None,
+            focus: None,
+            popup: None,
+            dialog_saved: false,
+        };
+        let row = painted_in_language(&form, Language::Zh, Mode::Auto, Link::Wifi);
+        assert!(row.contains(&"WPA2 Personal".to_owned()));
+    }
+
+    #[test]
     fn the_keyboard_shows_the_locale_rows_and_the_field() {
         let name = painted(&Screen::Keyboard {
             field: Field::ConnectionName,
@@ -1171,6 +1203,18 @@ mod tests {
                             run_in(&step.screen, width, language, mode, link);
                         }
                     }
+                }
+            }
+            // The other files, in the mode that shows the most labels.
+            for language in [
+                Language::Es,
+                Language::De,
+                Language::It,
+                Language::Pt,
+                Language::Zh,
+            ] {
+                for link in Link::ALL {
+                    run_in(&step.screen, 620.0, language, Mode::Offline, link);
                 }
             }
         }

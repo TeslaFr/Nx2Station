@@ -3,7 +3,7 @@
   "modes": {
    "auto": {
     "label": "Indirizzo IP automatico",
-    "description": "La soluzione più semplice: il router assegna l'indirizzo IP. La console mantiene l'accesso a Internet."
+    "description": "La soluzione più semplice: il router assegna l'IP e la console resta online."
    },
    "static": {
     "label": "IP fisso con Internet",
@@ -11,7 +11,7 @@
    },
    "offline": {
     "label": "IP fisso senza Internet",
-    "description": "Un gateway fittizio blocca l'accesso a Internet. Resta raggiungibile solo la rete locale."
+    "description": "Un gateway fittizio blocca Internet. Resta raggiungibile solo la rete locale."
    }
   },
   "summaryTitle": "Impostazioni da applicare",

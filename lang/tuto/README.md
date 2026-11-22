@@ -6,6 +6,12 @@ written exactly as the console shows them when it is set to that language.
 The assistant paints those labels on its reproduced screens and names them
 in the steps, so they must match the console word for word.
 
+The assistant shows the file of the interface language: `en`, `fr`,
+`es`, `de`, `it`, `pt`, and `zh-Hans` for Chinese; the other interface
+languages read `en.json`. The interface has no language yet for `en-GB`,
+`nl`, `ru`, `ja`, `ko` and `zh-Hant`: those files ship and are tested, but
+nothing shows them.
+
 `fr.json` is the reference: every file has all of its keys and no other,
 and the tests check it. The texts use a small markup:
 

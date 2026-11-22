@@ -444,7 +444,7 @@ fn tuto_step_on(app: &mut App, link: crate::app::tuto::steps::Link, id: &str) {
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn ui_snapshots() {
     type Stage = fn(&mut App, &Arc<FakeRunner>, &egui::Context);
-    let stages: [(&str, [usize; 2], Stage); 20] = [
+    let stages: [(&str, [usize; 2], Stage); 23] = [
         ("1-empty", [1000, 650], |_, _, _| {}),
         ("2-running", [1000, 650], |app, _, _| populate(app)),
         ("3-advanced-error", [1000, 650], |app, _, _| {
@@ -570,6 +570,21 @@ fn ui_snapshots() {
         }),
         ("9h-tuto-step-wired", [1000, 650], |app, _, _| {
             tuto_step_on(app, crate::app::tuto::steps::Link::Wired, "wired")
+        }),
+        ("9i-tuto-step-german", [1000, 650], |app, _, _| {
+            app.language = Language::De;
+            app.language_override = Some(Language::De);
+            tuto_step_on(app, crate::app::tuto::steps::Link::Wifi, "dnsMode")
+        }),
+        ("9j-tuto-step-spanish", [1000, 650], |app, _, _| {
+            app.language = Language::Es;
+            app.language_override = Some(Language::Es);
+            tuto_step_on(app, crate::app::tuto::steps::Link::Wifi, "dnsMode")
+        }),
+        ("9k-tuto-step-chinese", [1000, 650], |app, _, _| {
+            app.language = Language::Zh;
+            app.language_override = Some(Language::Zh);
+            tuto_step_on(app, crate::app::tuto::steps::Link::Wifi, "dnsMode")
         }),
     ];
     for (theme, theme_name) in [(ThemeChoice::Dark, "dark"), (ThemeChoice::Light, "light")] {
@@ -719,8 +734,9 @@ fn tuto_wizard() {
 /// The mode page in the app, its header included: in the smallest usual
 /// window of 960 × 620 on Wi-Fi with an automatic address, and at its
 /// tallest, on the cable with its warning and without Internet, in both
-/// themes and in English; and in the minimum window of 720 × 480, where it
-/// scrolls and must say so.
+/// themes and in every other language that has its own tutorial file;
+/// and in the minimum window of 720 × 480, where it scrolls and must say
+/// so.
 #[test]
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn tuto_mode_page() {
@@ -764,6 +780,46 @@ fn tuto_mode_page() {
             Link::Wired,
             Mode::Offline,
             Language::En,
+            ThemeChoice::Dark,
+            small,
+        ),
+        (
+            "wired-offline-de-dark",
+            Link::Wired,
+            Mode::Offline,
+            Language::De,
+            ThemeChoice::Dark,
+            small,
+        ),
+        (
+            "wired-offline-es-dark",
+            Link::Wired,
+            Mode::Offline,
+            Language::Es,
+            ThemeChoice::Dark,
+            small,
+        ),
+        (
+            "wired-offline-it-dark",
+            Link::Wired,
+            Mode::Offline,
+            Language::It,
+            ThemeChoice::Dark,
+            small,
+        ),
+        (
+            "wired-offline-pt-dark",
+            Link::Wired,
+            Mode::Offline,
+            Language::Pt,
+            ThemeChoice::Dark,
+            small,
+        ),
+        (
+            "wired-offline-zh-dark",
+            Link::Wired,
+            Mode::Offline,
+            Language::Zh,
             ThemeChoice::Dark,
             small,
         ),

@@ -3,7 +3,7 @@
   "modes": {
    "auto": {
     "label": "Automatische IP-Adresse",
-    "description": "Am einfachsten: Dein Router vergibt die IP-Adresse. Die Konsole behält den Internetzugang."
+    "description": "Am einfachsten: Der Router vergibt die IP-Adresse. Internet bleibt nutzbar."
    },
    "static": {
     "label": "Feste IP mit Internet",
@@ -11,7 +11,7 @@
    },
    "offline": {
     "label": "Feste IP ohne Internet",
-    "description": "Ein Schein-Gateway sperrt den Internetzugang. Nur das lokale Netzwerk bleibt erreichbar."
+    "description": "Ein Schein-Gateway sperrt das Internet. Nur das lokale Netz bleibt erreichbar."
    }
   },
   "summaryTitle": "Vorzunehmende Einstellungen",
@@ -211,9 +211,9 @@
   "restartNotice": "Die Dienste laufen mit {ip}. Wenn du die Adresse änderst, werden sie am Ende neu gestartet.",
   "linkTitle": "Wie wird die Konsole mit dem Netzwerk verbunden?",
   "linkWifi": "WLAN",
-  "linkWifiText": "Die Konsole verbindet sich mit dem WLAN deines Routers.",
+  "linkWifiText": "Über das WLAN deines Routers.",
   "linkWired": "Kabel (Ethernet)",
-  "linkWiredText": "Die Konsole wird über ein Netzwerkkabel verbunden (Dock oder Adapter).",
+  "linkWiredText": "Über ein Netzwerkkabel (Dock oder Adapter).",
   "linkWiredWarning": "Nimm diese Einstellungen vor, bevor du das Netzwerkkabel einsteckst: Sobald das Kabel eingesteckt ist, kann sich die Konsole mit ihren Standardeinstellungen von selbst verbinden.",
   "modeTitle": "Wie möchtest du die IP-Adresse der Konsole einstellen?",
   "examplesNote": "Die festen Adressen sind Beispiele: Passe sie an dein Netzwerk an.",

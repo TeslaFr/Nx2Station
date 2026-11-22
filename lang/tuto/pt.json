@@ -3,7 +3,7 @@
   "modes": {
    "auto": {
     "label": "Endereço IP automático",
-    "description": "A opção mais simples: o router atribui o endereço IP. A consola mantém o acesso à Internet."
+    "description": "A opção mais simples: o router atribui o IP e a consola mantém a Internet."
    },
    "static": {
     "label": "IP fixo com Internet",
@@ -11,7 +11,7 @@
    },
    "offline": {
     "label": "IP fixo sem Internet",
-    "description": "Um gateway fictício corta o acesso à Internet. Só a rede local continua acessível."
+    "description": "Um gateway fictício corta a Internet. Só a rede local continua acessível."
    }
   },
   "summaryTitle": "Definições a aplicar",
@@ -23,7 +23,7 @@
   "ipAuto": "{c:ipv4Settings}: {c:automatic}",
   "ipStatic": "{c:ipv4Settings}: {c:manual} — endereço {v:staticIp}, máscara {v:subnetMask}",
   "gateway": "{c:gatewayV4}: {v:gateway} (o endereço do teu router)",
-  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (endereço fictício, sem acesso à Internet)",
+  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (endereço fictício, sem Internet)",
   "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
   "autoConnect": "{c:autoConnect}: desativada"
  },

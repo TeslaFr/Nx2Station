@@ -21,7 +21,7 @@ The theme follows the desktop by default (**System**); **Light** and **Dark** ar
 
 ## First launch
 
-The setup assistant opens the first time the application starts. Step 1 asks which connection links this PC to the console; the address of that connection is the one the console will use as its DNS. The assistant then shows the console's network setup step by step, with the screens reproduced, for a console connected by Wi-Fi or by cable (Ethernet; the settings are made before the cable is plugged in), in three address modes: automatic IP address, fixed IP with Internet, and fixed IP without Internet. You can skip it at any time with **Skip the tutorial**. To open it again, use **Setup assistant** in the empty devices list or in **Settings**. It is available in French and English for now; the other languages see it in English.
+The setup assistant opens the first time the application starts. Step 1 asks which connection links this PC to the console; the address of that connection is the one the console will use as its DNS. The assistant then shows the console's network setup step by step, with the screens reproduced, for a console connected by Wi-Fi or by cable (Ethernet; the settings are made before the cable is plugged in), in three address modes: automatic IP address, fixed IP with Internet, and fixed IP without Internet. You can skip it at any time with **Skip the tutorial**. To open it again, use **Setup assistant** in the empty devices list or in **Settings**. It is available in French, English, Spanish, German, Italian, Portuguese and Chinese; the other interface languages see it in English.
 
 ## Configure the application and Nintendo Switch
 

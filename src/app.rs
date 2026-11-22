@@ -6299,13 +6299,18 @@ mod tests {
     }
     /// The mode page at its tallest (the cable with its warning, the
     /// mode without Internet) in a 960 × 620 window, header included,
-    /// does not scroll, in French and in English; in the minimum window
-    /// of 720 × 480 it does, so the check cannot pass for nothing.
+    /// does not scroll, in French, English, German, Spanish, Italian and
+    /// Portuguese; in the minimum window of 720 × 480 it does, so the
+    /// check cannot pass for nothing.
     #[test]
     fn the_mode_page_fits_a_small_window_at_its_tallest() {
         for (language, size, scrolls) in [
             (Language::Fr, [960.0, 620.0], false),
             (Language::En, [960.0, 620.0], false),
+            (Language::De, [960.0, 620.0], false),
+            (Language::Es, [960.0, 620.0], false),
+            (Language::It, [960.0, 620.0], false),
+            (Language::Pt, [960.0, 620.0], false),
             (Language::Fr, [720.0, 480.0], true),
         ] {
             let (mut app, _) = app();

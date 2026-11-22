@@ -213,7 +213,7 @@
   "linkWifi": "Wi-Fi",
   "linkWifiText": "主机连接到路由器的Wi-Fi。",
   "linkWired": "有线（以太网）",
-  "linkWiredText": "主机将通过网线连接（使用底座或转接器）。",
+  "linkWiredText": "主机将通过网线连接（底座或转接器）。",
   "linkWiredWarning": "请在插上网线之前完成这些设置：网线一旦插上，主机可能会使用默认设置自动连接。",
   "modeTitle": "要如何设置主机的IP地址？",
   "examplesNote": "固定地址仅为示例：请根据您的网络进行调整。",
