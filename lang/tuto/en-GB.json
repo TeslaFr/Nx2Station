@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "Automatic IP address",
+    "description": "The simplest option: your router assigns the IP address. The console keeps Internet access."
+   },
+   "static": {
+    "label": "Static IP with Internet",
+    "description": "You choose the console's IP address. The gateway is your router."
+   },
+   "offline": {
+    "label": "Static IP without Internet",
+    "description": "A dummy gateway cuts off Internet access. Only the local network remains reachable."
+   }
+  },
+  "summaryTitle": "Settings to apply",
+  "tipLabel": "Tip:",
+  "warningLabel": "Important:"
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}: off",
+  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
+  "ipStatic": "{c:ipv4Settings}: {c:manual} — address {v:staticIp}, mask {v:subnetMask}",
+  "gateway": "{c:gatewayV4}: {v:gateway} (your router's address)",
+  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (dummy address, no Internet access)",
+  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
+  "autoConnect": "{c:autoConnect}: off"
+ },
+ "steps": {
+  "home": {
+   "title": "Open System Settings",
+   "text": "From the HOME Menu, select the gear icon {c:systemSettings} in the bar at the bottom, then press {btn:A}."
+  },
+  "internet": {
+   "title": "Go to Internet Settings",
+   "text": "In the menu on the left, scroll down to {c:menuInternet}, then select {c:internetSettings}."
+  },
+  "wired": {
+   "title": "Open the wired connection settings",
+   "text": "The console searches for nearby networks. In the list, select {c:wiredConnection}, then {c:wiredEdit} in the menu that opens.",
+   "tip": "With a cable there is no connection name and no Wi-Fi network to choose: you change the console's one wired connection.",
+   "warning": "Make these settings before plugging in the network cable: once it is plugged in, the console may connect by itself with its default settings."
+  },
+  "manual": {
+   "title": "Choose Manual Setup",
+   "text": "The console searches for nearby networks. When the list appears, scroll to the bottom and select {c:manualSetup}.",
+   "tip": "Don't select your network directly in the list: Manual Setup lets you set everything in one go."
+  },
+  "name": {
+   "title": "Name the connection",
+   "text": "Select {c:connectionName}, then type a name of your choice, for example {v:connectionName}. Confirm with {c:kbOk} (or the {btn:+} button).",
+   "tip": "This name is only used to recognise the connection in the list (15 characters max)."
+  },
+  "ssid": {
+   "title": "Enter the network name (SSID)",
+   "text": "Select {c:ssid} and type the exact name of your router's Wi-Fi network, then confirm.",
+   "tip": "Upper case, lower case and hyphens all matter. The network name is usually printed on your router's label."
+  },
+  "security": {
+   "title": "Choose the security type",
+   "text": "Select {c:security} and choose the same security type as your router. The most common one is **WPA2-Personal**.",
+   "tip": "You can find this setting in your router's admin page, in the Wi-Fi section. If you're not sure, try WPA2-Personal first, then WPA3-Personal if the connection fails."
+  },
+  "password": {
+   "title": "Enter the Wi-Fi password",
+   "text": "Select {c:password}, type your router's Wi-Fi key, then confirm with {c:kbOk}.",
+   "warning": "The key must be at least 8 characters long. If the console says the password may be incorrect, check the key and the security type you chose."
+  },
+  "ipv6": {
+   "title": "Turn off IPv6",
+   "text": "Scroll down to the {c:ipAddress} section and turn off {c:ipv6Connection}: the toggle should turn grey.",
+   "text_wired": "The form opens straight on the {c:ipAddress} section: turn off {c:ipv6Connection}, the toggle should turn grey."
+  },
+  "ipv4Mode": {
+   "title": "Set the IPv4 address to manual",
+   "text": "Just below, select {c:ipv4Settings} and choose {c:manual}. Three new lines appear: {c:ipAddressV4}, {c:subnetMask} and {c:gatewayV4}.",
+   "tip": "{c:dnsSettings} then switches to {c:manual} automatically. That's normal."
+  },
+  "ipAddress": {
+   "title": "Enter the console's IP address",
+   "text": "Select {c:ipAddressV4}. Delete the zeros already there with the ⌫ key (or {btn:B}), type {v:staticIp}, then confirm with {c:kbOk}.",
+   "tip": "Choose a free address on your router's network: the first three numbers must match your router's (e.g. {v:gateway}), and the last one must not be used by any other device."
+  },
+  "subnetMask": {
+   "title": "Enter the subnet mask",
+   "text": "Select {c:subnetMask} and enter {v:subnetMask} the same way.",
+   "tip": "This is the value used by the vast majority of routers."
+  },
+  "gateway": {
+   "title": "Enter the gateway",
+   "text": "Select {c:gatewayV4} and enter your router's IP address, for example {v:gateway}.",
+   "tip": "Your router's address is often 192.168.1.1, 192.168.0.1 or 192.168.1.254. It's shown on the router's label or in its manual."
+  },
+  "gatewayOffline": {
+   "title": "Enter a dummy gateway",
+   "text": "Select {c:gatewayV4} and enter an address that doesn't match any device on your network, for example {v:fakeGateway}. Without a valid gateway, the console no longer has Internet access.",
+   "warning": "Don't use your router's address or another device's address. The console will only be able to reach devices on your local network, so the DNS server must be on that network."
+  },
+  "dnsMode": {
+   "title": "Set DNS to manual",
+   "text": "In the {c:dns} section, select {c:dnsSettings} and choose {c:manual}."
+  },
+  "dnsPrimary": {
+   "title": "Enter the primary DNS",
+   "text": "Select {c:dnsPrimaryV4}. Delete the zeros already there with the ⌫ key (or {btn:B}), type {v:dnsPrimary}, then confirm with {c:kbOk}.",
+   "tip": "Once confirmed, the address is shown with leading zeros, for example {v:dnsPrimaryPadded}. That's normal."
+  },
+  "autoConnect": {
+   "title": "Turn off automatic connection",
+   "text": "Scroll to the very bottom of the list and turn off {c:autoConnect}. Leave {c:proxySettings} and {c:mtu} unchanged."
+  },
+  "save": {
+   "title": "Save",
+   "text": "Select {c:save} on the right of the screen. When the {c:saved} message appears, press {btn:A}."
+  },
+  "done": {
+   "title": "All done!",
+   "text": "The {v:connectionName} connection now appears in the network list. Since automatic connection is off, select it in this list whenever you want to connect to it.",
+   "tip_offline": "The console will probably report that it can't access the Internet. That's exactly what the dummy gateway is for."
+  },
+  "doneWired": {
+   "title": "All done!",
+   "text": "The wired connection settings are saved. You can now plug in the network cable. Since automatic connection is off, select {c:wiredConnection} then {c:wiredConnect} whenever you want to connect.",
+   "tip_offline": "The console will probably report that it can't access the Internet. That's exactly what the dummy gateway is for."
+  }
+ },
+ "console": {
+  "ok": "OK",
+  "back": "Back",
+  "quit": "Cancel",
+  "enter": "Enter",
+  "newSearch": "Search Again",
+  "caps": "Caps",
+  "space": "Space",
+  "enterKey": "Return",
+  "kbOk": "OK",
+  "show": "Show",
+  "systemSettings": "System Settings",
+  "menuSupport": "Support",
+  "menuAirplane": "Flight Mode",
+  "menuBrightness": "Screen Brightness",
+  "menuBluetoothAudio": "Bluetooth® Audio",
+  "menuInternet": "Internet",
+  "menuParental": "Parental Controls",
+  "menuAccessibility": "Accessibility",
+  "internetSettings": "Internet Settings",
+  "connection": "Connection status",
+  "noConnection": "Not connected",
+  "macAddress": "Console MAC address",
+  "registeredNetworks": "Registered Networks",
+  "wiredConnection": "Wired Connection",
+  "wiredConnect": "Connect via Wired Connection",
+  "wiredEdit": "Change Settings",
+  "wiredReset": "Restore Defaults",
+  "manualSetup": "Manual Setup",
+  "connectionName": "Connection Name",
+  "accessPoint": "Network Device",
+  "ssid": "SSID",
+  "security": "Security",
+  "securityNone": "None",
+  "securityWpa": "WPA-Personal",
+  "securityWpa2": "WPA2-Personal",
+  "securityWpa3": "WPA3-Personal",
+  "password": "Enter Password",
+  "hiddenNetworks": "Connect to a Hidden Network",
+  "ipAddress": "IP Address",
+  "ipv6Connection": "IPv6 Connection",
+  "ipv4Settings": "IPv4 Address Settings",
+  "automatic": "Automatic",
+  "manual": "Manual",
+  "ipAddressV4": "IP Address (IPv4)",
+  "subnetMask": "Subnet Mask",
+  "gatewayV4": "Gateway (IPv4)",
+  "dns": "DNS",
+  "dnsSettings": "DNS Settings",
+  "dnsPrimaryV4": "Primary DNS (IPv4)",
+  "dnsSecondaryV4": "Secondary DNS (IPv4)",
+  "dnsPrimaryV6": "Primary DNS (IPv6)",
+  "dnsSecondaryV6": "Secondary DNS (IPv6)",
+  "proxy": "Proxy",
+  "proxySettings": "Proxy Settings",
+  "mtu": "MTU",
+  "autoConnect": "Connect Automatically",
+  "save": "Save",
+  "saved": "Settings saved.",
+  "promptDnsPrimary": "Enter the primary DNS (IPv4).",
+  "promptDnsSecondary": "Enter the secondary DNS (IPv4).",
+  "promptIpAddress": "Enter the IP address (IPv4).",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertyuiop+",
+   "asdfghjkl_:",
+   "zxcvbnm,.-/"
+  ]
+ },
+ "wizard": {
+  "title": "Set up the console",
+  "counter": "Step {n} of {total}",
+  "previous": "Previous",
+  "next": "Next",
+  "skip": "Skip the tutorial",
+  "finish": "Finish",
+  "open": "Setup assistant",
+  "connectionTitle": "Which connection links this PC to your console?",
+  "connectionText": "The console will need to use this address as its DNS.",
+  "recommended": "recommended",
+  "otherAddress": "Other address",
+  "noInterface": "No network connection detected: enter this PC's IPv4 address.",
+  "invalidAddress": "Enter an IPv4 address of this PC, for example 192.168.1.27.",
+  "restartNotice": "The services are running on {ip}. Changing the address will restart them at the end.",
+  "linkTitle": "How will the console be connected to the network?",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "The console connects to your router's Wi-Fi.",
+  "linkWired": "Cable (Ethernet)",
+  "linkWiredText": "The console will be connected with a network cable (dock or adapter).",
+  "linkWiredWarning": "Make these settings before plugging in the network cable: once it is plugged in, the console may connect by itself with its default settings.",
+  "modeTitle": "How do you want to set up the console's IP address?",
+  "examplesNote": "The static addresses are examples: adapt them to your network.",
+  "endTitle": "The console is set up.",
+  "endText": "Start the services, then run the connection test on the console: it will appear in the list.",
+  "endTextRunning": "Run the connection test on the console: it will appear in the list.",
+  "start": "Start DNS + HTTP",
+  "screenCaption": "Console screen (recreation)"
+ }
+}

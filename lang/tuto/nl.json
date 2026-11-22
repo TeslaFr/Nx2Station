@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "Automatisch IP-adres",
+    "description": "Het eenvoudigst: je router wijst het IP-adres toe. De console houdt internettoegang."
+   },
+   "static": {
+    "label": "Vast IP met internet",
+    "description": "Je kiest zelf het IP-adres van de console. De gateway is je router."
+   },
+   "offline": {
+    "label": "Vast IP zonder internet",
+    "description": "Een nep-gateway blokkeert de internettoegang. Alleen het lokale netwerk blijft bereikbaar."
+   }
+  },
+  "summaryTitle": "Toe te passen instellingen",
+  "tipLabel": "Tip:",
+  "warningLabel": "Belangrijk:"
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}: uit",
+  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
+  "ipStatic": "{c:ipv4Settings}: {c:manual} — adres {v:staticIp}, masker {v:subnetMask}",
+  "gateway": "{c:gatewayV4}: {v:gateway} (het adres van je router)",
+  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (nepadres, geen internettoegang)",
+  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
+  "autoConnect": "{c:autoConnect}: uit"
+ },
+ "steps": {
+  "home": {
+   "title": "Open de systeeminstellingen",
+   "text": "Selecteer in het HOME-menu het tandwielpictogram {c:systemSettings} in de balk onderaan en druk op {btn:A}."
+  },
+  "internet": {
+   "title": "Ga naar de internetinstellingen",
+   "text": "Scrol in het menu links naar {c:menuInternet} en selecteer {c:internetSettings}."
+  },
+  "wired": {
+   "title": "Open de instellingen van de kabelverbinding",
+   "text": "De console zoekt naar netwerken in de buurt. Selecteer in de lijst {c:wiredConnection} en daarna {c:wiredEdit} in het menu dat verschijnt.",
+   "tip": "Met een kabel kies je geen verbindingsnaam en geen wifinetwerk: je wijzigt de enige kabelverbinding van de console.",
+   "warning": "Pas deze instellingen aan voordat je de netwerkkabel aansluit: zodra de kabel is aangesloten, kan de console zelf verbinding maken met de standaardinstellingen."
+  },
+  "manual": {
+   "title": "Kies handmatig instellen",
+   "text": "De console zoekt naar netwerken in de buurt. Scrol, zodra de lijst verschijnt, helemaal naar beneden en selecteer {c:manualSetup}.",
+   "tip": "Selecteer je netwerk niet rechtstreeks in de lijst: via handmatig instellen regel je alles in één keer."
+  },
+  "name": {
+   "title": "Geef de verbinding een naam",
+   "text": "Selecteer {c:connectionName} en voer een naam naar keuze in, bijvoorbeeld {v:connectionName}. Bevestig met {c:kbOk} (of de {btn:+}-knop).",
+   "tip": "Deze naam dient alleen om de verbinding in de lijst te herkennen (maximaal 15 tekens)."
+  },
+  "ssid": {
+   "title": "Voer de netwerknaam (SSID) in",
+   "text": "Selecteer {c:ssid}, voer de exacte naam van het wifinetwerk van je router in en bevestig.",
+   "tip": "Let op hoofdletters, kleine letters en streepjes. De netwerknaam staat meestal op het label van de router."
+  },
+  "security": {
+   "title": "Kies het beveiligingstype",
+   "text": "Selecteer {c:security} en kies hetzelfde beveiligingstype als je router. Het meest gebruikelijke is **WPA2-Personal**.",
+   "tip": "Je vindt deze instelling in de beheeromgeving van je router, onder wifi. Twijfel je? Probeer eerst WPA2-Personal en daarna WPA3-Personal als de verbinding mislukt."
+  },
+  "password": {
+   "title": "Voer het wifiwachtwoord in",
+   "text": "Selecteer {c:password}, voer de wifisleutel van je router in en bevestig met {c:kbOk}.",
+   "warning": "De sleutel moet minstens 8 tekens lang zijn. Meldt de console dat het wachtwoord mogelijk onjuist is, controleer dan de sleutel en het gekozen beveiligingstype."
+  },
+  "ipv6": {
+   "title": "Schakel IPv6 uit",
+   "text": "Scrol naar het gedeelte {c:ipAddress} en schakel {c:ipv6Connection} uit: de schakelaar moet grijs worden.",
+   "text_wired": "Het formulier opent direct bij het gedeelte {c:ipAddress}: schakel {c:ipv6Connection} uit, de schakelaar moet grijs worden."
+  },
+  "ipv4Mode": {
+   "title": "Zet het IPv4-adres op handmatig",
+   "text": "Selecteer direct daaronder {c:ipv4Settings} en kies {c:manual}. Er verschijnen drie nieuwe regels: {c:ipAddressV4}, {c:subnetMask} en {c:gatewayV4}.",
+   "tip": "{c:dnsSettings} springt daarbij automatisch op {c:manual}. Dat is normaal."
+  },
+  "ipAddress": {
+   "title": "Voer het IP-adres van de console in",
+   "text": "Selecteer {c:ipAddressV4}. Wis de aanwezige nullen met de toets ⌫ (of {btn:B}), voer {v:staticIp} in en bevestig met {c:kbOk}.",
+   "tip": "Kies een vrij adres op het netwerk van je router: de eerste drie getallen moeten gelijk zijn aan die van de router (bijv. {v:gateway}) en het laatste mag door geen enkel ander apparaat worden gebruikt."
+  },
+  "subnetMask": {
+   "title": "Voer het subnetmasker in",
+   "text": "Selecteer {c:subnetMask} en voer op dezelfde manier {v:subnetMask} in.",
+   "tip": "Dit is de waarde die de overgrote meerderheid van de routers gebruikt."
+  },
+  "gateway": {
+   "title": "Voer de gateway in",
+   "text": "Selecteer {c:gatewayV4} en voer het IP-adres van je router in, bijvoorbeeld {v:gateway}.",
+   "tip": "Het adres van de router is vaak 192.168.1.1, 192.168.178.1 of 192.168.2.254. Het staat op het label of in de handleiding van de router."
+  },
+  "gatewayOffline": {
+   "title": "Voer een nep-gateway in",
+   "text": "Selecteer {c:gatewayV4} en voer een adres in dat bij geen enkel apparaat in je netwerk hoort, bijvoorbeeld {v:fakeGateway}. Zonder geldige gateway heeft de console geen internettoegang meer.",
+   "warning": "Gebruik niet het adres van je router of van een ander apparaat. De console kan dan alleen apparaten in je lokale netwerk bereiken, dus de DNS-server moet zich in dat netwerk bevinden."
+  },
+  "dnsMode": {
+   "title": "Zet DNS op handmatig",
+   "text": "Selecteer in het gedeelte {c:dns} de optie {c:dnsSettings} en kies {c:manual}."
+  },
+  "dnsPrimary": {
+   "title": "Voer de primaire DNS in",
+   "text": "Selecteer {c:dnsPrimaryV4}. Wis de aanwezige nullen met de toets ⌫ (of {btn:B}), voer {v:dnsPrimary} in en bevestig met {c:kbOk}.",
+   "tip": "Na het bevestigen wordt het adres met voorloopnullen weergegeven, bijvoorbeeld {v:dnsPrimaryPadded}. Dat is normaal."
+  },
+  "autoConnect": {
+   "title": "Schakel automatisch verbinden uit",
+   "text": "Scrol helemaal naar beneden en schakel {c:autoConnect} uit. Laat {c:proxySettings} en {c:mtu} ongewijzigd."
+  },
+  "save": {
+   "title": "Opslaan",
+   "text": "Selecteer {c:save} rechts op het scherm. Druk op {btn:A} zodra het bericht {c:saved} verschijnt."
+  },
+  "done": {
+   "title": "Klaar!",
+   "text": "De verbinding {v:connectionName} staat nu in de lijst met netwerken. Omdat automatisch verbinden is uitgeschakeld, selecteer je haar in deze lijst wanneer je verbinding wilt maken.",
+   "tip_offline": "De console meldt waarschijnlijk dat er geen internettoegang is. Dat is precies de bedoeling van de nep-gateway."
+  },
+  "doneWired": {
+   "title": "Klaar!",
+   "text": "De instellingen van de kabelverbinding zijn opgeslagen. Je kunt de netwerkkabel nu aansluiten. Omdat automatisch verbinden is uitgeschakeld, selecteer je {c:wiredConnection} en daarna {c:wiredConnect} wanneer je verbinding wilt maken.",
+   "tip_offline": "De console meldt waarschijnlijk dat er geen internettoegang is. Dat is precies de bedoeling van de nep-gateway."
+  }
+ },
+ "console": {
+  "ok": "Oké",
+  "back": "Terug",
+  "quit": "Annuleren",
+  "enter": "Invoeren",
+  "newSearch": "Opnieuw zoeken",
+  "caps": "Hoofdletters",
+  "space": "Spatie",
+  "enterKey": "Enter",
+  "kbOk": "Oké",
+  "show": "Tonen",
+  "systemSettings": "Systeeminstellingen",
+  "menuSupport": "Ondersteuning",
+  "menuAirplane": "Vliegtuigstand",
+  "menuBrightness": "Helderheid",
+  "menuBluetoothAudio": "Bluetooth®-audio",
+  "menuInternet": "Internet",
+  "menuParental": "Ouderlijk toezicht",
+  "menuAccessibility": "Toegankelijkheid",
+  "internetSettings": "Internetinstellingen",
+  "connection": "Verbindingsstatus",
+  "noConnection": "Niet verbonden",
+  "macAddress": "MAC-adres van het systeem",
+  "registeredNetworks": "Geregistreerde netwerken",
+  "wiredConnection": "Kabelverbinding",
+  "wiredConnect": "Verbinding maken via een kabel",
+  "wiredEdit": "Instellingen wijzigen",
+  "wiredReset": "Instellingen herstellen",
+  "manualSetup": "Handmatig instellen",
+  "connectionName": "Verbindingsnaam",
+  "accessPoint": "Netwerkapparaat",
+  "ssid": "SSID",
+  "security": "Beveiliging",
+  "securityNone": "Geen",
+  "securityWpa": "WPA-Personal",
+  "securityWpa2": "WPA2-Personal",
+  "securityWpa3": "WPA3-Personal",
+  "password": "Wachtwoord invoeren",
+  "hiddenNetworks": "Verbinding maken met verborgen netwerk",
+  "ipAddress": "IP-adres",
+  "ipv6Connection": "IPv6-verbinding",
+  "ipv4Settings": "IPv4-adresinstellingen",
+  "automatic": "Automatisch",
+  "manual": "Handmatig",
+  "ipAddressV4": "IP-adres (IPv4)",
+  "subnetMask": "Subnetmasker",
+  "gatewayV4": "Gateway (IPv4)",
+  "dns": "DNS",
+  "dnsSettings": "DNS-instellingen",
+  "dnsPrimaryV4": "Primaire DNS (IPv4)",
+  "dnsSecondaryV4": "Secundaire DNS (IPv4)",
+  "dnsPrimaryV6": "Primaire DNS (IPv6)",
+  "dnsSecondaryV6": "Secundaire DNS (IPv6)",
+  "proxy": "Proxy",
+  "proxySettings": "Proxy-instellingen",
+  "mtu": "MTU",
+  "autoConnect": "Automatisch verbinding maken",
+  "save": "Opslaan",
+  "saved": "De instellingen zijn opgeslagen.",
+  "promptDnsPrimary": "Voer de primaire DNS (IPv4) in.",
+  "promptDnsSecondary": "Voer de secundaire DNS (IPv4) in.",
+  "promptIpAddress": "Voer het IP-adres (IPv4) in.",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertyuiop+",
+   "asdfghjkl_:",
+   "zxcvbnm,.-/"
+  ]
+ },
+ "wizard": {
+  "title": "Console instellen",
+  "counter": "Stap {n} van {total}",
+  "previous": "Vorige",
+  "next": "Volgende",
+  "skip": "Tutorial overslaan",
+  "finish": "Voltooien",
+  "open": "Installatie-assistent",
+  "connectionTitle": "Via welke verbinding is deze pc met je console verbonden?",
+  "connectionText": "De console moet dit adres als DNS gebruiken.",
+  "recommended": "aanbevolen",
+  "otherAddress": "Ander adres",
+  "noInterface": "Geen netwerkverbinding gevonden: voer het IPv4-adres van deze pc in.",
+  "invalidAddress": "Voer een IPv4-adres van deze pc in, bijvoorbeeld 192.168.1.27.",
+  "restartNotice": "De diensten draaien met {ip}. Als je het adres wijzigt, worden ze aan het einde opnieuw gestart.",
+  "linkTitle": "Hoe wordt de console met het netwerk verbonden?",
+  "linkWifi": "Wifi",
+  "linkWifiText": "De console maakt verbinding met de wifi van je router.",
+  "linkWired": "Kabel (Ethernet)",
+  "linkWiredText": "De console wordt aangesloten met een netwerkkabel (dock of adapter).",
+  "linkWiredWarning": "Pas deze instellingen aan voordat je de netwerkkabel aansluit: zodra de kabel is aangesloten, kan de console zelf verbinding maken met de standaardinstellingen.",
+  "modeTitle": "Hoe wil je het IP-adres van de console instellen?",
+  "examplesNote": "De vaste adressen zijn voorbeelden: pas ze aan je netwerk aan.",
+  "endTitle": "De console is ingesteld.",
+  "endText": "Start de diensten en voer daarna de verbindingstest uit op de console: die verschijnt dan in de lijst.",
+  "endTextRunning": "Voer de verbindingstest uit op de console: die verschijnt dan in de lijst.",
+  "start": "DNS + HTTP starten",
+  "screenCaption": "Consolescherm (nabootsing)"
+ }
+}

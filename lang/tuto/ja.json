@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "IPアドレスを自動で取得",
+    "description": "いちばん簡単な方法です。ルーターがIPアドレスを割り当て、本体はインターネットに接続できます。"
+   },
+   "static": {
+    "label": "固定IP（インターネットあり）",
+    "description": "本体のIPアドレスを自分で決めます。ゲートウェイはルーターです。"
+   },
+   "offline": {
+    "label": "固定IP（インターネットなし）",
+    "description": "ダミーのゲートウェイでインターネットへの接続を遮断します。ローカルネットワークにのみ接続できます。"
+   }
+  },
+  "summaryTitle": "設定する項目",
+  "tipLabel": "ヒント：",
+  "warningLabel": "注意："
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}：OFF",
+  "ipAuto": "{c:ipv4Settings}：{c:automatic}",
+  "ipStatic": "{c:ipv4Settings}：{c:manual}（アドレス {v:staticIp}、マスク {v:subnetMask}）",
+  "gateway": "{c:gatewayV4}：{v:gateway}（ルーターのアドレス）",
+  "gatewayOffline": "{c:gatewayV4}：{v:fakeGateway}（ダミーのアドレス、インターネット接続なし）",
+  "dns": "{c:dnsSettings}：{c:manual}（{c:dnsPrimaryV4} {v:dnsPrimary}）",
+  "autoConnect": "{c:autoConnect}：OFF"
+ },
+ "steps": {
+  "home": {
+   "title": "設定を開く",
+   "text": "HOMEメニューで、下のバーにある歯車のアイコン{c:systemSettings}を選び、{btn:A}を押します。"
+  },
+  "internet": {
+   "title": "インターネット設定を開く",
+   "text": "左側のメニューで{c:menuInternet}まで下にスクロールし、{c:internetSettings}を選びます。"
+  },
+  "wired": {
+   "title": "有線接続の設定を開く",
+   "text": "本体が近くのネットワークを検索します。一覧から{c:wiredConnection}を選び、表示されたメニューで{c:wiredEdit}を選びます。",
+   "tip": "有線接続では、設定名やWi-Fiネットワークを選ぶ必要はありません。本体に1つだけある有線接続の設定を変更します。",
+   "warning": "LANケーブルを接続する前に設定してください。ケーブルを接続すると、本体が初期設定のまま自動的に接続することがあります。"
+  },
+  "manual": {
+   "title": "手動で設定を選ぶ",
+   "text": "本体が近くのネットワークを検索します。一覧が表示されたらいちばん下までスクロールし、{c:manualSetup}を選びます。",
+   "tip": "一覧から自分のネットワークを直接選ばないでください。手動で設定すれば、すべての項目を一度に設定できます。"
+  },
+  "name": {
+   "title": "設定名を付ける",
+   "text": "{c:connectionName}を選び、好きな名前を入力します（例：{v:connectionName}）。{c:kbOk}（または{btn:+}ボタン）で確定します。",
+   "tip": "この名前は、一覧で接続を見分けるためだけに使われます（15文字まで）。"
+  },
+  "ssid": {
+   "title": "ネットワーク名（SSID）を入力する",
+   "text": "{c:ssid}を選び、ルーターのWi-Fiネットワーク名を正確に入力して確定します。",
+   "tip": "大文字・小文字やハイフンも正確に入力してください。ネットワーク名は通常、ルーターのラベルに記載されています。"
+  },
+  "security": {
+   "title": "セキュリティーの種類を選ぶ",
+   "text": "{c:security}を選び、ルーターと同じ種類を選びます。最も一般的なのは**WPA2 Personal**です。",
+   "tip": "この設定はルーターの管理画面のWi-Fi設定で確認できます。わからない場合は、まずWPA2 Personalを試し、接続できなければWPA3 Personalを試してください。"
+  },
+  "password": {
+   "title": "Wi-Fiのパスワードを入力する",
+   "text": "{c:password}を選び、ルーターのWi-Fiキーを入力して{c:kbOk}で確定します。",
+   "warning": "キーは8文字以上必要です。パスワードが正しくない可能性があると表示された場合は、キーと選んだセキュリティーの種類を確認してください。"
+  },
+  "ipv6": {
+   "title": "IPv6をOFFにする",
+   "text": "{c:ipAddress}の項目まで下にスクロールし、{c:ipv6Connection}をOFFにします（スイッチがグレーになります）。",
+   "text_wired": "設定画面は{c:ipAddress}の項目から始まります。{c:ipv6Connection}をOFFにします（スイッチがグレーになります）。"
+  },
+  "ipv4Mode": {
+   "title": "IPv4アドレスを手動にする",
+   "text": "すぐ下の{c:ipv4Settings}を選び、{c:manual}を選びます。{c:ipAddressV4}、{c:subnetMask}、{c:gatewayV4}の3行が新しく表示されます。",
+   "tip": "このとき{c:dnsSettings}も自動的に{c:manual}になります。問題ありません。"
+  },
+  "ipAddress": {
+   "title": "本体のIPアドレスを入力する",
+   "text": "{c:ipAddressV4}を選びます。⌫キー（または{btn:B}）で入力済みの0を消し、{v:staticIp}と入力して{c:kbOk}で確定します。",
+   "tip": "ルーターのネットワーク内で空いているアドレスを選んでください。最初の3つの数字はルーターと同じにし（例：{v:gateway}）、最後の数字はほかの機器が使っていないものにします。"
+  },
+  "subnetMask": {
+   "title": "サブネットマスクを入力する",
+   "text": "{c:subnetMask}を選び、同じように{v:subnetMask}と入力します。",
+   "tip": "ほとんどのルーターでこの値が使われています。"
+  },
+  "gateway": {
+   "title": "ゲートウェイを入力する",
+   "text": "{c:gatewayV4}を選び、ルーターのIPアドレスを入力します（例：{v:gateway}）。",
+   "tip": "ルーターのアドレスは192.168.1.1、192.168.0.1、192.168.11.1などが一般的です。ルーターのラベルや説明書に記載されています。"
+  },
+  "gatewayOffline": {
+   "title": "ダミーのゲートウェイを入力する",
+   "text": "{c:gatewayV4}を選び、ネットワーク内のどの機器にも割り当てられていないアドレスを入力します（例：{v:fakeGateway}）。有効なゲートウェイがないため、本体はインターネットに接続できなくなります。",
+   "warning": "ルーターやほかの機器のアドレスは使わないでください。本体はローカルネットワーク内の機器としか通信できないため、DNSサーバーも同じネットワーク内にある必要があります。"
+  },
+  "dnsMode": {
+   "title": "DNSを手動にする",
+   "text": "{c:dns}の項目で{c:dnsSettings}を選び、{c:manual}を選びます。"
+  },
+  "dnsPrimary": {
+   "title": "優先DNSを入力する",
+   "text": "{c:dnsPrimaryV4}を選びます。⌫キー（または{btn:B}）で入力済みの0を消し、{v:dnsPrimary}と入力して{c:kbOk}で確定します。",
+   "tip": "確定すると、アドレスは{v:dnsPrimaryPadded}のように0を補って表示されます。問題ありません。"
+  },
+  "autoConnect": {
+   "title": "自動接続をOFFにする",
+   "text": "一覧のいちばん下までスクロールし、{c:autoConnect}をOFFにします。{c:proxySettings}と{c:mtu}は変更しないでください。"
+  },
+  "save": {
+   "title": "保存する",
+   "text": "画面右側の{c:save}を選びます。{c:saved}と表示されたら{btn:A}を押します。"
+  },
+  "done": {
+   "title": "完了です！",
+   "text": "{v:connectionName}の接続がネットワークの一覧に表示されます。自動接続をOFFにしているので、接続したいときはこの一覧から選んでください。",
+   "tip_offline": "本体には、インターネットに接続できないと表示されるでしょう。これがダミーのゲートウェイの目的です。"
+  },
+  "doneWired": {
+   "title": "完了です！",
+   "text": "有線接続の設定が保存されました。LANケーブルを接続してかまいません。自動接続をOFFにしているので、接続したいときは{c:wiredConnection}を選び、{c:wiredConnect}を選んでください。",
+   "tip_offline": "本体には、インターネットに接続できないと表示されるでしょう。これがダミーのゲートウェイの目的です。"
+  }
+ },
+ "console": {
+  "ok": "決定",
+  "back": "もどる",
+  "quit": "やめる",
+  "enter": "入力",
+  "newSearch": "再検索",
+  "caps": "大文字",
+  "space": "空白",
+  "enterKey": "改行",
+  "kbOk": "OK",
+  "show": "表示",
+  "systemSettings": "設定",
+  "menuSupport": "サポート",
+  "menuAirplane": "機内モード",
+  "menuBrightness": "画面の明るさ",
+  "menuBluetoothAudio": "Bluetooth®オーディオ",
+  "menuInternet": "インターネット",
+  "menuParental": "みまもり設定",
+  "menuAccessibility": "アクセシビリティ",
+  "internetSettings": "インターネット設定",
+  "connection": "接続状況",
+  "noConnection": "接続されていません",
+  "macAddress": "本体のMACアドレス",
+  "registeredNetworks": "登録済みのネットワーク",
+  "wiredConnection": "有線接続",
+  "wiredConnect": "有線でインターネットに接続",
+  "wiredEdit": "設定の変更",
+  "wiredReset": "設定の初期化",
+  "manualSetup": "手動で設定",
+  "connectionName": "設定名",
+  "accessPoint": "アクセスポイント",
+  "ssid": "SSID",
+  "security": "セキュリティー",
+  "securityNone": "なし",
+  "securityWpa": "WPA Personal",
+  "securityWpa2": "WPA2 Personal",
+  "securityWpa3": "WPA3 Personal",
+  "password": "パスワード入力",
+  "hiddenNetworks": "ステルス設定のネットワークに接続",
+  "ipAddress": "IPアドレス",
+  "ipv6Connection": "IPv6接続",
+  "ipv4Settings": "IPv4アドレス設定",
+  "automatic": "自動",
+  "manual": "手動",
+  "ipAddressV4": "IPアドレス（IPv4）",
+  "subnetMask": "サブネットマスク",
+  "gatewayV4": "ゲートウェイ（IPv4）",
+  "dns": "DNS",
+  "dnsSettings": "DNS設定",
+  "dnsPrimaryV4": "優先DNS（IPv4）",
+  "dnsSecondaryV4": "代替DNS（IPv4）",
+  "dnsPrimaryV6": "優先DNS（IPv6）",
+  "dnsSecondaryV6": "代替DNS（IPv6）",
+  "proxy": "Proxy",
+  "proxySettings": "Proxy設定",
+  "mtu": "MTU",
+  "autoConnect": "自動で接続",
+  "save": "保存する",
+  "saved": "設定を保存しました。",
+  "promptDnsPrimary": "優先DNS（IPv4）を入力してください",
+  "promptDnsSecondary": "代替DNS（IPv4）を入力してください",
+  "promptIpAddress": "IPアドレス（IPv4）を入力してください",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertyuiop+",
+   "asdfghjkl_:",
+   "zxcvbnm,.-/"
+  ]
+ },
+ "wizard": {
+  "title": "本体を設定する",
+  "counter": "ステップ {n}/{total}",
+  "previous": "戻る",
+  "next": "次へ",
+  "skip": "チュートリアルをスキップ",
+  "finish": "完了",
+  "open": "設定アシスタント",
+  "connectionTitle": "このPCと本体をつないでいる接続はどれですか？",
+  "connectionText": "本体はこのアドレスをDNSとして使う必要があります。",
+  "recommended": "おすすめ",
+  "otherAddress": "ほかのアドレス",
+  "noInterface": "ネットワーク接続が見つかりません。このPCのIPv4アドレスを入力してください。",
+  "invalidAddress": "このPCのIPv4アドレスを入力してください（例：192.168.1.27）。",
+  "restartNotice": "サービスは{ip}で動作しています。アドレスを変更すると、最後にサービスが再起動します。",
+  "linkTitle": "本体はどのようにネットワークに接続しますか？",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "本体をルーターのWi-Fiに接続します。",
+  "linkWired": "有線（イーサネット）",
+  "linkWiredText": "本体をLANケーブルで接続します（ドックまたはアダプター経由）。",
+  "linkWiredWarning": "LANケーブルを接続する前に設定してください。ケーブルを接続すると、本体が初期設定のまま自動的に接続することがあります。",
+  "modeTitle": "本体のIPアドレスをどのように設定しますか？",
+  "examplesNote": "固定アドレスは例です。お使いのネットワークに合わせて変更してください。",
+  "endTitle": "本体の設定が完了しました。",
+  "endText": "サービスを開始してから、本体で接続テストを行ってください。本体が一覧に表示されます。",
+  "endTextRunning": "本体で接続テストを行ってください。本体が一覧に表示されます。",
+  "start": "DNS + HTTPを開始",
+  "screenCaption": "本体の画面（再現）"
+ }
+}

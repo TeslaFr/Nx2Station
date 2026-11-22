@@ -1,5 +1,5 @@
 //! The assistant's texts: one JSON file per language, English behind
-//! the French one and behind every language that has no file here.
+//! each of them and behind every language that has no file here.
 
 use super::steps::{Link, Mode, Values};
 use crate::i18n::Language;
@@ -7,8 +7,25 @@ use eframe::egui;
 use serde_json::Value;
 use std::sync::OnceLock;
 
-const FR: &str = include_str!("../../../lang/tuto/fr.json");
 const EN: &str = include_str!("../../../lang/tuto/en.json");
+
+/// Every file of `lang/tuto/`, by name, English first. The French one is
+/// the reference: every file has its keys and no other.
+const FILES: [(&str, &str); 13] = [
+    ("en", EN),
+    ("fr", include_str!("../../../lang/tuto/fr.json")),
+    ("en-GB", include_str!("../../../lang/tuto/en-GB.json")),
+    ("de", include_str!("../../../lang/tuto/de.json")),
+    ("es", include_str!("../../../lang/tuto/es.json")),
+    ("it", include_str!("../../../lang/tuto/it.json")),
+    ("nl", include_str!("../../../lang/tuto/nl.json")),
+    ("pt", include_str!("../../../lang/tuto/pt.json")),
+    ("ru", include_str!("../../../lang/tuto/ru.json")),
+    ("ja", include_str!("../../../lang/tuto/ja.json")),
+    ("ko", include_str!("../../../lang/tuto/ko.json")),
+    ("zh-Hans", include_str!("../../../lang/tuto/zh-Hans.json")),
+    ("zh-Hant", include_str!("../../../lang/tuto/zh-Hant.json")),
+];
 
 /// A language's table and the English one it falls back on.
 pub struct Texts {
@@ -19,12 +36,24 @@ pub struct Texts {
 impl Texts {
     /// French has its own file; every other language reads English.
     pub fn of(language: Language) -> &'static Texts {
-        static FRENCH: OnceLock<Texts> = OnceLock::new();
-        static ENGLISH: OnceLock<Texts> = OnceLock::new();
-        match language {
-            Language::Fr => FRENCH.get_or_init(|| Texts::from_json(FR, EN)),
-            _ => ENGLISH.get_or_init(|| Texts::from_json(EN, EN)),
-        }
+        Self::file(match language {
+            Language::Fr => "fr",
+            _ => "en",
+        })
+    }
+
+    /// The file `name` of `lang/tuto/`, English behind it; English for a
+    /// name no file has.
+    fn file(name: &str) -> &'static Texts {
+        static LOADED: OnceLock<Vec<Texts>> = OnceLock::new();
+        let loaded = LOADED.get_or_init(|| {
+            FILES
+                .iter()
+                .map(|(_, json)| Texts::from_json(json, EN))
+                .collect()
+        });
+        let index = FILES.iter().position(|(file, _)| *file == name);
+        &loaded[index.unwrap_or(0)]
     }
 
     /// A file that does not parse reads as empty; the tests make sure
@@ -256,38 +285,43 @@ mod tests {
         );
     }
 
+    /// The `{c:key}` labels a text names.
+    fn labels(text: &str) -> Vec<&str> {
+        text.split("{c:")
+            .skip(1)
+            .filter_map(|rest| rest.split_once('}').map(|(key, _)| key))
+            .collect()
+    }
+
     #[test]
     fn every_shipped_text_resolves_all_its_placeholders() {
-        fn collect(texts: &Texts, root: &str, out: &mut Vec<String>) {
-            fn walk(value: &Value, prefix: &str, out: &mut Vec<String>) {
-                match value {
-                    Value::Object(map) => {
-                        for (key, child) in map {
-                            walk(child, &format!("{prefix}.{key}"), out);
-                        }
+        fn collect(value: &Value, prefix: &str, out: &mut Vec<String>) {
+            match value {
+                Value::Object(map) => {
+                    for (key, child) in map {
+                        collect(child, &format!("{prefix}.{key}"), out);
                     }
-                    Value::String(_) => out.push(prefix.to_string()),
-                    _ => {}
                 }
-            }
-            if let Some(node) = texts.english.get(root) {
-                walk(node, root, out);
+                Value::String(_) => out.push(prefix.to_string()),
+                _ => {}
             }
         }
         let v = values();
-        for lang in [Language::Fr, Language::En] {
-            let t = Texts::of(lang);
+        for (name, _) in FILES {
+            let t = Texts::file(name);
             let mut paths = Vec::new();
             for root in ["summary", "page", "wizard"] {
-                collect(t, root, &mut paths);
+                if let Some(node) = t.language.get(root) {
+                    collect(node, root, &mut paths);
+                }
             }
+            for step in STEPS {
+                paths.push(format!("steps.{}.title", step.id));
+            }
+            assert!(paths.len() > 40, "{name}: {} texts", paths.len());
             for mode in Mode::ALL {
                 for link in Link::ALL {
-                    let mut all: Vec<String> = paths.clone();
-                    for step in STEPS {
-                        all.push(format!("steps.{}.title", step.id));
-                    }
-                    let mut texts: Vec<&str> = all.iter().filter_map(|p| t.get(p)).collect();
+                    let mut texts: Vec<&str> = paths.iter().filter_map(|p| t.get(p)).collect();
                     for step in STEPS {
                         for kind in ["text", "tip", "warning"] {
                             texts.extend(t.note(step.id, kind, mode, link));
@@ -297,9 +331,16 @@ mod tests {
                         for span in spans(text, t, &v, mode) {
                             if let Span::Plain(s) = span {
                                 for tag in ["{c:", "{v:", "{btn:"] {
-                                    assert!(!s.contains(tag), "{lang:?} {mode:?} {link:?}: {text}");
+                                    assert!(!s.contains(tag), "{name} {mode:?} {link:?}: {text}");
                                 }
                             }
+                        }
+                        // A label is the file's own, never the English one.
+                        for key in labels(text) {
+                            assert!(
+                                t.language["console"][key].is_string(),
+                                "{name}: {{c:{key}}} in {text}"
+                            );
                         }
                     }
                 }
@@ -311,15 +352,12 @@ mod tests {
         match value {
             Value::Object(map) => {
                 for (key, child) in map {
-                    // "_note" documents a file; it is not a text.
-                    if !key.starts_with('_') {
-                        let path = if prefix.is_empty() {
-                            key.clone()
-                        } else {
-                            format!("{prefix}.{key}")
-                        };
-                        paths(child, &path, out);
-                    }
+                    let path = if prefix.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{prefix}.{key}")
+                    };
+                    paths(child, &path, out);
                 }
             }
             _ => {
@@ -340,32 +378,90 @@ mod tests {
         );
         assert_eq!(Texts::of(Language::Fr).get("steps.nope.title"), None);
         assert_eq!(Texts::of(Language::Fr).console("nope"), "nope");
+        assert_eq!(Texts::file("nope").get("wizard.next"), Some("Next"));
     }
 
     #[test]
-    fn french_has_every_english_key() {
+    fn every_file_of_the_folder_is_embedded() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lang/tuto");
+        let mut found: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                name.strip_suffix(".json").map(str::to_owned)
+            })
+            .collect();
+        found.sort();
+        let mut embedded: Vec<String> = FILES.iter().map(|(name, _)| name.to_string()).collect();
+        embedded.sort();
+        assert_eq!(found, embedded);
+    }
+
+    #[test]
+    fn every_file_has_the_french_keys_and_no_other() {
         let flatten = |json: &str| {
             let mut out = BTreeSet::new();
             paths(&serde_json::from_str(json).unwrap(), "", &mut out);
             out
         };
-        let missing: Vec<_> = flatten(EN).difference(&flatten(FR)).cloned().collect();
-        assert!(missing.is_empty(), "missing in fr: {missing:?}");
+        let french = flatten(FILES[1].1);
+        assert!(french.contains("console.keyboardRows"));
+        for (name, json) in FILES {
+            let keys = flatten(json);
+            let missing: Vec<_> = french.difference(&keys).collect();
+            let extra: Vec<_> = keys.difference(&french).collect();
+            assert!(
+                missing.is_empty() && extra.is_empty(),
+                "{name}: missing {missing:?}, extra {extra:?}"
+            );
+        }
     }
 
     #[test]
-    fn every_step_has_a_title_and_a_text_in_both_files() {
+    fn every_step_has_a_title_and_a_text_in_every_file() {
         for step in STEPS {
-            for lang in [Language::Fr, Language::En] {
+            for (name, _) in FILES {
                 for part in ["title", "text"] {
                     assert!(
-                        Texts::of(lang)
+                        Texts::file(name)
                             .get(&format!("steps.{}.{part}", step.id))
                             .is_some(),
-                        "{lang:?} {} {part}",
+                        "{name} {} {part}",
                         step.id
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cable_ends_with_the_same_offline_tip_as_wifi() {
+        for (name, _) in FILES {
+            let t = Texts::file(name);
+            assert_eq!(
+                t.note("doneWired", "tip", Mode::Offline, Link::Wired),
+                t.note("done", "tip", Mode::Offline, Link::Wifi),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_security_labels_are_written_as_the_console_writes_them() {
+        for (name, _) in FILES {
+            let t = Texts::file(name);
+            // The Japanese, Korean and Chinese consoles write no hyphen.
+            let gap = if ["ja", "ko", "zh-Hans", "zh-Hant"].contains(&name) {
+                " "
+            } else {
+                "-"
+            };
+            for (key, wpa) in [
+                ("securityWpa", "WPA"),
+                ("securityWpa2", "WPA2"),
+                ("securityWpa3", "WPA3"),
+            ] {
+                assert_eq!(t.console(key), format!("{wpa}{gap}Personal"), "{name}");
             }
         }
     }
@@ -396,14 +492,11 @@ mod tests {
         assert_eq!(t.note("s", "warning", Mode::Static, Link::Wifi), None);
         assert_eq!(t.note("s", "warning", Mode::Static, Link::Wired), Some("w"));
         // The shipped files tell the cable user where the form starts.
-        for lang in [Language::Fr, Language::En] {
-            let shipped = Texts::of(lang);
+        for (name, _) in FILES {
+            let shipped = Texts::file(name);
             let wired = shipped.note("ipv6", "text", Mode::Auto, Link::Wired);
             let wifi = shipped.note("ipv6", "text", Mode::Auto, Link::Wifi);
-            assert!(
-                wired.is_some() && wifi.is_some() && wired != wifi,
-                "{lang:?}"
-            );
+            assert!(wired.is_some() && wifi.is_some() && wired != wifi, "{name}");
             assert_eq!(wifi, shipped.get("steps.ipv6.text"));
         }
     }
@@ -419,5 +512,20 @@ mod tests {
     #[test]
     fn the_keyboard_has_four_rows() {
         assert_eq!(Texts::of(Language::Fr).keyboard_rows()[1], "azertyuiop+");
+    }
+
+    #[test]
+    fn every_keyboard_has_four_rows_as_long_as_the_french_ones() {
+        let french = Texts::file("fr").keyboard_rows();
+        for (name, _) in FILES {
+            let rows = Texts::file(name).language["console"]["keyboardRows"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(rows.len(), 4, "{name}");
+            for (row, french) in rows.iter().zip(french) {
+                let row = row.as_str().unwrap();
+                assert_eq!(row.chars().count(), french.chars().count(), "{name}: {row}");
+            }
+        }
     }
 }

@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "Dirección IP automática",
+    "description": "Lo más sencillo: el router asigna la dirección IP. La consola mantiene el acceso a internet."
+   },
+   "static": {
+    "label": "IP fija con internet",
+    "description": "Eliges la dirección IP de la consola. La puerta de enlace es tu router."
+   },
+   "offline": {
+    "label": "IP fija sin internet",
+    "description": "Una puerta de enlace falsa corta el acceso a internet. Solo se puede acceder a la red local."
+   }
+  },
+  "summaryTitle": "Ajustes que debes aplicar",
+  "tipLabel": "Consejo:",
+  "warningLabel": "Importante:"
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}: desactivada",
+  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
+  "ipStatic": "{c:ipv4Settings}: {c:manual} — dirección {v:staticIp}, máscara {v:subnetMask}",
+  "gateway": "{c:gatewayV4}: {v:gateway} (la dirección de tu router)",
+  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (dirección falsa, sin acceso a internet)",
+  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
+  "autoConnect": "{c:autoConnect}: desactivado"
+ },
+ "steps": {
+  "home": {
+   "title": "Abre la configuración de la consola",
+   "text": "En el menú HOME, selecciona el icono del engranaje {c:systemSettings} en la barra inferior y pulsa {btn:A}."
+  },
+  "internet": {
+   "title": "Ve a la configuración de internet",
+   "text": "En el menú de la izquierda, baja hasta {c:menuInternet} y selecciona {c:internetSettings}."
+  },
+  "wired": {
+   "title": "Abre la configuración de la conexión con cable",
+   "text": "La consola busca las redes cercanas. En la lista, selecciona {c:wiredConnection} y, después, {c:wiredEdit} en el menú que se abre.",
+   "tip": "Con cable no hay nombre de conexión ni red wifi que elegir: se modifica la única conexión con cable de la consola.",
+   "warning": "Haz estos ajustes antes de enchufar el cable de red: una vez enchufado, la consola puede conectarse sola con su configuración predeterminada."
+  },
+  "manual": {
+   "title": "Elige la configuración manual",
+   "text": "La consola busca las redes cercanas. Cuando aparezca la lista, baja hasta el final y selecciona {c:manualSetup}.",
+   "tip": "No elijas tu red directamente en la lista: la configuración manual te permite ajustarlo todo de una vez."
+  },
+  "name": {
+   "title": "Ponle nombre a la conexión",
+   "text": "Selecciona {c:connectionName} y escribe el nombre que quieras, por ejemplo {v:connectionName}. Confirma con {c:kbOk} (o con el botón {btn:+}).",
+   "tip": "Este nombre solo sirve para reconocer la conexión en la lista (15 caracteres como máximo)."
+  },
+  "ssid": {
+   "title": "Escribe el nombre de la red (SSID)",
+   "text": "Selecciona {c:ssid}, escribe el nombre exacto de la red wifi de tu router y confirma.",
+   "tip": "Respeta las mayúsculas, las minúsculas y los guiones. El nombre de la red suele aparecer en la etiqueta del router."
+  },
+  "security": {
+   "title": "Elige el tipo de seguridad",
+   "text": "Selecciona {c:security} y elige el mismo tipo de seguridad que usa tu router. El más habitual es **WPA2-Personal**.",
+   "tip": "Puedes consultarlo en la página de configuración del router, en el apartado wifi. Si tienes dudas, prueba primero con WPA2-Personal y, si la conexión falla, con WPA3-Personal."
+  },
+  "password": {
+   "title": "Escribe la contraseña del wifi",
+   "text": "Selecciona {c:password}, escribe la clave wifi de tu router y confirma con {c:kbOk}.",
+   "warning": "La clave debe tener al menos 8 caracteres. Si la consola indica que la contraseña puede ser incorrecta, revisa la clave y el tipo de seguridad elegido."
+  },
+  "ipv6": {
+   "title": "Desactiva el IPv6",
+   "text": "Baja hasta la sección {c:ipAddress} y desactiva {c:ipv6Connection}: el interruptor debe quedar en gris.",
+   "text_wired": "El formulario se abre directamente en la sección {c:ipAddress}: desactiva {c:ipv6Connection}; el interruptor debe quedar en gris."
+  },
+  "ipv4Mode": {
+   "title": "Pon la dirección IPv4 en manual",
+   "text": "Justo debajo, selecciona {c:ipv4Settings} y elige {c:manual}. Aparecen tres líneas nuevas: {c:ipAddressV4}, {c:subnetMask} y {c:gatewayV4}.",
+   "tip": "{c:dnsSettings} también pasa automáticamente a {c:manual}. Es normal."
+  },
+  "ipAddress": {
+   "title": "Escribe la dirección IP de la consola",
+   "text": "Selecciona {c:ipAddressV4}. Borra los ceros que aparecen con la tecla ⌫ (o {btn:B}), escribe {v:staticIp} y confirma con {c:kbOk}.",
+   "tip": "Elige una dirección libre en la red de tu router: los tres primeros números deben coincidir con los del router (p. ej., {v:gateway}) y el último no debe usarlo ningún otro dispositivo."
+  },
+  "subnetMask": {
+   "title": "Escribe la máscara de subred",
+   "text": "Selecciona {c:subnetMask} y escribe {v:subnetMask} de la misma forma.",
+   "tip": "Es el valor que usan la gran mayoría de los routers."
+  },
+  "gateway": {
+   "title": "Escribe la puerta de enlace",
+   "text": "Selecciona {c:gatewayV4} y escribe la dirección IP de tu router, por ejemplo {v:gateway}.",
+   "tip": "La dirección del router suele ser 192.168.1.1, 192.168.0.1 o 192.168.1.254. Aparece en la etiqueta o en el manual del router."
+  },
+  "gatewayOffline": {
+   "title": "Escribe una puerta de enlace falsa",
+   "text": "Selecciona {c:gatewayV4} y escribe una dirección que no corresponda a ningún dispositivo de tu red, por ejemplo {v:fakeGateway}. Sin una puerta de enlace válida, la consola deja de tener acceso a internet.",
+   "warning": "No uses la dirección de tu router ni la de otro dispositivo. La consola solo podrá comunicarse con los dispositivos de tu red local, así que el servidor DNS debe estar en esa red."
+  },
+  "dnsMode": {
+   "title": "Pon el DNS en manual",
+   "text": "En la sección {c:dns}, selecciona {c:dnsSettings} y elige {c:manual}."
+  },
+  "dnsPrimary": {
+   "title": "Escribe el DNS primario",
+   "text": "Selecciona {c:dnsPrimaryV4}. Borra los ceros que aparecen con la tecla ⌫ (o {btn:B}), escribe {v:dnsPrimary} y confirma con {c:kbOk}.",
+   "tip": "Una vez confirmada, la dirección se muestra con ceros, por ejemplo {v:dnsPrimaryPadded}. Es normal."
+  },
+  "autoConnect": {
+   "title": "Desactiva la conexión automática",
+   "text": "Baja hasta el final de la lista y desactiva {c:autoConnect}. No cambies {c:proxySettings} ni {c:mtu}."
+  },
+  "save": {
+   "title": "Guarda",
+   "text": "Selecciona {c:save} a la derecha de la pantalla. Cuando aparezca el mensaje {c:saved}, pulsa {btn:A}."
+  },
+  "done": {
+   "title": "¡Listo!",
+   "text": "La conexión {v:connectionName} aparece ahora en la lista de redes. Como la conexión automática está desactivada, selecciónala en esta lista cuando quieras conectarte.",
+   "tip_offline": "Es probable que la consola indique que no puede acceder a internet: es justo lo que se busca con la puerta de enlace falsa."
+  },
+  "doneWired": {
+   "title": "¡Listo!",
+   "text": "La configuración de la conexión con cable se ha guardado. Ya puedes enchufar el cable de red. Como la conexión automática está desactivada, selecciona {c:wiredConnection} y luego {c:wiredConnect} cuando quieras conectarte.",
+   "tip_offline": "Es probable que la consola indique que no puede acceder a internet: es justo lo que se busca con la puerta de enlace falsa."
+  }
+ },
+ "console": {
+  "ok": "Confirmar",
+  "back": "Atrás",
+  "quit": "Cancelar",
+  "enter": "Introducir",
+  "newSearch": "Actualizar",
+  "caps": "Mayúsculas",
+  "space": "Espacio",
+  "enterKey": "Intro",
+  "kbOk": "Vale",
+  "show": "Mostrar",
+  "systemSettings": "Configuración de la consola",
+  "menuSupport": "Ayuda",
+  "menuAirplane": "Modo avión",
+  "menuBrightness": "Brillo de la pantalla",
+  "menuBluetoothAudio": "Audio por Bluetooth®",
+  "menuInternet": "Internet",
+  "menuParental": "Control parental",
+  "menuAccessibility": "Accesibilidad",
+  "internetSettings": "Configuración de internet",
+  "connection": "Estado de la conexión",
+  "noConnection": "Sin conexión",
+  "macAddress": "Dirección MAC de la consola",
+  "registeredNetworks": "Redes registradas",
+  "wiredConnection": "Conexión con cable",
+  "wiredConnect": "Conectarse con cable",
+  "wiredEdit": "Cambiar la configuración",
+  "wiredReset": "Restablecer la configuración",
+  "manualSetup": "Configuración manual",
+  "connectionName": "Nombre de la conexión",
+  "accessPoint": "Dispositivo de red",
+  "ssid": "SSID",
+  "security": "Tipo de seguridad",
+  "securityNone": "Ninguno",
+  "securityWpa": "WPA-Personal",
+  "securityWpa2": "WPA2-Personal",
+  "securityWpa3": "WPA3-Personal",
+  "password": "Contraseña",
+  "hiddenNetworks": "Conectarse a redes ocultas",
+  "ipAddress": "Dirección IP",
+  "ipv6Connection": "Conexión IPv6",
+  "ipv4Settings": "Ajustes de la dirección IPv4",
+  "automatic": "Modo automático",
+  "manual": "Modo manual",
+  "ipAddressV4": "Dirección IP (IPv4)",
+  "subnetMask": "Máscara de subred",
+  "gatewayV4": "Puerta de enlace (IPv4)",
+  "dns": "DNS",
+  "dnsSettings": "Configuración del DNS",
+  "dnsPrimaryV4": "DNS primario (IPv4)",
+  "dnsSecondaryV4": "DNS secundario (IPv4)",
+  "dnsPrimaryV6": "DNS primario (IPv6)",
+  "dnsSecondaryV6": "DNS secundario (IPv6)",
+  "proxy": "Proxy",
+  "proxySettings": "Servidor proxy",
+  "mtu": "MTU",
+  "autoConnect": "Conectarse automáticamente",
+  "save": "Guardar",
+  "saved": "Se ha guardado la configuración.",
+  "promptDnsPrimary": "Introduce el DNS primario (IPv4)",
+  "promptDnsSecondary": "Introduce el DNS secundario (IPv4)",
+  "promptIpAddress": "Introduce la dirección IP (IPv4)",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertyuiop+",
+   "asdfghjklñ:",
+   "zxcvbnm_,./"
+  ]
+ },
+ "wizard": {
+  "title": "Configurar la consola",
+  "counter": "Paso {n} de {total}",
+  "previous": "Anterior",
+  "next": "Siguiente",
+  "skip": "Saltar el tutorial",
+  "finish": "Terminar",
+  "open": "Asistente de configuración",
+  "connectionTitle": "¿Qué conexión une este PC con tu consola?",
+  "connectionText": "La consola tendrá que usar esta dirección como DNS.",
+  "recommended": "recomendado",
+  "otherAddress": "Otra dirección",
+  "noInterface": "No se ha detectado ninguna conexión de red: escribe la dirección IPv4 de este PC.",
+  "invalidAddress": "Escribe una dirección IPv4 de este PC, por ejemplo 192.168.1.27.",
+  "restartNotice": "Los servicios se están ejecutando con {ip}. Si cambias la dirección, se reiniciarán al final.",
+  "linkTitle": "¿Cómo se conectará la consola a la red?",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "La consola se conecta al wifi de tu router.",
+  "linkWired": "Cable (Ethernet)",
+  "linkWiredText": "La consola se conectará con un cable de red (base o adaptador).",
+  "linkWiredWarning": "Haz estos ajustes antes de enchufar el cable de red: una vez enchufado, la consola puede conectarse sola con su configuración predeterminada.",
+  "modeTitle": "¿Cómo quieres configurar la dirección IP de la consola?",
+  "examplesNote": "Las direcciones fijas son ejemplos: adáptalas a tu red.",
+  "endTitle": "La consola está configurada.",
+  "endText": "Inicia los servicios y, después, ejecuta la prueba de conexión en la consola: aparecerá en la lista.",
+  "endTextRunning": "Ejecuta la prueba de conexión en la consola: aparecerá en la lista.",
+  "start": "Iniciar DNS + HTTP",
+  "screenCaption": "Pantalla de la consola (reproducción)"
+ }
+}

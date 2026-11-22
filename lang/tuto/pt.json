@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "Endereço IP automático",
+    "description": "A opção mais simples: o router atribui o endereço IP. A consola mantém o acesso à Internet."
+   },
+   "static": {
+    "label": "IP fixo com Internet",
+    "description": "Escolhes o endereço IP da consola. O gateway é o teu router."
+   },
+   "offline": {
+    "label": "IP fixo sem Internet",
+    "description": "Um gateway fictício corta o acesso à Internet. Só a rede local continua acessível."
+   }
+  },
+  "summaryTitle": "Definições a aplicar",
+  "tipLabel": "Dica:",
+  "warningLabel": "Importante:"
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}: desativada",
+  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
+  "ipStatic": "{c:ipv4Settings}: {c:manual} — endereço {v:staticIp}, máscara {v:subnetMask}",
+  "gateway": "{c:gatewayV4}: {v:gateway} (o endereço do teu router)",
+  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (endereço fictício, sem acesso à Internet)",
+  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
+  "autoConnect": "{c:autoConnect}: desativada"
+ },
+ "steps": {
+  "home": {
+   "title": "Abre as definições da consola",
+   "text": "No menu HOME, seleciona o ícone da roda dentada {c:systemSettings} na barra inferior e prime {btn:A}."
+  },
+  "internet": {
+   "title": "Acede às definições de Internet",
+   "text": "No menu à esquerda, desce até {c:menuInternet} e seleciona {c:internetSettings}."
+  },
+  "wired": {
+   "title": "Abre as definições da ligação por cabo",
+   "text": "A consola procura as redes próximas. Na lista, seleciona {c:wiredConnection} e depois {c:wiredEdit} no menu que se abre.",
+   "tip": "Por cabo, não há nome da ligação nem rede Wi-Fi para escolher: altera-se a única ligação por cabo da consola.",
+   "warning": "Faz estas definições antes de ligar o cabo de rede: assim que o cabo estiver ligado, a consola pode ligar-se sozinha com as definições predefinidas."
+  },
+  "manual": {
+   "title": "Escolhe a configuração manual",
+   "text": "A consola procura as redes próximas. Quando a lista aparecer, desce até ao fim e seleciona {c:manualSetup}.",
+   "tip": "Não seleciones a tua rede diretamente na lista: a configuração manual permite definir tudo de uma só vez."
+  },
+  "name": {
+   "title": "Dá um nome à ligação",
+   "text": "Seleciona {c:connectionName} e introduz um nome à tua escolha, por exemplo {v:connectionName}. Confirma com {c:kbOk} (ou com o botão {btn:+}).",
+   "tip": "Este nome serve apenas para reconhecer a ligação na lista (máximo de 15 caracteres)."
+  },
+  "ssid": {
+   "title": "Introduz o nome da rede (SSID)",
+   "text": "Seleciona {c:ssid}, introduz o nome exato da rede Wi-Fi do teu router e confirma.",
+   "tip": "Respeita as maiúsculas, as minúsculas e os hífenes. O nome da rede costuma estar na etiqueta do router."
+  },
+  "security": {
+   "title": "Escolhe o tipo de segurança",
+   "text": "Seleciona {c:security} e escolhe o mesmo tipo de segurança do teu router. O mais comum é **WPA2-Personal**.",
+   "tip": "Encontras esta definição na página de administração do router, na secção Wi-Fi. Em caso de dúvida, experimenta primeiro WPA2-Personal e, se a ligação falhar, WPA3-Personal."
+  },
+  "password": {
+   "title": "Introduz a palavra-passe do Wi-Fi",
+   "text": "Seleciona {c:password}, introduz a chave Wi-Fi do teu router e confirma com {c:kbOk}.",
+   "warning": "A chave tem de ter pelo menos 8 caracteres. Se a consola indicar que a palavra-passe pode estar incorreta, verifica a chave e o tipo de segurança escolhido."
+  },
+  "ipv6": {
+   "title": "Desativa o IPv6",
+   "text": "Desce até à secção {c:ipAddress} e desativa {c:ipv6Connection}: o interruptor deve ficar cinzento.",
+   "text_wired": "O formulário abre diretamente na secção {c:ipAddress}: desativa {c:ipv6Connection}; o interruptor deve ficar cinzento."
+  },
+  "ipv4Mode": {
+   "title": "Define o endereço IPv4 como manual",
+   "text": "Logo abaixo, seleciona {c:ipv4Settings} e escolhe {c:manual}. Aparecem três novas linhas: {c:ipAddressV4}, {c:subnetMask} e {c:gatewayV4}.",
+   "tip": "O campo {c:dnsSettings} passa também automaticamente para {c:manual}. É normal."
+  },
+  "ipAddress": {
+   "title": "Introduz o endereço IP da consola",
+   "text": "Seleciona {c:ipAddressV4}. Apaga os zeros já presentes com a tecla ⌫ (ou {btn:B}), introduz {v:staticIp} e confirma com {c:kbOk}.",
+   "tip": "Escolhe um endereço livre na rede do teu router: os três primeiros números têm de ser iguais aos do router (p. ex., {v:gateway}) e o último não pode estar a ser usado por nenhum outro dispositivo."
+  },
+  "subnetMask": {
+   "title": "Introduz a máscara de sub-rede",
+   "text": "Seleciona {c:subnetMask} e introduz {v:subnetMask} da mesma forma.",
+   "tip": "É o valor usado pela grande maioria dos routers."
+  },
+  "gateway": {
+   "title": "Introduz o gateway",
+   "text": "Seleciona {c:gatewayV4} e introduz o endereço IP do teu router, por exemplo {v:gateway}.",
+   "tip": "O endereço do router é frequentemente 192.168.1.1, 192.168.0.1 ou 192.168.1.254. Está indicado na etiqueta ou no manual do router."
+  },
+  "gatewayOffline": {
+   "title": "Introduz um gateway fictício",
+   "text": "Seleciona {c:gatewayV4} e introduz um endereço que não corresponda a nenhum dispositivo da tua rede, por exemplo {v:fakeGateway}. Sem um gateway válido, a consola deixa de ter acesso à Internet.",
+   "warning": "Não uses o endereço do router nem o de outro dispositivo. A consola só poderá comunicar com os dispositivos da tua rede local, por isso o servidor DNS tem de estar nessa rede."
+  },
+  "dnsMode": {
+   "title": "Define o DNS como manual",
+   "text": "Na secção {c:dns}, seleciona {c:dnsSettings} e escolhe {c:manual}."
+  },
+  "dnsPrimary": {
+   "title": "Introduz o DNS primário",
+   "text": "Seleciona {c:dnsPrimaryV4}. Apaga os zeros já presentes com a tecla ⌫ (ou {btn:B}), introduz {v:dnsPrimary} e confirma com {c:kbOk}.",
+   "tip": "Depois de confirmado, o endereço é apresentado com zeros, por exemplo {v:dnsPrimaryPadded}. É normal."
+  },
+  "autoConnect": {
+   "title": "Desativa a ligação automática",
+   "text": "Desce até ao fim da lista e desativa {c:autoConnect}. Não alteres {c:proxySettings} nem {c:mtu}."
+  },
+  "save": {
+   "title": "Guarda",
+   "text": "Seleciona {c:save} à direita do ecrã. Quando aparecer a mensagem {c:saved}, prime {btn:A}."
+  },
+  "done": {
+   "title": "Concluído!",
+   "text": "A ligação {v:connectionName} aparece agora na lista de redes. Como a ligação automática está desativada, seleciona-a nesta lista sempre que te quiseres ligar.",
+   "tip_offline": "É provável que a consola indique que não consegue aceder à Internet: é precisamente esse o objetivo do gateway fictício."
+  },
+  "doneWired": {
+   "title": "Concluído!",
+   "text": "As definições da ligação por cabo foram guardadas. Já podes ligar o cabo de rede. Como a ligação automática está desativada, seleciona {c:wiredConnection} e depois {c:wiredConnect} sempre que te quiseres ligar.",
+   "tip_offline": "É provável que a consola indique que não consegue aceder à Internet: é precisamente esse o objetivo do gateway fictício."
+  }
+ },
+ "console": {
+  "ok": "OK",
+  "back": "Anterior",
+  "quit": "Cancelar",
+  "enter": "Introduzir",
+  "newSearch": "Procurar novamente",
+  "caps": "Maiúsculas",
+  "space": "Espaço",
+  "enterKey": "Enter",
+  "kbOk": "OK",
+  "show": "Mostrar",
+  "systemSettings": "Definições da consola",
+  "menuSupport": "Assistência",
+  "menuAirplane": "Modo de voo",
+  "menuBrightness": "Luminosidade do ecrã",
+  "menuBluetoothAudio": "Áudio Bluetooth®",
+  "menuInternet": "Internet",
+  "menuParental": "Controlo parental",
+  "menuAccessibility": "Acessibilidade",
+  "internetSettings": "Definições de Internet",
+  "connection": "Estado da ligação",
+  "noConnection": "Sem ligação",
+  "macAddress": "Endereço MAC da consola",
+  "registeredNetworks": "Redes registadas",
+  "wiredConnection": "Ligação por cabo",
+  "wiredConnect": "Ligar por cabo",
+  "wiredEdit": "Alterar as definições",
+  "wiredReset": "Restabelecer definições",
+  "manualSetup": "Configuração manual",
+  "connectionName": "Nome da ligação",
+  "accessPoint": "Dispositivo de rede",
+  "ssid": "SSID",
+  "security": "Segurança",
+  "securityNone": "Nenhuma",
+  "securityWpa": "WPA-Personal",
+  "securityWpa2": "WPA2-Personal",
+  "securityWpa3": "WPA3-Personal",
+  "password": "Introduzir a palavra-passe",
+  "hiddenNetworks": "Ligação a redes ocultas",
+  "ipAddress": "Endereço IP",
+  "ipv6Connection": "Ligação IPv6",
+  "ipv4Settings": "Definições do endereço IPv4",
+  "automatic": "Modo automático",
+  "manual": "Modo manual",
+  "ipAddressV4": "Endereço IP (IPv4)",
+  "subnetMask": "Máscara de sub-rede",
+  "gatewayV4": "Gateway (IPv4)",
+  "dns": "DNS",
+  "dnsSettings": "Definições de DNS",
+  "dnsPrimaryV4": "DNS primário (IPv4)",
+  "dnsSecondaryV4": "DNS secundário (IPv4)",
+  "dnsPrimaryV6": "DNS primário (IPv6)",
+  "dnsSecondaryV6": "DNS secundário (IPv6)",
+  "proxy": "Proxy",
+  "proxySettings": "Definições proxy",
+  "mtu": "MTU",
+  "autoConnect": "Ligação automática",
+  "save": "Guardar",
+  "saved": "As definições foram guardadas.",
+  "promptDnsPrimary": "Introduz o DNS primário (IPv4).",
+  "promptDnsSecondary": "Introduz o DNS secundário (IPv4).",
+  "promptIpAddress": "Introduz o endereço IP (IPv4).",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertyuiop+",
+   "asdfghjklç:",
+   "zxcvbnm_,./"
+  ]
+ },
+ "wizard": {
+  "title": "Configurar a consola",
+  "counter": "Passo {n} de {total}",
+  "previous": "Anterior",
+  "next": "Seguinte",
+  "skip": "Saltar o tutorial",
+  "finish": "Concluir",
+  "open": "Assistente de configuração",
+  "connectionTitle": "Que ligação liga este PC à tua consola?",
+  "connectionText": "A consola terá de usar este endereço como DNS.",
+  "recommended": "recomendado",
+  "otherAddress": "Outro endereço",
+  "noInterface": "Nenhuma ligação de rede detetada: introduz o endereço IPv4 deste PC.",
+  "invalidAddress": "Introduz um endereço IPv4 deste PC, por exemplo 192.168.1.27.",
+  "restartNotice": "Os serviços estão a funcionar com {ip}. Se mudares de endereço, serão reiniciados no fim.",
+  "linkTitle": "Como vai a consola ser ligada à rede?",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "A consola liga-se ao Wi-Fi do teu router.",
+  "linkWired": "Cabo (Ethernet)",
+  "linkWiredText": "A consola vai ser ligada com um cabo de rede (base ou adaptador).",
+  "linkWiredWarning": "Faz estas definições antes de ligar o cabo de rede: assim que o cabo estiver ligado, a consola pode ligar-se sozinha com as definições predefinidas.",
+  "modeTitle": "Como queres configurar o endereço IP da consola?",
+  "examplesNote": "Os endereços fixos são exemplos: adapta-os à tua rede.",
+  "endTitle": "A consola está configurada.",
+  "endText": "Inicia os serviços e depois executa o teste de ligação na consola: ela aparecerá na lista.",
+  "endTextRunning": "Executa o teste de ligação na consola: ela aparecerá na lista.",
+  "start": "Iniciar DNS + HTTP",
+  "screenCaption": "Ecrã da consola (reprodução)"
+ }
+}

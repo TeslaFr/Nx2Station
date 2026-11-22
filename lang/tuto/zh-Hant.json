@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "自動取得IP位址",
+    "description": "最簡單的方式：由路由器分配IP位址，主機可以繼續連上網際網路。"
+   },
+   "static": {
+    "label": "固定IP（可連網）",
+    "description": "自行指定主機的IP位址，閘道器為您的路由器。"
+   },
+   "offline": {
+    "label": "固定IP（不連網）",
+    "description": "使用虛設的閘道器阻斷網際網路連線，只能連到區域網路。"
+   }
+  },
+  "summaryTitle": "需要套用的設定",
+  "tipLabel": "提示：",
+  "warningLabel": "注意："
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}：關閉",
+  "ipAuto": "{c:ipv4Settings}：{c:automatic}",
+  "ipStatic": "{c:ipv4Settings}：{c:manual}（位址 {v:staticIp}，遮罩 {v:subnetMask}）",
+  "gateway": "{c:gatewayV4}：{v:gateway}（路由器的位址）",
+  "gatewayOffline": "{c:gatewayV4}：{v:fakeGateway}（虛設位址，無法連上網際網路）",
+  "dns": "{c:dnsSettings}：{c:manual}（{c:dnsPrimaryV4} {v:dnsPrimary}）",
+  "autoConnect": "{c:autoConnect}：關閉"
+ },
+ "steps": {
+  "home": {
+   "title": "開啟設定",
+   "text": "在HOME選單中，選擇下方列的齒輪圖示{c:systemSettings}，然後按下{btn:A}。"
+  },
+  "internet": {
+   "title": "前往網路設定",
+   "text": "在左側選單中往下捲動到{c:menuInternet}，再選擇{c:internetSettings}。"
+  },
+  "wired": {
+   "title": "開啟有線連接的設定",
+   "text": "主機會搜尋附近的網路。在清單中選擇{c:wiredConnection}，然後在開啟的選單中選擇{c:wiredEdit}。",
+   "tip": "使用有線連接時，不需要輸入設定名稱，也不需要選擇Wi-Fi網路：只需變更主機唯一的有線連接。",
+   "warning": "請在插上網路線之前完成這些設定：網路線一旦插上，主機可能會以預設設定自動連線。"
+  },
+  "manual": {
+   "title": "選擇手動設定",
+   "text": "主機會搜尋附近的網路。清單出現後，捲動到最下方並選擇{c:manualSetup}。",
+   "tip": "請不要直接在清單中選擇您的網路：使用手動設定可以一次完成所有設定。"
+  },
+  "name": {
+   "title": "為連線命名",
+   "text": "選擇{c:connectionName}，輸入您想要的名稱，例如{v:connectionName}。按{c:kbOk}（或{btn:+}按鈕）確認。",
+   "tip": "此名稱僅用於在清單中辨識連線（最多15個字元）。"
+  },
+  "ssid": {
+   "title": "輸入網路名稱（SSID）",
+   "text": "選擇{c:ssid}，準確輸入路由器的Wi-Fi網路名稱，然後確認。",
+   "tip": "請注意大小寫和連字號。網路名稱通常印在路由器的標籤上。"
+  },
+  "security": {
+   "title": "選擇安全性類型",
+   "text": "選擇{c:security}，並選擇與路由器相同的類型。最常見的是**WPA2 Personal**。",
+   "tip": "您可以在路由器管理頁面的Wi-Fi區段查看此設定。若不確定，請先試試WPA2 Personal，連線失敗再試WPA3 Personal。"
+  },
+  "password": {
+   "title": "輸入Wi-Fi密碼",
+   "text": "選擇{c:password}，輸入路由器的Wi-Fi金鑰，然後按{c:kbOk}確認。",
+   "warning": "金鑰至少需要8個字元。若主機顯示密碼可能有誤，請檢查金鑰和所選的安全性類型。"
+  },
+  "ipv6": {
+   "title": "關閉IPv6",
+   "text": "往下捲動到{c:ipAddress}區段，關閉{c:ipv6Connection}：開關應變成灰色。",
+   "text_wired": "設定畫面會直接從{c:ipAddress}區段開始：關閉{c:ipv6Connection}，開關應變成灰色。"
+  },
+  "ipv4Mode": {
+   "title": "將IPv4位址設為手動",
+   "text": "在正下方選擇{c:ipv4Settings}，然後選擇{c:manual}。會出現三個新項目：{c:ipAddressV4}、{c:subnetMask}和{c:gatewayV4}。",
+   "tip": "此時{c:dnsSettings}也會自動變成{c:manual}，這是正常的。"
+  },
+  "ipAddress": {
+   "title": "輸入主機的IP位址",
+   "text": "選擇{c:ipAddressV4}。用⌫鍵（或{btn:B}）刪除已有的0，輸入{v:staticIp}，然後按{c:kbOk}確認。",
+   "tip": "請選擇路由器網路中未被使用的位址：前三組數字必須與路由器相同（例如{v:gateway}），最後一組數字不能與其他裝置重複。"
+  },
+  "subnetMask": {
+   "title": "輸入子網路遮罩",
+   "text": "選擇{c:subnetMask}，以相同方式輸入{v:subnetMask}。",
+   "tip": "絕大多數路由器都使用這個值。"
+  },
+  "gateway": {
+   "title": "輸入閘道器",
+   "text": "選擇{c:gatewayV4}，輸入路由器的IP位址，例如{v:gateway}。",
+   "tip": "路由器的位址通常是192.168.1.1、192.168.0.1或192.168.1.254，會標示在路由器的標籤或說明書上。"
+  },
+  "gatewayOffline": {
+   "title": "輸入虛設的閘道器",
+   "text": "選擇{c:gatewayV4}，輸入一個網路中沒有任何裝置使用的位址，例如{v:fakeGateway}。沒有有效的閘道器，主機就無法再連上網際網路。",
+   "warning": "請不要使用路由器或其他裝置的位址。主機只能與區域網路內的裝置通訊，因此DNS伺服器必須位於同一個網路中。"
+  },
+  "dnsMode": {
+   "title": "將DNS設為手動",
+   "text": "在{c:dns}區段中選擇{c:dnsSettings}，然後選擇{c:manual}。"
+  },
+  "dnsPrimary": {
+   "title": "輸入優先DNS",
+   "text": "選擇{c:dnsPrimaryV4}。用⌫鍵（或{btn:B}）刪除已有的0，輸入{v:dnsPrimary}，然後按{c:kbOk}確認。",
+   "tip": "確認後，位址會補0顯示，例如{v:dnsPrimaryPadded}，這是正常的。"
+  },
+  "autoConnect": {
+   "title": "關閉自動連接",
+   "text": "捲動到清單最下方，關閉{c:autoConnect}。請不要變更{c:proxySettings}和{c:mtu}。"
+  },
+  "save": {
+   "title": "儲存",
+   "text": "選擇畫面右側的{c:save}。出現{c:saved}訊息後，按下{btn:A}。"
+  },
+  "done": {
+   "title": "完成！",
+   "text": "連線{v:connectionName}現在會出現在網路清單中。由於已關閉自動連接，想連線時請在此清單中選擇它。",
+   "tip_offline": "主機可能會顯示無法連上網際網路：這正是虛設閘道器的用途。"
+  },
+  "doneWired": {
+   "title": "完成！",
+   "text": "有線連接的設定已儲存。現在可以插上網路線了。由於已關閉自動連接，想連線時請選擇{c:wiredConnection}，再選擇{c:wiredConnect}。",
+   "tip_offline": "主機可能會顯示無法連上網際網路：這正是虛設閘道器的用途。"
+  }
+ },
+ "console": {
+  "ok": "決定",
+  "back": "返回",
+  "quit": "取消",
+  "enter": "輸入",
+  "newSearch": "重新搜尋",
+  "caps": "大寫",
+  "space": "空格",
+  "enterKey": "換行",
+  "kbOk": "OK",
+  "show": "顯示",
+  "systemSettings": "設定",
+  "menuSupport": "支援",
+  "menuAirplane": "飛航模式",
+  "menuBrightness": "螢幕亮度",
+  "menuBluetoothAudio": "Bluetooth®音訊",
+  "menuInternet": "網路",
+  "menuParental": "家長監護設定",
+  "menuAccessibility": "輔助使用",
+  "internetSettings": "網路設定",
+  "connection": "連接狀態",
+  "noConnection": "尚未連接",
+  "macAddress": "主機的MAC位址",
+  "registeredNetworks": "已登錄的網路",
+  "wiredConnection": "有線連接",
+  "wiredConnect": "採用有線連接網路",
+  "wiredEdit": "更改設定",
+  "wiredReset": "初始化設定",
+  "manualSetup": "手動設定",
+  "connectionName": "設定名稱",
+  "accessPoint": "存取點",
+  "ssid": "SSID",
+  "security": "安全性",
+  "securityNone": "無",
+  "securityWpa": "WPA Personal",
+  "securityWpa2": "WPA2 Personal",
+  "securityWpa3": "WPA3 Personal",
+  "password": "輸入密碼",
+  "hiddenNetworks": "連接到隱藏的網路",
+  "ipAddress": "IP位址",
+  "ipv6Connection": "IPv6連接",
+  "ipv4Settings": "IPv4位址設定",
+  "automatic": "自動",
+  "manual": "手動",
+  "ipAddressV4": "IP位址（IPv4）",
+  "subnetMask": "子網路遮罩",
+  "gatewayV4": "閘道器（IPv4）",
+  "dns": "DNS",
+  "dnsSettings": "DNS設定",
+  "dnsPrimaryV4": "優先DNS（IPv4）",
+  "dnsSecondaryV4": "替代DNS（IPv4）",
+  "dnsPrimaryV6": "優先DNS（IPv6）",
+  "dnsSecondaryV6": "替代DNS（IPv6）",
+  "proxy": "Proxy",
+  "proxySettings": "代理伺服器設定",
+  "mtu": "MTU",
+  "autoConnect": "自動連接",
+  "save": "儲存",
+  "saved": "已儲存設定。",
+  "promptDnsPrimary": "請輸入優先DNS（IPv4）。",
+  "promptDnsSecondary": "請輸入替代DNS（IPv4）。",
+  "promptIpAddress": "請輸入IP位址（IPv4）。",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertyuiop+",
+   "asdfghjkl_:",
+   "zxcvbnm,.-/"
+  ]
+ },
+ "wizard": {
+  "title": "設定主機",
+  "counter": "第{n}步，共{total}步",
+  "previous": "上一步",
+  "next": "下一步",
+  "skip": "略過教學",
+  "finish": "完成",
+  "open": "設定精靈",
+  "connectionTitle": "這台電腦透過哪個連線與主機相連？",
+  "connectionText": "主機需要使用此位址作為DNS。",
+  "recommended": "建議",
+  "otherAddress": "其他位址",
+  "noInterface": "未偵測到網路連線：請輸入這台電腦的IPv4位址。",
+  "invalidAddress": "請輸入這台電腦的IPv4位址，例如192.168.1.27。",
+  "restartNotice": "服務目前使用{ip}執行。變更位址後，服務將在最後重新啟動。",
+  "linkTitle": "主機將如何連接到網路？",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "主機連接到路由器的Wi-Fi。",
+  "linkWired": "有線（乙太網路）",
+  "linkWiredText": "主機將透過網路線連接（使用底座或轉接器）。",
+  "linkWiredWarning": "請在插上網路線之前完成這些設定：網路線一旦插上，主機可能會以預設設定自動連線。",
+  "modeTitle": "要如何設定主機的IP位址？",
+  "examplesNote": "固定位址僅為範例：請依您的網路調整。",
+  "endTitle": "主機已設定完成。",
+  "endText": "請啟動服務，然後在主機上執行連線測試：主機會出現在清單中。",
+  "endTextRunning": "請在主機上執行連線測試：主機會出現在清單中。",
+  "start": "啟動DNS + HTTP",
+  "screenCaption": "主機畫面（重現）"
+ }
+}

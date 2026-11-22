@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "自动获取IP地址",
+    "description": "最简单的方式：由路由器分配IP地址，主机可以继续访问互联网。"
+   },
+   "static": {
+    "label": "固定IP（可联网）",
+    "description": "自行指定主机的IP地址，网关为您的路由器。"
+   },
+   "offline": {
+    "label": "固定IP（不联网）",
+    "description": "使用虚设的网关阻断互联网访问，只能访问局域网。"
+   }
+  },
+  "summaryTitle": "需要应用的设置",
+  "tipLabel": "提示：",
+  "warningLabel": "注意："
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}：关闭",
+  "ipAuto": "{c:ipv4Settings}：{c:automatic}",
+  "ipStatic": "{c:ipv4Settings}：{c:manual}（地址 {v:staticIp}，掩码 {v:subnetMask}）",
+  "gateway": "{c:gatewayV4}：{v:gateway}（路由器的地址）",
+  "gatewayOffline": "{c:gatewayV4}：{v:fakeGateway}（虚设地址，无法访问互联网）",
+  "dns": "{c:dnsSettings}：{c:manual}（{c:dnsPrimaryV4} {v:dnsPrimary}）",
+  "autoConnect": "{c:autoConnect}：关闭"
+ },
+ "steps": {
+  "home": {
+   "title": "打开设置",
+   "text": "在HOME菜单中，选择底部栏的齿轮图标{c:systemSettings}，然后按{btn:A}。"
+  },
+  "internet": {
+   "title": "进入互联网设置",
+   "text": "在左侧菜单中向下滚动到{c:menuInternet}，然后选择{c:internetSettings}。"
+  },
+  "wired": {
+   "title": "打开有线连接的设置",
+   "text": "主机会搜索附近的网络。在列表中选择{c:wiredConnection}，然后在弹出的菜单中选择{c:wiredEdit}。",
+   "tip": "使用有线连接时，无需输入网络名称，也无需选择Wi-Fi网络：只需修改主机唯一的有线连接。",
+   "warning": "请在插上网线之前完成这些设置：网线一旦插上，主机可能会使用默认设置自动连接。"
+  },
+  "manual": {
+   "title": "选择手动设置",
+   "text": "主机会搜索附近的网络。列表出现后，滚动到最下方并选择{c:manualSetup}。",
+   "tip": "请不要直接在列表中选择您的网络：使用手动设置可以一次完成所有设置。"
+  },
+  "name": {
+   "title": "为连接命名",
+   "text": "选择{c:connectionName}，输入您喜欢的名称，例如{v:connectionName}。按{c:kbOk}（或{btn:+}按钮）确认。",
+   "tip": "该名称仅用于在列表中识别连接（最多15个字符）。"
+  },
+  "ssid": {
+   "title": "输入网络名称（SSID）",
+   "text": "选择{c:ssid}，准确输入路由器的Wi-Fi网络名称，然后确认。",
+   "tip": "请注意大小写和连字符。网络名称通常印在路由器的标签上。"
+  },
+  "security": {
+   "title": "选择安全类型",
+   "text": "选择{c:security}，并选择与路由器相同的类型。最常见的是**WPA2 Personal**。",
+   "tip": "您可以在路由器管理页面的Wi-Fi部分查看此设置。如不确定，请先尝试WPA2 Personal，连接失败再尝试WPA3 Personal。"
+  },
+  "password": {
+   "title": "输入Wi-Fi密码",
+   "text": "选择{c:password}，输入路由器的Wi-Fi密钥，然后按{c:kbOk}确认。",
+   "warning": "密钥至少需要8个字符。如果主机提示密码可能有误，请检查密钥和所选的安全类型。"
+  },
+  "ipv6": {
+   "title": "关闭IPv6",
+   "text": "向下滚动到{c:ipAddress}部分，关闭{c:ipv6Connection}：开关应变为灰色。",
+   "text_wired": "设置界面会直接从{c:ipAddress}部分开始：关闭{c:ipv6Connection}，开关应变为灰色。"
+  },
+  "ipv4Mode": {
+   "title": "将IPv4地址设为手动",
+   "text": "在正下方选择{c:ipv4Settings}，然后选择{c:manual}。会出现三个新项目：{c:ipAddressV4}、{c:subnetMask}和{c:gatewayV4}。",
+   "tip": "此时{c:dnsSettings}也会自动变为{c:manual}，这是正常的。"
+  },
+  "ipAddress": {
+   "title": "输入主机的IP地址",
+   "text": "选择{c:ipAddressV4}。用⌫键（或{btn:B}）删除已有的0，输入{v:staticIp}，然后按{c:kbOk}确认。",
+   "tip": "请选择路由器网络中未被使用的地址：前三组数字必须与路由器相同（例如{v:gateway}），最后一组数字不能与其他设备重复。"
+  },
+  "subnetMask": {
+   "title": "输入子网掩码",
+   "text": "选择{c:subnetMask}，用同样的方法输入{v:subnetMask}。",
+   "tip": "绝大多数路由器都使用这个值。"
+  },
+  "gateway": {
+   "title": "输入网关",
+   "text": "选择{c:gatewayV4}，输入路由器的IP地址，例如{v:gateway}。",
+   "tip": "路由器的地址通常是192.168.1.1、192.168.0.1或192.168.31.1，标注在路由器的标签或说明书上。"
+  },
+  "gatewayOffline": {
+   "title": "输入虚设的网关",
+   "text": "选择{c:gatewayV4}，输入一个网络中没有任何设备使用的地址，例如{v:fakeGateway}。没有有效的网关，主机将无法再访问互联网。",
+   "warning": "请不要使用路由器或其他设备的地址。主机只能与局域网内的设备通信，因此DNS服务器必须位于同一网络中。"
+  },
+  "dnsMode": {
+   "title": "将DNS设为手动",
+   "text": "在{c:dns}部分选择{c:dnsSettings}，然后选择{c:manual}。"
+  },
+  "dnsPrimary": {
+   "title": "输入首选DNS",
+   "text": "选择{c:dnsPrimaryV4}。用⌫键（或{btn:B}）删除已有的0，输入{v:dnsPrimary}，然后按{c:kbOk}确认。",
+   "tip": "确认后，地址会补0显示，例如{v:dnsPrimaryPadded}，这是正常的。"
+  },
+  "autoConnect": {
+   "title": "关闭自动连接",
+   "text": "滚动到列表最下方，关闭{c:autoConnect}。请不要更改{c:proxySettings}和{c:mtu}。"
+  },
+  "save": {
+   "title": "保存",
+   "text": "选择画面右侧的{c:save}。出现{c:saved}提示后，按{btn:A}。"
+  },
+  "done": {
+   "title": "完成！",
+   "text": "连接{v:connectionName}现在会出现在网络列表中。由于已关闭自动连接，需要连接时请在此列表中选择它。",
+   "tip_offline": "主机可能会提示无法访问互联网：这正是虚设网关的作用。"
+  },
+  "doneWired": {
+   "title": "完成！",
+   "text": "有线连接的设置已保存。现在可以插上网线了。由于已关闭自动连接，需要连接时请选择{c:wiredConnection}，然后选择{c:wiredConnect}。",
+   "tip_offline": "主机可能会提示无法访问互联网：这正是虚设网关的作用。"
+  }
+ },
+ "console": {
+  "ok": "确定",
+  "back": "返回",
+  "quit": "取消",
+  "enter": "输入",
+  "newSearch": "重新搜索",
+  "caps": "大写",
+  "space": "空格",
+  "enterKey": "换行",
+  "kbOk": "OK",
+  "show": "显示",
+  "systemSettings": "设置",
+  "menuSupport": "支持",
+  "menuAirplane": "飞行模式",
+  "menuBrightness": "画面亮度",
+  "menuBluetoothAudio": "蓝牙音频",
+  "menuInternet": "互联网",
+  "menuParental": "家长监护设置",
+  "menuAccessibility": "辅助功能",
+  "internetSettings": "互联网设置",
+  "connection": "连接状态",
+  "noConnection": "未连接",
+  "macAddress": "主机的MAC地址",
+  "registeredNetworks": "已添加的网络",
+  "wiredConnection": "有线连接",
+  "wiredConnect": "通过有线连接互联网",
+  "wiredEdit": "更改设置",
+  "wiredReset": "初始化设置",
+  "manualSetup": "手动设置",
+  "connectionName": "网络名称",
+  "accessPoint": "无线接入点",
+  "ssid": "SSID",
+  "security": "安全性",
+  "securityNone": "无",
+  "securityWpa": "WPA Personal",
+  "securityWpa2": "WPA2 Personal",
+  "securityWpa3": "WPA3 Personal",
+  "password": "输入密码",
+  "hiddenNetworks": "连接到隐藏的网络",
+  "ipAddress": "IP地址",
+  "ipv6Connection": "IPv6连接",
+  "ipv4Settings": "IPv4地址设置",
+  "automatic": "自动",
+  "manual": "手动",
+  "ipAddressV4": "IP地址（IPv4）",
+  "subnetMask": "子网掩码",
+  "gatewayV4": "网关（IPv4）",
+  "dns": "DNS",
+  "dnsSettings": "DNS设置",
+  "dnsPrimaryV4": "首选DNS（IPv4）",
+  "dnsSecondaryV4": "备用DNS（IPv4）",
+  "dnsPrimaryV6": "首选DNS（IPv6）",
+  "dnsSecondaryV6": "备用DNS（IPv6）",
+  "proxy": "代理服务器",
+  "proxySettings": "代理服务器设置",
+  "mtu": "MTU",
+  "autoConnect": "自动连接",
+  "save": "保存",
+  "saved": "已保存设置。",
+  "promptDnsPrimary": "请输入首选DNS（IPv4）。",
+  "promptDnsSecondary": "请输入备用DNS（IPv4）。",
+  "promptIpAddress": "请输入IP地址（IPv4）。",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertyuiop+",
+   "asdfghjkl_:",
+   "zxcvbnm,.-/"
+  ]
+ },
+ "wizard": {
+  "title": "设置主机",
+  "counter": "第{n}步，共{total}步",
+  "previous": "上一步",
+  "next": "下一步",
+  "skip": "跳过教程",
+  "finish": "完成",
+  "open": "设置向导",
+  "connectionTitle": "这台电脑通过哪个连接与主机相连？",
+  "connectionText": "主机需要使用此地址作为DNS。",
+  "recommended": "推荐",
+  "otherAddress": "其他地址",
+  "noInterface": "未检测到网络连接：请输入这台电脑的IPv4地址。",
+  "invalidAddress": "请输入这台电脑的IPv4地址，例如192.168.1.27。",
+  "restartNotice": "服务当前使用{ip}运行。更改地址后，服务将在最后重新启动。",
+  "linkTitle": "主机将如何连接到网络？",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "主机连接到路由器的Wi-Fi。",
+  "linkWired": "有线（以太网）",
+  "linkWiredText": "主机将通过网线连接（使用底座或转接器）。",
+  "linkWiredWarning": "请在插上网线之前完成这些设置：网线一旦插上，主机可能会使用默认设置自动连接。",
+  "modeTitle": "要如何设置主机的IP地址？",
+  "examplesNote": "固定地址仅为示例：请根据您的网络进行调整。",
+  "endTitle": "主机已设置完成。",
+  "endText": "请启动服务，然后在主机上进行连接测试：主机会出现在列表中。",
+  "endTextRunning": "请在主机上进行连接测试：主机会出现在列表中。",
+  "start": "启动DNS + HTTP",
+  "screenCaption": "主机画面（再现）"
+ }
+}

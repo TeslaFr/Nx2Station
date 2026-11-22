@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "IP 주소 자동 설정",
+    "description": "가장 간단한 방법입니다. 공유기가 IP 주소를 할당하며, 본체는 계속 인터넷에 접속할 수 있습니다."
+   },
+   "static": {
+    "label": "고정 IP(인터넷 사용)",
+    "description": "본체의 IP 주소를 직접 정합니다. 게이트웨이는 공유기입니다."
+   },
+   "offline": {
+    "label": "고정 IP(인터넷 차단)",
+    "description": "가짜 게이트웨이로 인터넷 접속을 차단합니다. 로컬 네트워크에만 접속할 수 있습니다."
+   }
+  },
+  "summaryTitle": "적용할 설정",
+  "tipLabel": "팁:",
+  "warningLabel": "주의:"
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}: OFF",
+  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
+  "ipStatic": "{c:ipv4Settings}: {c:manual} — 주소 {v:staticIp}, 마스크 {v:subnetMask}",
+  "gateway": "{c:gatewayV4}: {v:gateway}(공유기 주소)",
+  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway}(가짜 주소, 인터넷 접속 불가)",
+  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
+  "autoConnect": "{c:autoConnect}: OFF"
+ },
+ "steps": {
+  "home": {
+   "title": "설정 열기",
+   "text": "HOME 메뉴 아래쪽 바에서 톱니바퀴 모양의 {c:systemSettings} 아이콘을 선택한 후 {btn:A} 버튼을 누르십시오."
+  },
+  "internet": {
+   "title": "인터넷 설정 열기",
+   "text": "왼쪽 메뉴에서 {c:menuInternet} 항목까지 내려간 후 {c:internetSettings} 항목을 선택하십시오."
+  },
+  "wired": {
+   "title": "유선 접속 설정 열기",
+   "text": "본체가 주변 네트워크를 검색합니다. 목록에서 {c:wiredConnection} 항목을 선택한 후 표시되는 메뉴에서 {c:wiredEdit}을 선택하십시오.",
+   "tip": "유선 접속에서는 설정명이나 Wi-Fi 네트워크를 고를 필요가 없습니다. 본체에 하나뿐인 유선 접속 설정을 변경합니다.",
+   "warning": "LAN 케이블을 연결하기 전에 이 설정을 하십시오. 케이블을 연결하면 본체가 기본 설정으로 자동 접속할 수 있습니다."
+  },
+  "manual": {
+   "title": "수동으로 설정 선택",
+   "text": "본체가 주변 네트워크를 검색합니다. 목록이 표시되면 맨 아래로 내려가 {c:manualSetup} 항목을 선택하십시오.",
+   "tip": "목록에서 네트워크를 바로 선택하지 마십시오. 수동으로 설정하면 모든 항목을 한 번에 설정할 수 있습니다."
+  },
+  "name": {
+   "title": "설정명 입력",
+   "text": "{c:connectionName} 항목을 선택하고 원하는 이름을 입력하십시오(예: {v:connectionName}). {c:kbOk}(또는 {btn:+} 버튼)로 확정합니다.",
+   "tip": "이 이름은 목록에서 접속 설정을 구분하는 데만 사용됩니다(최대 15자)."
+  },
+  "ssid": {
+   "title": "네트워크 이름(SSID) 입력",
+   "text": "{c:ssid} 항목을 선택하고 공유기의 Wi-Fi 네트워크 이름을 정확히 입력한 후 확정하십시오.",
+   "tip": "대문자, 소문자, 하이픈까지 정확히 입력하십시오. 네트워크 이름은 보통 공유기 라벨에 적혀 있습니다."
+  },
+  "security": {
+   "title": "보안 방식 선택",
+   "text": "{c:security} 항목을 선택하고 공유기와 같은 보안 방식을 고르십시오. 가장 일반적인 것은 **WPA2 Personal**입니다.",
+   "tip": "이 설정은 공유기 관리 페이지의 Wi-Fi 항목에서 확인할 수 있습니다. 잘 모르겠다면 먼저 WPA2 Personal을 시도하고, 접속에 실패하면 WPA3 Personal을 시도하십시오."
+  },
+  "password": {
+   "title": "Wi-Fi 암호 입력",
+   "text": "{c:password} 항목을 선택하고 공유기의 Wi-Fi 키를 입력한 후 {c:kbOk}로 확정하십시오.",
+   "warning": "키는 8자 이상이어야 합니다. 암호가 틀렸을 수 있다는 메시지가 표시되면 키와 선택한 보안 방식을 확인하십시오."
+  },
+  "ipv6": {
+   "title": "IPv6 끄기",
+   "text": "{c:ipAddress} 항목까지 내려가 {c:ipv6Connection} 항목을 OFF로 하십시오(스위치가 회색이 됩니다).",
+   "text_wired": "설정 화면은 바로 {c:ipAddress} 항목부터 시작합니다. {c:ipv6Connection} 항목을 OFF로 하십시오(스위치가 회색이 됩니다)."
+  },
+  "ipv4Mode": {
+   "title": "IPv4 주소를 수동으로 설정",
+   "text": "바로 아래의 {c:ipv4Settings} 항목을 선택하고 {c:manual}을 고르십시오. {c:ipAddressV4}, {c:subnetMask}, {c:gatewayV4} 항목이 새로 표시됩니다.",
+   "tip": "이때 {c:dnsSettings} 항목도 자동으로 {c:manual}으로 바뀝니다. 정상입니다."
+  },
+  "ipAddress": {
+   "title": "본체의 IP 주소 입력",
+   "text": "{c:ipAddressV4} 항목을 선택하십시오. ⌫ 키(또는 {btn:B})로 입력되어 있는 0을 지우고 {v:staticIp}을(를) 입력한 후 {c:kbOk}로 확정하십시오.",
+   "tip": "공유기 네트워크에서 사용되지 않는 주소를 고르십시오. 앞의 숫자 3개는 공유기 주소와 같아야 하며(예: {v:gateway}), 마지막 숫자는 다른 기기가 사용하지 않는 것이어야 합니다."
+  },
+  "subnetMask": {
+   "title": "서브넷 마스크 입력",
+   "text": "{c:subnetMask} 항목을 선택하고 같은 방법으로 {v:subnetMask}을(를) 입력하십시오.",
+   "tip": "대부분의 공유기에서 사용하는 값입니다."
+  },
+  "gateway": {
+   "title": "게이트웨이 입력",
+   "text": "{c:gatewayV4} 항목을 선택하고 공유기의 IP 주소를 입력하십시오(예: {v:gateway}).",
+   "tip": "공유기 주소는 보통 192.168.0.1, 192.168.1.1 또는 192.168.219.1입니다. 공유기 라벨이나 설명서에 적혀 있습니다."
+  },
+  "gatewayOffline": {
+   "title": "가짜 게이트웨이 입력",
+   "text": "{c:gatewayV4} 항목을 선택하고 네트워크의 어떤 기기도 사용하지 않는 주소를 입력하십시오(예: {v:fakeGateway}). 유효한 게이트웨이가 없으므로 본체는 더 이상 인터넷에 접속할 수 없습니다.",
+   "warning": "공유기나 다른 기기의 주소는 사용하지 마십시오. 본체는 로컬 네트워크의 기기와만 통신할 수 있으므로 DNS 서버도 같은 네트워크에 있어야 합니다."
+  },
+  "dnsMode": {
+   "title": "DNS를 수동으로 설정",
+   "text": "{c:dns} 항목에서 {c:dnsSettings} 항목을 선택하고 {c:manual}을 고르십시오."
+  },
+  "dnsPrimary": {
+   "title": "우선 DNS 입력",
+   "text": "{c:dnsPrimaryV4} 항목을 선택하십시오. ⌫ 키(또는 {btn:B})로 입력되어 있는 0을 지우고 {v:dnsPrimary}을(를) 입력한 후 {c:kbOk}로 확정하십시오.",
+   "tip": "확정하면 주소가 {v:dnsPrimaryPadded}처럼 0이 채워진 형태로 표시됩니다. 정상입니다."
+  },
+  "autoConnect": {
+   "title": "자동 접속 끄기",
+   "text": "목록 맨 아래로 내려가 {c:autoConnect} 항목을 OFF로 하십시오. {c:proxySettings} 항목과 {c:mtu} 항목은 변경하지 마십시오."
+  },
+  "save": {
+   "title": "저장",
+   "text": "화면 오른쪽의 {c:save} 버튼을 선택하십시오. {c:saved} 메시지가 표시되면 {btn:A} 버튼을 누르십시오."
+  },
+  "done": {
+   "title": "완료!",
+   "text": "{v:connectionName} 접속 설정이 이제 네트워크 목록에 표시됩니다. 자동 접속을 OFF로 했으므로, 접속하려면 이 목록에서 선택하십시오.",
+   "tip_offline": "본체에 인터넷에 접속할 수 없다는 메시지가 표시될 것입니다. 이것이 바로 가짜 게이트웨이의 목적입니다."
+  },
+  "doneWired": {
+   "title": "완료!",
+   "text": "유선 접속 설정이 저장되었습니다. 이제 LAN 케이블을 연결해도 됩니다. 자동 접속을 OFF로 했으므로, 접속하려면 {c:wiredConnection} 항목을 선택한 후 {c:wiredConnect}을 선택하십시오.",
+   "tip_offline": "본체에 인터넷에 접속할 수 없다는 메시지가 표시될 것입니다. 이것이 바로 가짜 게이트웨이의 목적입니다."
+  }
+ },
+ "console": {
+  "ok": "결정",
+  "back": "뒤로",
+  "quit": "취소",
+  "enter": "입력",
+  "newSearch": "재검색",
+  "caps": "대문자",
+  "space": "스페이스",
+  "enterKey": "줄 바꿈",
+  "kbOk": "OK",
+  "show": "표시",
+  "systemSettings": "설정",
+  "menuSupport": "서포트",
+  "menuAirplane": "비행기 모드",
+  "menuBrightness": "화면 밝기",
+  "menuBluetoothAudio": "Bluetooth® 오디오",
+  "menuInternet": "인터넷",
+  "menuParental": "Parental Controls",
+  "menuAccessibility": "접근성",
+  "internetSettings": "인터넷 설정",
+  "connection": "접속 상황",
+  "noConnection": "접속되어 있지 않습니다",
+  "macAddress": "본체의 MAC 주소",
+  "registeredNetworks": "등록한 네트워크",
+  "wiredConnection": "유선 접속",
+  "wiredConnect": "유선으로 인터넷에 접속",
+  "wiredEdit": "설정 변경",
+  "wiredReset": "설정 초기화",
+  "manualSetup": "수동으로 설정",
+  "connectionName": "설정명",
+  "accessPoint": "액세스 포인트",
+  "ssid": "SSID",
+  "security": "보안",
+  "securityNone": "없음",
+  "securityWpa": "WPA Personal",
+  "securityWpa2": "WPA2 Personal",
+  "securityWpa3": "WPA3 Personal",
+  "password": "암호 입력",
+  "hiddenNetworks": "스텔스 설정 네트워크에 접속",
+  "ipAddress": "IP 주소",
+  "ipv6Connection": "IPv6 접속",
+  "ipv4Settings": "IPv4 주소 설정",
+  "automatic": "자동",
+  "manual": "수동",
+  "ipAddressV4": "IP 주소(IPv4)",
+  "subnetMask": "서브넷 마스크",
+  "gatewayV4": "게이트웨이(IPv4)",
+  "dns": "DNS",
+  "dnsSettings": "DNS 설정",
+  "dnsPrimaryV4": "우선 DNS(IPv4)",
+  "dnsSecondaryV4": "대체 DNS(IPv4)",
+  "dnsPrimaryV6": "우선 DNS(IPv6)",
+  "dnsSecondaryV6": "대체 DNS(IPv6)",
+  "proxy": "Proxy",
+  "proxySettings": "Proxy 설정",
+  "mtu": "MTU",
+  "autoConnect": "자동으로 접속",
+  "save": "저장",
+  "saved": "설정을 저장했습니다.",
+  "promptDnsPrimary": "우선 DNS(IPv4)를 입력해 주십시오.",
+  "promptDnsSecondary": "대체 DNS(IPv4)를 입력해 주십시오.",
+  "promptIpAddress": "IP 주소(IPv4)를 입력해 주십시오.",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertyuiop+",
+   "asdfghjkl_:",
+   "zxcvbnm,.-/"
+  ]
+ },
+ "wizard": {
+  "title": "본체 설정",
+  "counter": "{n}/{total}단계",
+  "previous": "이전",
+  "next": "다음",
+  "skip": "튜토리얼 건너뛰기",
+  "finish": "완료",
+  "open": "설정 도우미",
+  "connectionTitle": "이 PC와 본체는 어떤 연결로 이어져 있습니까?",
+  "connectionText": "본체는 이 주소를 DNS로 사용해야 합니다.",
+  "recommended": "권장",
+  "otherAddress": "다른 주소",
+  "noInterface": "네트워크 연결이 감지되지 않았습니다. 이 PC의 IPv4 주소를 입력하십시오.",
+  "invalidAddress": "이 PC의 IPv4 주소를 입력하십시오(예: 192.168.1.27).",
+  "restartNotice": "서비스가 {ip} 주소로 실행 중입니다. 주소를 변경하면 마지막에 서비스가 다시 시작됩니다.",
+  "linkTitle": "본체를 네트워크에 어떻게 연결하시겠습니까?",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "본체가 공유기의 Wi-Fi에 접속합니다.",
+  "linkWired": "유선(이더넷)",
+  "linkWiredText": "본체를 LAN 케이블로 연결합니다(독 또는 어댑터 사용).",
+  "linkWiredWarning": "LAN 케이블을 연결하기 전에 이 설정을 하십시오. 케이블을 연결하면 본체가 기본 설정으로 자동 접속할 수 있습니다.",
+  "modeTitle": "본체의 IP 주소를 어떻게 설정하시겠습니까?",
+  "examplesNote": "고정 주소는 예시입니다. 사용 중인 네트워크에 맞게 변경하십시오.",
+  "endTitle": "본체 설정이 완료되었습니다.",
+  "endText": "서비스를 시작한 후 본체에서 접속 테스트를 실행하십시오. 본체가 목록에 표시됩니다.",
+  "endTextRunning": "본체에서 접속 테스트를 실행하십시오. 본체가 목록에 표시됩니다.",
+  "start": "DNS + HTTP 시작",
+  "screenCaption": "본체 화면(재현)"
+ }
+}

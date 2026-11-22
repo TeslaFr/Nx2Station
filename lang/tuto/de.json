@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "Automatische IP-Adresse",
+    "description": "Am einfachsten: Dein Router vergibt die IP-Adresse. Die Konsole behält den Internetzugang."
+   },
+   "static": {
+    "label": "Feste IP mit Internet",
+    "description": "Du legst die IP-Adresse der Konsole selbst fest. Das Gateway ist dein Router."
+   },
+   "offline": {
+    "label": "Feste IP ohne Internet",
+    "description": "Ein Schein-Gateway sperrt den Internetzugang. Nur das lokale Netzwerk bleibt erreichbar."
+   }
+  },
+  "summaryTitle": "Vorzunehmende Einstellungen",
+  "tipLabel": "Tipp:",
+  "warningLabel": "Wichtig:"
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}: aus",
+  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
+  "ipStatic": "{c:ipv4Settings}: {c:manual} – Adresse {v:staticIp}, Maske {v:subnetMask}",
+  "gateway": "{c:gatewayV4}: {v:gateway} (Adresse deines Routers)",
+  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (Schein-Adresse, kein Internetzugang)",
+  "dns": "{c:dnsSettings}: {c:manual} – {c:dnsPrimaryV4} {v:dnsPrimary}",
+  "autoConnect": "{c:autoConnect}: aus"
+ },
+ "steps": {
+  "home": {
+   "title": "Systemeinstellungen öffnen",
+   "text": "Wähle im HOME-Menü das Zahnrad-Symbol {c:systemSettings} in der unteren Leiste aus und drücke {btn:A}."
+  },
+  "internet": {
+   "title": "Interneteinstellungen öffnen",
+   "text": "Scrolle im linken Menü zu {c:menuInternet} und wähle dann {c:internetSettings}."
+  },
+  "wired": {
+   "title": "Einstellungen der LAN-Verbindung öffnen",
+   "text": "Die Konsole sucht nach Netzwerken in der Nähe. Wähle in der Liste {c:wiredConnection} und dann im Menü, das sich öffnet, {c:wiredEdit}.",
+   "tip": "Per Kabel gibt es weder einen Verbindungsnamen noch ein WLAN zur Auswahl: Du änderst die einzige LAN-Verbindung der Konsole.",
+   "warning": "Nimm diese Einstellungen vor, bevor du das Netzwerkkabel einsteckst: Sobald das Kabel eingesteckt ist, kann sich die Konsole mit ihren Standardeinstellungen von selbst verbinden."
+  },
+  "manual": {
+   "title": "Manuelles Setup wählen",
+   "text": "Die Konsole sucht nach Netzwerken in der Nähe. Sobald die Liste erscheint, scrolle ganz nach unten und wähle {c:manualSetup}.",
+   "tip": "Wähle dein Netzwerk nicht direkt in der Liste aus: Über das manuelle Setup kannst du alles auf einmal einstellen."
+  },
+  "name": {
+   "title": "Verbindung benennen",
+   "text": "Wähle {c:connectionName} und gib einen beliebigen Namen ein, zum Beispiel {v:connectionName}. Bestätige mit {c:kbOk} (oder der {btn:+}-Taste).",
+   "tip": "Der Name dient nur dazu, die Verbindung in der Liste wiederzuerkennen (max. 15 Zeichen)."
+  },
+  "ssid": {
+   "title": "Netzwerknamen (SSID) eingeben",
+   "text": "Wähle {c:ssid}, gib den genauen Namen des WLANs deines Routers ein und bestätige.",
+   "tip": "Achte auf Groß- und Kleinschreibung sowie Bindestriche. Der Netzwerkname steht meist auf dem Aufkleber des Routers."
+  },
+  "security": {
+   "title": "Sicherheitstyp wählen",
+   "text": "Wähle {c:security} und denselben Sicherheitstyp wie bei deinem Router. Am häufigsten ist **WPA2-Personal**.",
+   "tip": "Du findest diese Einstellung in der Benutzeroberfläche deines Routers im WLAN-Bereich. Im Zweifel probiere zuerst WPA2-Personal und, falls die Verbindung fehlschlägt, WPA3-Personal."
+  },
+  "password": {
+   "title": "WLAN-Passwort eingeben",
+   "text": "Wähle {c:password}, gib den WLAN-Schlüssel deines Routers ein und bestätige mit {c:kbOk}.",
+   "warning": "Der Schlüssel muss mindestens 8 Zeichen lang sein. Meldet die Konsole, dass das Passwort falsch sein könnte, überprüfe den Schlüssel und den gewählten Sicherheitstyp."
+  },
+  "ipv6": {
+   "title": "IPv6 deaktivieren",
+   "text": "Scrolle zum Abschnitt {c:ipAddress} und deaktiviere {c:ipv6Connection}: Der Schalter muss grau werden.",
+   "text_wired": "Das Formular öffnet sich direkt beim Abschnitt {c:ipAddress}: Deaktiviere {c:ipv6Connection}, der Schalter muss grau werden."
+  },
+  "ipv4Mode": {
+   "title": "IPv4-Adresse auf manuell stellen",
+   "text": "Wähle direkt darunter {c:ipv4Settings} und dann {c:manual}. Es erscheinen drei neue Zeilen: {c:ipAddressV4}, {c:subnetMask} und {c:gatewayV4}.",
+   "tip": "{c:dnsSettings} wechselt dabei automatisch auf {c:manual}. Das ist normal."
+  },
+  "ipAddress": {
+   "title": "IP-Adresse der Konsole eingeben",
+   "text": "Wähle {c:ipAddressV4}. Lösche die vorhandenen Nullen mit der Taste ⌫ (oder {btn:B}), gib {v:staticIp} ein und bestätige mit {c:kbOk}.",
+   "tip": "Wähle eine freie Adresse im Netzwerk deines Routers: Die ersten drei Zahlen müssen mit denen des Routers übereinstimmen (z. B. {v:gateway}), und die letzte darf von keinem anderen Gerät verwendet werden."
+  },
+  "subnetMask": {
+   "title": "Subnetzmaske eingeben",
+   "text": "Wähle {c:subnetMask} und gib auf dieselbe Weise {v:subnetMask} ein.",
+   "tip": "Diesen Wert verwenden die allermeisten Router."
+  },
+  "gateway": {
+   "title": "Gateway eingeben",
+   "text": "Wähle {c:gatewayV4} und gib die IP-Adresse deines Routers ein, zum Beispiel {v:gateway}.",
+   "tip": "Die Adresse des Routers lautet oft 192.168.178.1, 192.168.1.1 oder 192.168.0.1. Sie steht auf dem Aufkleber oder im Handbuch des Routers."
+  },
+  "gatewayOffline": {
+   "title": "Schein-Gateway eingeben",
+   "text": "Wähle {c:gatewayV4} und gib eine Adresse ein, die zu keinem Gerät in deinem Netzwerk gehört, zum Beispiel {v:fakeGateway}. Ohne gültiges Gateway hat die Konsole keinen Internetzugang mehr.",
+   "warning": "Verwende weder die Adresse deines Routers noch die eines anderen Geräts. Die Konsole kann dann nur Geräte in deinem lokalen Netzwerk erreichen – der DNS-Server muss sich also in diesem Netzwerk befinden."
+  },
+  "dnsMode": {
+   "title": "DNS auf manuell stellen",
+   "text": "Wähle im Abschnitt {c:dns} die Option {c:dnsSettings} und dann {c:manual}."
+  },
+  "dnsPrimary": {
+   "title": "Primäres DNS eingeben",
+   "text": "Wähle {c:dnsPrimaryV4}. Lösche die vorhandenen Nullen mit der Taste ⌫ (oder {btn:B}), gib {v:dnsPrimary} ein und bestätige mit {c:kbOk}.",
+   "tip": "Nach der Bestätigung wird die Adresse mit führenden Nullen angezeigt, zum Beispiel {v:dnsPrimaryPadded}. Das ist normal."
+  },
+  "autoConnect": {
+   "title": "Automatische Verbindung deaktivieren",
+   "text": "Scrolle ganz nach unten und deaktiviere {c:autoConnect}. Ändere {c:proxySettings} und {c:mtu} nicht."
+  },
+  "save": {
+   "title": "Speichern",
+   "text": "Wähle rechts auf dem Bildschirm {c:save}. Wenn die Meldung {c:saved} erscheint, drücke {btn:A}."
+  },
+  "done": {
+   "title": "Fertig!",
+   "text": "Die Verbindung {v:connectionName} erscheint jetzt in der Netzwerkliste. Da die automatische Verbindung deaktiviert ist, wählst du sie in dieser Liste aus, wenn du dich verbinden möchtest.",
+   "tip_offline": "Die Konsole meldet wahrscheinlich, dass sie keine Verbindung zum Internet herstellen kann. Genau das soll das Schein-Gateway bewirken."
+  },
+  "doneWired": {
+   "title": "Fertig!",
+   "text": "Die Einstellungen der LAN-Verbindung sind gespeichert. Du kannst jetzt das Netzwerkkabel einstecken. Da die automatische Verbindung deaktiviert ist, wählst du {c:wiredConnection} und dann {c:wiredConnect}, wenn du dich verbinden möchtest.",
+   "tip_offline": "Die Konsole meldet wahrscheinlich, dass sie keine Verbindung zum Internet herstellen kann. Genau das soll das Schein-Gateway bewirken."
+  }
+ },
+ "console": {
+  "ok": "OK",
+  "back": "Zurück",
+  "quit": "Abbrechen",
+  "enter": "Eingeben",
+  "newSearch": "Erneut suchen",
+  "caps": "Großbuchstaben",
+  "space": "Leertaste",
+  "enterKey": "Eingabe",
+  "kbOk": "OK",
+  "show": "Anzeigen",
+  "systemSettings": "Systemeinstellungen",
+  "menuSupport": "Support",
+  "menuAirplane": "Flugzeugmodus",
+  "menuBrightness": "Bildschirmhelligkeit",
+  "menuBluetoothAudio": "Bluetooth®-Audio",
+  "menuInternet": "Internet",
+  "menuParental": "Altersbeschränkungen",
+  "menuAccessibility": "Barrierefreiheit",
+  "internetSettings": "Interneteinstellungen",
+  "connection": "Verbindungsstatus",
+  "noConnection": "Nicht verbunden",
+  "macAddress": "MAC-Adresse der Konsole",
+  "registeredNetworks": "Registrierte Verbindungen",
+  "wiredConnection": "LAN-Verbindung",
+  "wiredConnect": "Über LAN-Verbindung verbinden",
+  "wiredEdit": "Einstellungen ändern",
+  "wiredReset": "Einstellungen zurücksetzen",
+  "manualSetup": "Manuelles Setup",
+  "connectionName": "Name der Verbindung",
+  "accessPoint": "Netzwerkgerät",
+  "ssid": "SSID",
+  "security": "Sicherheit",
+  "securityNone": "Keine",
+  "securityWpa": "WPA-Personal",
+  "securityWpa2": "WPA2-Personal",
+  "securityWpa3": "WPA3-Personal",
+  "password": "Passwort",
+  "hiddenNetworks": "Mit einem versteckten Netzwerk verbinden",
+  "ipAddress": "IP-Adresse",
+  "ipv6Connection": "IPv6-Verbindung",
+  "ipv4Settings": "Einstellungen zur IPv4-Adresse",
+  "automatic": "Automatisch",
+  "manual": "Manuell",
+  "ipAddressV4": "IP-Adresse (IPv4)",
+  "subnetMask": "Subnetz-Maske",
+  "gatewayV4": "Gateway (IPv4)",
+  "dns": "DNS",
+  "dnsSettings": "DNS-Einstellungen",
+  "dnsPrimaryV4": "Primäres DNS (IPv4)",
+  "dnsSecondaryV4": "Sekundäres DNS (IPv4)",
+  "dnsPrimaryV6": "Primäres DNS (IPv6)",
+  "dnsSecondaryV6": "Sekundäres DNS (IPv6)",
+  "proxy": "Proxy",
+  "proxySettings": "Proxy-Einstellungen",
+  "mtu": "MTU",
+  "autoConnect": "Automatisch verbinden",
+  "save": "Speichern",
+  "saved": "Die Einstellungen wurden gespeichert.",
+  "promptDnsPrimary": "Gib das primäre DNS (IPv4) ein.",
+  "promptDnsSecondary": "Gib das sekundäre DNS (IPv4) ein.",
+  "promptIpAddress": "Gib die IP-Adresse (IPv4) ein.",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertzuiop+",
+   "asdfghjkl_:",
+   "yxcvbnm,.-/"
+  ]
+ },
+ "wizard": {
+  "title": "Konsole einrichten",
+  "counter": "Schritt {n} von {total}",
+  "previous": "Zurück",
+  "next": "Weiter",
+  "skip": "Tutorial überspringen",
+  "finish": "Fertig",
+  "open": "Einrichtungsassistent",
+  "connectionTitle": "Über welche Verbindung ist dieser PC mit deiner Konsole verbunden?",
+  "connectionText": "Die Konsole muss diese Adresse als DNS verwenden.",
+  "recommended": "empfohlen",
+  "otherAddress": "Andere Adresse",
+  "noInterface": "Keine Netzwerkverbindung erkannt: Gib die IPv4-Adresse dieses PCs ein.",
+  "invalidAddress": "Gib eine IPv4-Adresse dieses PCs ein, zum Beispiel 192.168.1.27.",
+  "restartNotice": "Die Dienste laufen mit {ip}. Wenn du die Adresse änderst, werden sie am Ende neu gestartet.",
+  "linkTitle": "Wie wird die Konsole mit dem Netzwerk verbunden?",
+  "linkWifi": "WLAN",
+  "linkWifiText": "Die Konsole verbindet sich mit dem WLAN deines Routers.",
+  "linkWired": "Kabel (Ethernet)",
+  "linkWiredText": "Die Konsole wird über ein Netzwerkkabel verbunden (Dock oder Adapter).",
+  "linkWiredWarning": "Nimm diese Einstellungen vor, bevor du das Netzwerkkabel einsteckst: Sobald das Kabel eingesteckt ist, kann sich die Konsole mit ihren Standardeinstellungen von selbst verbinden.",
+  "modeTitle": "Wie möchtest du die IP-Adresse der Konsole einstellen?",
+  "examplesNote": "Die festen Adressen sind Beispiele: Passe sie an dein Netzwerk an.",
+  "endTitle": "Die Konsole ist eingerichtet.",
+  "endText": "Starte die Dienste und führe dann auf der Konsole den Verbindungstest durch: Sie erscheint anschließend in der Liste.",
+  "endTextRunning": "Führe auf der Konsole den Verbindungstest durch: Sie erscheint anschließend in der Liste.",
+  "start": "DNS + HTTP starten",
+  "screenCaption": "Konsolenbildschirm (Nachbildung)"
+ }
+}

@@ -1,0 +1,226 @@
+{
+ "page": {
+  "modes": {
+   "auto": {
+    "label": "Indirizzo IP automatico",
+    "description": "La soluzione più semplice: il router assegna l'indirizzo IP. La console mantiene l'accesso a Internet."
+   },
+   "static": {
+    "label": "IP fisso con Internet",
+    "description": "Scegli tu l'indirizzo IP della console. Il gateway è il tuo router."
+   },
+   "offline": {
+    "label": "IP fisso senza Internet",
+    "description": "Un gateway fittizio blocca l'accesso a Internet. Resta raggiungibile solo la rete locale."
+   }
+  },
+  "summaryTitle": "Impostazioni da applicare",
+  "tipLabel": "Suggerimento:",
+  "warningLabel": "Importante:"
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection}: disattivata",
+  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
+  "ipStatic": "{c:ipv4Settings}: {c:manual} — indirizzo {v:staticIp}, maschera {v:subnetMask}",
+  "gateway": "{c:gatewayV4}: {v:gateway} (l'indirizzo del tuo router)",
+  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (indirizzo fittizio, nessun accesso a Internet)",
+  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
+  "autoConnect": "{c:autoConnect}: disattivata"
+ },
+ "steps": {
+  "home": {
+   "title": "Apri le impostazioni di sistema",
+   "text": "Dal menu HOME, seleziona l'icona a forma di ingranaggio {c:systemSettings} nella barra in basso e premi {btn:A}."
+  },
+  "internet": {
+   "title": "Vai alle impostazioni Internet",
+   "text": "Nel menu a sinistra, scorri fino a {c:menuInternet} e seleziona {c:internetSettings}."
+  },
+  "wired": {
+   "title": "Apri le impostazioni della connessione via cavo",
+   "text": "La console cerca le reti nelle vicinanze. Nell'elenco, seleziona {c:wiredConnection}, poi {c:wiredEdit} nel menu che si apre.",
+   "tip": "Via cavo non ci sono né un nome della connessione né una rete Wi-Fi da scegliere: si modifica l'unica connessione via cavo della console.",
+   "warning": "Esegui queste impostazioni prima di collegare il cavo di rete: una volta collegato il cavo, la console potrebbe connettersi da sola con le impostazioni predefinite."
+  },
+  "manual": {
+   "title": "Scegli la configurazione manuale",
+   "text": "La console cerca le reti nelle vicinanze. Quando compare l'elenco, scorri fino in fondo e seleziona {c:manualSetup}.",
+   "tip": "Non selezionare la tua rete direttamente dall'elenco: la configurazione manuale ti permette di impostare tutto in una volta."
+  },
+  "name": {
+   "title": "Dai un nome alla connessione",
+   "text": "Seleziona {c:connectionName} e inserisci un nome a tua scelta, ad esempio {v:connectionName}. Conferma con {c:kbOk} (o con il pulsante {btn:+}).",
+   "tip": "Il nome serve solo a riconoscere la connessione nell'elenco (massimo 15 caratteri)."
+  },
+  "ssid": {
+   "title": "Inserisci il nome della rete (SSID)",
+   "text": "Seleziona {c:ssid}, inserisci il nome esatto della rete Wi-Fi del tuo router e conferma.",
+   "tip": "Rispetta maiuscole, minuscole e trattini. Il nome della rete di solito è riportato sull'etichetta del router."
+  },
+  "security": {
+   "title": "Scegli il tipo di sicurezza",
+   "text": "Seleziona {c:security} e scegli lo stesso tipo di sicurezza del tuo router. Il più comune è **WPA2-Personal**.",
+   "tip": "Trovi questa impostazione nell'interfaccia del router, nella sezione Wi-Fi. Nel dubbio, prova prima WPA2-Personal e poi WPA3-Personal se la connessione non riesce."
+  },
+  "password": {
+   "title": "Inserisci la password del Wi-Fi",
+   "text": "Seleziona {c:password}, inserisci la chiave Wi-Fi del tuo router e conferma con {c:kbOk}.",
+   "warning": "La chiave deve contenere almeno 8 caratteri. Se la console segnala che la password potrebbe essere errata, controlla la chiave e il tipo di sicurezza scelto."
+  },
+  "ipv6": {
+   "title": "Disattiva l'IPv6",
+   "text": "Scorri fino alla sezione {c:ipAddress} e disattiva {c:ipv6Connection}: l'interruttore deve diventare grigio.",
+   "text_wired": "Il modulo si apre direttamente sulla sezione {c:ipAddress}: disattiva {c:ipv6Connection}, l'interruttore deve diventare grigio."
+  },
+  "ipv4Mode": {
+   "title": "Imposta l'indirizzo IPv4 su manuale",
+   "text": "Subito sotto, seleziona {c:ipv4Settings} e scegli {c:manual}. Compaiono tre nuove righe: {c:ipAddressV4}, {c:subnetMask} e {c:gatewayV4}.",
+   "tip": "Anche {c:dnsSettings} passa automaticamente a {c:manual}. È normale."
+  },
+  "ipAddress": {
+   "title": "Inserisci l'indirizzo IP della console",
+   "text": "Seleziona {c:ipAddressV4}. Cancella gli zeri già presenti con il tasto ⌫ (o {btn:B}), inserisci {v:staticIp} e conferma con {c:kbOk}.",
+   "tip": "Scegli un indirizzo libero sulla rete del router: i primi tre numeri devono essere uguali a quelli del router (ad es. {v:gateway}) e l'ultimo non deve essere usato da nessun altro dispositivo."
+  },
+  "subnetMask": {
+   "title": "Inserisci la subnet mask",
+   "text": "Seleziona {c:subnetMask} e inserisci {v:subnetMask} allo stesso modo.",
+   "tip": "È il valore usato dalla grande maggioranza dei router."
+  },
+  "gateway": {
+   "title": "Inserisci il gateway",
+   "text": "Seleziona {c:gatewayV4} e inserisci l'indirizzo IP del tuo router, ad esempio {v:gateway}.",
+   "tip": "L'indirizzo del router è spesso 192.168.1.1, 192.168.0.1 o 192.168.1.254. È indicato sull'etichetta o nel manuale del router."
+  },
+  "gatewayOffline": {
+   "title": "Inserisci un gateway fittizio",
+   "text": "Seleziona {c:gatewayV4} e inserisci un indirizzo che non corrisponde a nessun dispositivo della tua rete, ad esempio {v:fakeGateway}. Senza un gateway valido, la console non ha più accesso a Internet.",
+   "warning": "Non usare l'indirizzo del router né quello di un altro dispositivo. La console potrà comunicare solo con i dispositivi della rete locale: il server DNS deve quindi trovarsi su questa rete."
+  },
+  "dnsMode": {
+   "title": "Imposta il DNS su manuale",
+   "text": "Nella sezione {c:dns}, seleziona {c:dnsSettings} e scegli {c:manual}."
+  },
+  "dnsPrimary": {
+   "title": "Inserisci il DNS primario",
+   "text": "Seleziona {c:dnsPrimaryV4}. Cancella gli zeri già presenti con il tasto ⌫ (o {btn:B}), inserisci {v:dnsPrimary} e conferma con {c:kbOk}.",
+   "tip": "Una volta confermato, l'indirizzo viene mostrato con degli zeri, ad esempio {v:dnsPrimaryPadded}. È normale."
+  },
+  "autoConnect": {
+   "title": "Disattiva la connessione automatica",
+   "text": "Scorri fino in fondo all'elenco e disattiva {c:autoConnect}. Non modificare {c:proxySettings} né {c:mtu}."
+  },
+  "save": {
+   "title": "Salva",
+   "text": "Seleziona {c:save} sulla destra dello schermo. Quando compare il messaggio {c:saved}, premi {btn:A}."
+  },
+  "done": {
+   "title": "Fatto!",
+   "text": "La connessione {v:connectionName} compare ora nell'elenco delle reti. Dato che la connessione automatica è disattivata, selezionala in questo elenco quando vuoi collegarti.",
+   "tip_offline": "Probabilmente la console segnalerà che non riesce ad accedere a Internet: è proprio l'effetto voluto del gateway fittizio."
+  },
+  "doneWired": {
+   "title": "Fatto!",
+   "text": "Le impostazioni della connessione via cavo sono salvate. Ora puoi collegare il cavo di rete. Dato che la connessione automatica è disattivata, seleziona {c:wiredConnection} e poi {c:wiredConnect} quando vuoi collegarti.",
+   "tip_offline": "Probabilmente la console segnalerà che non riesce ad accedere a Internet: è proprio l'effetto voluto del gateway fittizio."
+  }
+ },
+ "console": {
+  "ok": "OK",
+  "back": "Indietro",
+  "quit": "Annulla",
+  "enter": "Inserisci",
+  "newSearch": "Aggiorna",
+  "caps": "Maiuscole",
+  "space": "Spazio",
+  "enterKey": "Invio",
+  "kbOk": "OK",
+  "show": "Mostra",
+  "systemSettings": "Impostazioni di sistema",
+  "menuSupport": "Assistenza",
+  "menuAirplane": "Modalità aereo",
+  "menuBrightness": "Luminosità",
+  "menuBluetoothAudio": "Audio Bluetooth®",
+  "menuInternet": "Internet",
+  "menuParental": "Filtro famiglia",
+  "menuAccessibility": "Accessibilità",
+  "internetSettings": "Impostazioni Internet",
+  "connection": "Stato della connessione",
+  "noConnection": "Non attiva",
+  "macAddress": "Indirizzo MAC della console",
+  "registeredNetworks": "Reti registrate",
+  "wiredConnection": "Connessione via cavo",
+  "wiredConnect": "Collegati via cavo",
+  "wiredEdit": "Cambia le impostazioni",
+  "wiredReset": "Ripristina le impostazioni",
+  "manualSetup": "Configurazione manuale",
+  "connectionName": "Nome della connessione",
+  "accessPoint": "Dispositivo di rete",
+  "ssid": "SSID",
+  "security": "Sicurezza",
+  "securityNone": "Nessuna",
+  "securityWpa": "WPA-Personal",
+  "securityWpa2": "WPA2-Personal",
+  "securityWpa3": "WPA3-Personal",
+  "password": "Inserisci la password",
+  "hiddenNetworks": "Connessione a una rete nascosta",
+  "ipAddress": "Indirizzo IP",
+  "ipv6Connection": "Connessione IPv6",
+  "ipv4Settings": "Impostazioni indirizzo IPv4",
+  "automatic": "Automatiche",
+  "manual": "Manuali",
+  "ipAddressV4": "Indirizzo IP (IPv4)",
+  "subnetMask": "Subnet mask",
+  "gatewayV4": "Gateway (IPv4)",
+  "dns": "DNS",
+  "dnsSettings": "Impostazioni DNS",
+  "dnsPrimaryV4": "DNS primario (IPv4)",
+  "dnsSecondaryV4": "DNS secondario (IPv4)",
+  "dnsPrimaryV6": "DNS primario (IPv6)",
+  "dnsSecondaryV6": "DNS secondario (IPv6)",
+  "proxy": "Proxy",
+  "proxySettings": "Impostazioni proxy",
+  "mtu": "MTU",
+  "autoConnect": "Connessione automatica",
+  "save": "Salva",
+  "saved": "Impostazioni salvate.",
+  "promptDnsPrimary": "Inserisci il DNS primario (IPv4).",
+  "promptDnsSecondary": "Inserisci il DNS secondario (IPv4).",
+  "promptIpAddress": "Inserisci l'indirizzo IP (IPv4).",
+  "keyboardRows": [
+   "1234567890@",
+   "qwertyuiop+",
+   "asdfghjkl_:",
+   "zxcvbnm,.-/"
+  ]
+ },
+ "wizard": {
+  "title": "Configura la console",
+  "counter": "Passo {n} di {total}",
+  "previous": "Indietro",
+  "next": "Avanti",
+  "skip": "Salta il tutorial",
+  "finish": "Fine",
+  "open": "Procedura guidata",
+  "connectionTitle": "Quale connessione collega questo PC alla console?",
+  "connectionText": "La console dovrà usare questo indirizzo come DNS.",
+  "recommended": "consigliato",
+  "otherAddress": "Altro indirizzo",
+  "noInterface": "Nessuna connessione di rete rilevata: inserisci l'indirizzo IPv4 di questo PC.",
+  "invalidAddress": "Inserisci un indirizzo IPv4 di questo PC, ad esempio 192.168.1.27.",
+  "restartNotice": "I servizi sono in esecuzione con {ip}. Se cambi indirizzo, verranno riavviati alla fine.",
+  "linkTitle": "Come verrà collegata la console alla rete?",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "La console si connette al Wi-Fi del tuo router.",
+  "linkWired": "Cavo (Ethernet)",
+  "linkWiredText": "La console verrà collegata con un cavo di rete (base o adattatore).",
+  "linkWiredWarning": "Esegui queste impostazioni prima di collegare il cavo di rete: una volta collegato il cavo, la console potrebbe connettersi da sola con le impostazioni predefinite.",
+  "modeTitle": "Come vuoi configurare l'indirizzo IP della console?",
+  "examplesNote": "Gli indirizzi fissi sono esempi: adattali alla tua rete.",
+  "endTitle": "La console è configurata.",
+  "endText": "Avvia i servizi, poi esegui il test di connessione sulla console: comparirà nell'elenco.",
+  "endTextRunning": "Esegui il test di connessione sulla console: comparirà nell'elenco.",
+  "start": "Avvia DNS + HTTP",
+  "screenCaption": "Schermata della console (ricostruzione)"
+ }
+}
