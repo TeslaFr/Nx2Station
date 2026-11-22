@@ -203,6 +203,7 @@
   "examplesNote": "Les adresses fixes sont des exemples : adaptez-les à votre réseau.",
   "endTitle": "La console est réglée.",
   "endText": "Démarrez les services, puis lancez le test de connexion sur la console : elle apparaîtra dans la liste.",
+  "endTextRunning": "Lancez le test de connexion sur la console : elle apparaîtra dans la liste.",
   "start": "Démarrer DNS + HTTP",
   "screenCaption": "Écran de la console (reproduction)"
  }

@@ -204,6 +204,7 @@
   "examplesNote": "The fixed addresses are examples: adapt them to your network.",
   "endTitle": "The console is set up.",
   "endText": "Start the services, then run the connection test on the console: it will show up in the list.",
+  "endTextRunning": "Run the connection test on the console: it will show up in the list.",
   "start": "Start DNS + HTTP",
   "screenCaption": "Console screen (reproduction)"
  }

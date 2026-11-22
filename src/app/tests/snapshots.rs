@@ -622,7 +622,6 @@ fn tuto_wizard() {
             vec![("wlan0".into(), ip(84)), ("eno1".into(), ip(27))],
             Some(ip(27)),
             None,
-            None,
         )
     };
     let dns_primary = 2 + steps::steps_for(Mode::Auto)
@@ -631,7 +630,7 @@ fn tuto_wizard() {
         .unwrap();
     let pages: [(&str, Wizard); 5] = [
         ("connection", two()),
-        ("no-interface", Wizard::new(vec![], None, None, None)),
+        ("no-interface", Wizard::new(vec![], None, None)),
         ("mode", {
             let mut wizard = two();
             wizard.page = 1;
@@ -654,13 +653,13 @@ fn tuto_wizard() {
         for (theme, label) in [(ThemeChoice::Dark, "dark"), (ThemeChoice::Light, "light")] {
             let mut snapper = Snapper::new(theme, 1.0, [1000, 650]);
             snapper.save_with(&format!("tuto-wizard-{name}-{label}"), |root| {
-                wizard.ui(root, Language::Fr);
+                wizard.ui(root, Language::Fr, None);
             });
         }
         if narrow {
             let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [700, 650]);
             snapper.save_with("tuto-wizard-dns-primary-narrow-dark", |root| {
-                wizard.ui(root, Language::Fr);
+                wizard.ui(root, Language::Fr, None);
             });
         }
     }

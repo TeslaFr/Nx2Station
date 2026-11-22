@@ -45,9 +45,6 @@ pub struct Wizard {
     locals: Vec<Local>,
     /// The address marked "recommandé".
     best: Option<Ipv4Addr>,
-    /// The address the services run with when the assistant opened:
-    /// changing it restarts them, and the end page cannot start them.
-    running_with: Option<Ipv4Addr>,
     /// The restart notice was closed.
     notice_closed: bool,
 }
@@ -66,12 +63,7 @@ impl Wizard {
     /// when it is one of `locals`. An address typed there that is no
     /// interface fills "Autre adresse", so reopening the assistant keeps
     /// it; without one, `best` is preselected, or "Autre adresse" empty.
-    pub fn new(
-        locals: Vec<Local>,
-        best: Option<Ipv4Addr>,
-        current: Option<Ipv4Addr>,
-        running_with: Option<Ipv4Addr>,
-    ) -> Self {
+    pub fn new(locals: Vec<Local>, best: Option<Ipv4Addr>, current: Option<Ipv4Addr>) -> Self {
         let index = |wanted: Option<Ipv4Addr>| {
             locals
                 .iter()
@@ -93,7 +85,6 @@ impl Wizard {
             other,
             locals,
             best,
-            running_with,
             notice_closed: false,
         }
     }
@@ -118,8 +109,16 @@ impl Wizard {
     }
 
     /// The whole assistant in `ui`: header, current page, bottom bar.
+    /// `serving` is the address the services run with right now, `None`
+    /// while they are stopped: read on every frame, it follows a start
+    /// or a stop from elsewhere (the tray) while the assistant is open.
     /// Returns how it ended, the frame it ends.
-    pub fn ui(&mut self, ui: &mut egui::Ui, language: Language) -> Option<Outcome> {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        language: Language,
+        serving: Option<Ipv4Addr>,
+    ) -> Option<Outcome> {
         // A page past the end (a public field, a shorter mode) shows
         // the last one rather than indexing out of the steps.
         self.page = self.page.min(self.pages() - 1);
@@ -147,7 +146,7 @@ impl Wizard {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 crate::ui::directed(ui, rtl, |ui| {
-                                    self.body(ui, texts, language, body.size());
+                                    self.body(ui, texts, language, body.size(), serving);
                                 });
                             });
                     });
@@ -156,7 +155,7 @@ impl Wizard {
                         full.max,
                     );
                     ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(layout), |ui| {
-                        self.bottom_bar(ui, texts, rtl)
+                        self.bottom_bar(ui, texts, rtl, serving)
                     })
                     .inner
                 })
@@ -194,8 +193,14 @@ impl Wizard {
     }
 
     /// Previous at the start, then skip and the main action at the far
-    /// end.
-    fn bottom_bar(&mut self, ui: &mut egui::Ui, texts: &Texts, rtl: bool) -> Option<Outcome> {
+    /// end: running services cannot be started, only kept.
+    fn bottom_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        texts: &Texts,
+        rtl: bool,
+        serving: Option<Ipv4Addr>,
+    ) -> Option<Outcome> {
         let colors = crate::ui::palette(ui);
         let mut outcome = None;
         ui.separator();
@@ -210,7 +215,7 @@ impl Wizard {
                     ui.add_enabled_ui(answer.is_some(), |ui| {
                         let finish = |start| answer.map(|answer| Outcome::Finish { answer, start });
                         let label = |key| text(texts, key);
-                        if self.running_with.is_some() {
+                        if serving.is_some() {
                             if crate::ui::primary_button(
                                 ui,
                                 label("wizard.finish"),
@@ -290,20 +295,25 @@ mod tests {
             vec![("wlan0".into(), ip(84)), ("eno1".into(), ip(27))],
             Some(ip(27)),
             None,
-            None,
         )
     }
 
     /// A headless window of 1000 × 650 showing the assistant.
     struct Window {
         ctx: egui::Context,
+        /// The address the services run with, as the app passes it on
+        /// every frame; `None` while they are stopped.
+        serving: std::cell::Cell<Option<Ipv4Addr>>,
     }
 
     impl Window {
         fn new() -> Self {
             let ctx = egui::Context::default();
             crate::ui::theme::install_fonts(&ctx);
-            Self { ctx }
+            Self {
+                ctx,
+                serving: Default::default(),
+            }
         }
 
         fn frame(
@@ -322,7 +332,7 @@ mod tests {
             };
             let mut outcome = None;
             let mut output = self.ctx.run_ui(input, |root| {
-                outcome = wizard.ui(root, language);
+                outcome = wizard.ui(root, language, self.serving.get());
             });
             output.textures_delta.clear();
             (output, outcome)
@@ -402,7 +412,6 @@ mod tests {
             vec![("wlan0".into(), ip(84)), ("eno1".into(), ip(27))],
             Some(ip(27)),
             None,
-            None,
         );
         assert_eq!(w.answer(), Some(ip(27)));
     }
@@ -413,7 +422,6 @@ mod tests {
             vec![("wlan0".into(), ip(84)), ("eno1".into(), ip(27))],
             Some(ip(27)),
             Some(ip(84)),
-            None,
         );
         assert_eq!(w.choice, Choice::Local(0));
         assert_eq!(w.answer(), Some(ip(84)));
@@ -427,7 +435,6 @@ mod tests {
             vec![("wlan0".into(), ip(84)), ("eno1".into(), ip(27))],
             Some(ip(27)),
             Some(typed),
-            None,
         );
         assert_eq!(w.choice, Choice::Other);
         assert_eq!(w.other, "10.0.0.5");
@@ -436,7 +443,7 @@ mod tests {
 
     #[test]
     fn without_interface_only_a_typed_valid_address_counts() {
-        let mut w = Wizard::new(vec![], None, None, None);
+        let mut w = Wizard::new(vec![], None, None);
         assert_eq!(w.choice, Choice::Other);
         assert_eq!(w.answer(), None);
         for bad in [
@@ -468,7 +475,7 @@ mod tests {
     #[test]
     fn next_is_disabled_until_an_address_is_chosen() {
         let window = Window::new();
-        let mut w = Wizard::new(vec![], None, None, None);
+        let mut w = Wizard::new(vec![], None, None);
         assert_eq!(window.click(&mut w, "Suivant"), None);
         assert_eq!(w.page, 0);
         let out = window.show(&mut w, Language::Fr);
@@ -573,12 +580,8 @@ mod tests {
     #[test]
     fn with_running_services_the_last_page_only_finishes() {
         let window = Window::new();
-        let mut w = Wizard::new(
-            vec![("eno1".into(), ip(27))],
-            Some(ip(27)),
-            Some(ip(27)),
-            Some(ip(27)),
-        );
+        window.serving.set(Some(ip(27)));
+        let mut w = Wizard::new(vec![("eno1".into(), ip(27))], Some(ip(27)), Some(ip(27)));
         let out = window.show(&mut w, Language::Fr);
         assert!(shows_containing(
             &out,
@@ -594,6 +597,50 @@ mod tests {
                 start: false
             })
         );
+    }
+
+    #[test]
+    fn the_assistant_follows_services_started_or_stopped_meanwhile() {
+        let window = Window::new();
+        let mut w = wizard();
+        // Started from the tray while the assistant is open.
+        window.serving.set(Some(ip(27)));
+        let out = window.show(&mut w, Language::Fr);
+        assert!(shows_containing(
+            &out,
+            "Les services tournent avec 192.168.1.27."
+        ));
+        w.page = w.pages() - 1;
+        let out = window.show(&mut w, Language::Fr);
+        assert!(find(&out, "Démarrer DNS + HTTP").is_none());
+        // Stopped again: the end page offers to start them.
+        window.serving.set(None);
+        assert_eq!(
+            window.click(&mut w, "Démarrer DNS + HTTP"),
+            Some(Outcome::Finish {
+                answer: ip(27),
+                start: true
+            })
+        );
+        w.page = 0;
+        let out = window.show(&mut w, Language::Fr);
+        assert!(!shows_containing(&out, "Les services tournent avec"));
+    }
+
+    #[test]
+    fn the_end_text_asks_to_start_only_stopped_services() {
+        let window = Window::new();
+        let mut w = wizard();
+        w.page = w.pages() - 1;
+        let out = window.show(&mut w, Language::Fr);
+        assert!(shows_containing(&out, "Démarrez les services"));
+        window.serving.set(Some(ip(27)));
+        let out = window.show(&mut w, Language::Fr);
+        assert!(!shows_containing(&out, "Démarrez les services"));
+        assert!(shows_containing(
+            &out,
+            "Lancez le test de connexion sur la console : elle apparaîtra dans la liste."
+        ));
     }
 
     #[test]

@@ -2607,18 +2607,15 @@ crate::ui::directed(ui, language.rtl(), |ui| {
         }
     }
     /// Open the setup assistant on the field's address when it is a
-    /// valid one; running services tell it the address they serve.
-    /// Already open, it stays on its page.
+    /// valid one. Already open, it stays on its page.
     fn open_tuto(&mut self) {
         if self.tuto.is_some() {
             return;
         }
-        let running_with = self.active().then_some(self.config.answer);
         self.tuto = Some(tuto::Wizard::new(
             self.local_ips.clone(),
             crate::locals::best(&self.local_ips),
             tuto::valid(&self.answer),
-            running_with,
         ));
     }
     /// Close the assistant and apply how it ended. Either way it is
@@ -2994,9 +2991,12 @@ impl eframe::App for App {
                 self.notice = None;
             }
             // The assistant shows below the banners, so a failed start
-            // stays in sight when it is reopened.
+            // stays in sight when it is reopened. It is told what the
+            // services serve on every frame, so a start or a stop from
+            // the tray shows at once.
+            let serving = self.active().then_some(self.config.answer);
             if let Some(wizard) = &mut self.tuto {
-                return wizard.ui(ui, language);
+                return wizard.ui(ui, language, serving);
             }
             // The cards scroll together when the window is too short
             // for both (small window, large text, open console), so
@@ -6268,7 +6268,7 @@ mod tests {
     const D27: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 27);
     /// The assistant of a PC with one wired interface.
     fn wizard() -> tuto::Wizard {
-        tuto::Wizard::new(vec![("eno1".into(), D27)], Some(D27), None, None)
+        tuto::Wizard::new(vec![("eno1".into(), D27)], Some(D27), None)
     }
     /// The settings file as written, raw.
     fn saved_json(path: &Path) -> serde_json::Value {
@@ -6417,6 +6417,24 @@ mod tests {
         // A new server would have taken a new port.
         assert_eq!(app.server.as_ref().unwrap().dns_addr(), before);
         drop(app.server.take());
+    }
+    #[test]
+    fn the_open_assistant_follows_the_services_started_and_stopped() {
+        let (mut app, _) = app();
+        let mut wizard = wizard();
+        wizard.page = wizard.pages() - 1;
+        app.tuto = Some(wizard);
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Démarrer DNS + HTTP").is_some());
+        // Started from elsewhere (the tray) while it is open.
+        serve(&mut app);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Démarrer DNS + HTTP").is_none());
+        drop(app.server.take());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Démarrer DNS + HTTP").is_some());
     }
     #[test]
     fn a_failed_start_closes_the_assistant_and_reports_in_the_main_window() {

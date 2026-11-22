@@ -19,28 +19,29 @@ const MIN_SCREEN: f32 = 360.0;
 impl Wizard {
     /// The current page, in a scrolling area of `size`: its width picks
     /// the narrow layout, its height bounds the console screen.
+    /// `serving`: the address the services run with, if they run.
     pub(super) fn body(
         &mut self,
         ui: &mut egui::Ui,
         texts: &Texts,
         language: Language,
         size: egui::Vec2,
+        serving: Option<Ipv4Addr>,
     ) {
         let values = Values::for_pc(self.answer().unwrap_or(Ipv4Addr::UNSPECIFIED));
         let narrow = size.x < NARROW;
         match self.page {
-            0 => self.connection(ui, texts, language),
+            0 => self.connection(ui, texts, language, serving),
             1 => self.mode_page(ui, texts, &values, narrow),
             page if page == self.pages() - 1 => {
                 title(ui, &text(texts, "wizard.endTitle"));
                 ui.add_space(10.0);
-                paragraph(
-                    ui,
-                    texts,
-                    &values,
-                    self.mode,
-                    &text(texts, "wizard.endText"),
-                );
+                // Running services are not to be started again.
+                let key = match serving {
+                    Some(_) => "wizard.endTextRunning",
+                    None => "wizard.endText",
+                };
+                paragraph(ui, texts, &values, self.mode, &text(texts, key));
             }
             page => {
                 let step = steps_for(self.mode)[page - 2];
@@ -49,8 +50,16 @@ impl Wizard {
         }
     }
 
-    /// Which address of this PC the console will use as its DNS.
-    fn connection(&mut self, ui: &mut egui::Ui, texts: &Texts, language: Language) {
+    /// Which address of this PC the console will use as its DNS; while
+    /// the services run with `serving`, a notice says a change restarts
+    /// them.
+    fn connection(
+        &mut self,
+        ui: &mut egui::Ui,
+        texts: &Texts,
+        language: Language,
+        serving: Option<Ipv4Addr>,
+    ) {
         let colors = crate::ui::palette(ui);
         let values = Values::for_pc(Ipv4Addr::UNSPECIFIED);
         ui.set_max_width(560.0);
@@ -63,7 +72,7 @@ impl Wizard {
             self.mode,
             &text(texts, "wizard.connectionText"),
         );
-        if let Some(ip) = self.running_with
+        if let Some(ip) = serving
             && !self.notice_closed
         {
             ui.add_space(12.0);
