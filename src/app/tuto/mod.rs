@@ -139,6 +139,11 @@ impl Wizard {
                     );
                     let layout = *ui.layout();
                     ui.scope_builder(egui::UiBuilder::new().max_rect(body).layout(layout), |ui| {
+                        // A page taller than the window (a small one, a
+                        // narrow one with its full-width screen) shows
+                        // its scroll bar at rest: what is below the
+                        // bottom bar must not look cut off.
+                        ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
                         // One scroll offset per page: a page read to
                         // its end does not open the next one scrolled.
                         egui::ScrollArea::vertical()

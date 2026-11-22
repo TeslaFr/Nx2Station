@@ -13,12 +13,11 @@ use std::net::Ipv4Addr;
 const NARROW: f32 = 720.0;
 /// The text column beside the console screen.
 const TEXT_WIDTH: f32 = 290.0;
-/// The narrowest console screen worth reading.
-const MIN_SCREEN: f32 = 360.0;
 
 impl Wizard {
     /// The current page, in a scrolling area of `size`: its width picks
-    /// the narrow layout, its height bounds the console screen.
+    /// the narrow layout, its height bounds the console screen of the
+    /// wide one.
     /// `serving`: the address the services run with, if they run.
     pub(super) fn body(
         &mut self,
@@ -265,14 +264,10 @@ impl Wizard {
         if narrow {
             words(ui);
             ui.add_space(20.0);
-            // The screen fills what the text leaves of the page, caption
-            // included, down to a readable size; below that the page
-            // scrolls.
-            let left = height - (ui.cursor().top() - ui.max_rect().top()) - 30.0;
-            let width = ui
-                .available_width()
-                .min((left * 16.0 / 9.0).max(MIN_SCREEN));
-            screen(ui, width);
+            // The screen takes the whole width, so its console text
+            // stays readable, and its caption follows it: the page
+            // scrolls to them under the bottom bar.
+            screen(ui, ui.available_width());
         } else {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui(egui::vec2(TEXT_WIDTH, 0.0), |ui| {

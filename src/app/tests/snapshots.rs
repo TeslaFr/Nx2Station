@@ -52,6 +52,8 @@ struct Snapper {
     /// dialogs' fade-in is over when the picture is taken.
     time: f64,
     textures: HashMap<egui::TextureId, Texture>,
+    /// Input handed to the next frame only, such as a scroll.
+    events: Vec<egui::Event>,
 }
 impl Snapper {
     fn new(theme: ThemeChoice, zoom: f32, size: [usize; 2]) -> Self {
@@ -68,6 +70,7 @@ impl Snapper {
             zoom,
             time: 0.0,
             textures: HashMap::new(),
+            events: Vec::new(),
         }
     }
     fn frame(&mut self, app: &mut App) -> egui::FullOutput {
@@ -82,6 +85,7 @@ impl Snapper {
                 egui::vec2(self.size[0] as f32, self.size[1] as f32) / self.zoom,
             )),
             time: Some(self.time),
+            events: std::mem::take(&mut self.events),
             ..Default::default()
         };
         self.time += 0.5;
@@ -433,7 +437,7 @@ fn tuto_step(app: &mut App) {
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn ui_snapshots() {
     type Stage = fn(&mut App, &Arc<FakeRunner>, &egui::Context);
-    let stages: [(&str, [usize; 2], Stage); 18] = [
+    let stages: [(&str, [usize; 2], Stage); 19] = [
         ("1-empty", [1000, 650], |_, _, _| {}),
         ("2-running", [1000, 650], |app, _, _| populate(app)),
         ("3-advanced-error", [1000, 650], |app, _, _| {
@@ -551,7 +555,10 @@ fn ui_snapshots() {
             app.language_override = Some(Language::En);
             tuto_step(app);
         }),
-        ("9f-tuto-step-narrow", [700, 650], |app, _, _| {
+        ("9f-tuto-step-narrow", [720, 650], |app, _, _| {
+            tuto_step(app)
+        }),
+        ("9g-tuto-step-minimum", [720, 480], |app, _, _| {
             tuto_step(app)
         }),
     ];
@@ -610,7 +617,9 @@ fn tuto_screens() {
 /// The setup assistant's pages in a window of 1000 × 650, both themes:
 /// the connection with two interfaces and with none, the mode page in
 /// the fixed mode, a console step with a tip, the end; and that step
-/// again in a narrow window, where the text goes above the screen.
+/// again in narrow windows, where the text goes above the screen: at
+/// 720 × 650, and at the minimum window of 720 × 480 scrolled to the
+/// end, where the screen's bottom and its caption must show.
 #[test]
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn tuto_wizard() {
@@ -657,8 +666,26 @@ fn tuto_wizard() {
             });
         }
         if narrow {
-            let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [700, 650]);
+            let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [720, 650]);
             snapper.save_with("tuto-wizard-dns-primary-narrow-dark", |root| {
+                wizard.ui(root, Language::Fr, None);
+            });
+            let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [720, 480]);
+            snapper.frame_with(|root| {
+                wizard.ui(root, Language::Fr, None);
+            });
+            let over_the_page = egui::pos2(360.0, 200.0);
+            snapper.events = vec![
+                egui::Event::PointerMoved(over_the_page),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -2000.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ];
+            snapper.save_with("tuto-wizard-dns-primary-minimum-scrolled-dark", |root| {
                 wizard.ui(root, Language::Fr, None);
             });
         }
