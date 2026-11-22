@@ -46,6 +46,23 @@ const PANEL: Color32 = rgb(0x2b2b2e);
 const KEY: Color32 = rgb(0x3d3d41);
 const KEY_BLUE: Color32 = rgb(0x18aef0);
 const ONLINE_RED: Color32 = rgb(0xe4252b);
+const ONLINE_STAR: Color32 = Color32::WHITE;
+/// The letter of the badge on the blue key, white on black.
+const KEY_BLUE_BADGE_INK: Color32 = Color32::WHITE;
+/// The dock of the home menu, left to right, each icon in its colour
+/// from the SVGs (the online icon brings its own red and white).
+const DOCK_ICONS: [(Icon, Color32); 10] = [
+    (Icon::Online, ONLINE_STAR),
+    (Icon::Chat, rgb(0xf0892b)),
+    (Icon::News, rgb(0x2fb24c)),
+    (Icon::Shop, rgb(0xf0602b)),
+    (Icon::Album, rgb(0x3b8ff0)),
+    (Icon::Cards, rgb(0x20b7c8)),
+    (Icon::Controller, rgb(0xbdbdbd)),
+    (Icon::Device, rgb(0xbdbdbd)),
+    (Icon::Gear, DOCK_MONO),
+    (Icon::Power, DOCK_MONO),
+];
 
 /// The selection cursor: a fill behind the item, a ring in a conic
 /// gradient and a blue glow (`rgba(120, 165, 255, .5)`, premultiplied).
@@ -371,9 +388,9 @@ impl Canvas {
                 // Not convex: a fan of triangles from the centre, as a
                 // mesh so the triangles join without seams.
                 let mut mesh = Mesh::default();
-                mesh.colored_vertex(p(12.0, 12.0), Color32::WHITE);
+                mesh.colored_vertex(p(12.0, 12.0), ONLINE_STAR);
                 for (x, y) in star {
-                    mesh.colored_vertex(p(x, y), Color32::WHITE);
+                    mesh.colored_vertex(p(x, y), ONLINE_STAR);
                 }
                 for i in 1..=star.len() as u32 {
                     mesh.add_triangle(0, i, i % star.len() as u32 + 1);
@@ -587,22 +604,10 @@ fn home(c: &Canvas, texts: &Texts) {
     }
 
     c.fill(c.rect(222.0, 515.0, 835.0, 90.0), 45.0, DOCK);
-    let dock = [
-        (Icon::Online, Color32::WHITE),
-        (Icon::Chat, rgb(0xf0892b)),
-        (Icon::News, rgb(0x2fb24c)),
-        (Icon::Shop, rgb(0xf0602b)),
-        (Icon::Album, rgb(0x3b8ff0)),
-        (Icon::Cards, rgb(0x20b7c8)),
-        (Icon::Controller, rgb(0xbdbdbd)),
-        (Icon::Device, rgb(0xbdbdbd)),
-        (Icon::Gear, DOCK_MONO),
-        (Icon::Power, DOCK_MONO),
-    ];
     let centres = [
         269.0, 360.0, 441.0, 523.0, 604.0, 686.0, 767.0, 848.0, 930.0, 1011.0,
     ];
-    for ((icon, colour), x) in dock.into_iter().zip(centres) {
+    for ((icon, colour), x) in DOCK_ICONS.into_iter().zip(centres) {
         let cell = c.rect(x - 37.0, 523.0, 74.0, 74.0);
         if matches!(icon, Icon::Gear) {
             c.cursor(cell, Ring::Round, CURSOR_FILL_ROUND);
@@ -865,7 +870,7 @@ fn keypad(c: &Canvas, texts: &Texts, values: &Values, field: Field) {
     c.cursor(ok, Ring::Tight, KEY_BLUE);
     c.fill(ok, 4.0, KEY_BLUE);
     c.text(ok.center(), Align2::CENTER_CENTER, "OK", 28.0, DARK_INK);
-    c.badge(ok, "+", DARK_INK, Color32::WHITE);
+    c.badge(ok, "+", DARK_INK, KEY_BLUE_BADGE_INK);
 
     c.footer(
         &[("X", texts.console("quit")), ("A", texts.console("enter"))],
