@@ -546,20 +546,19 @@ fn ui_snapshots() {
 }
 
 /// Every console screen of the setup assistant, at the size of the web
-/// tutorial's grid: each step of the offline mode, which shows nearly
-/// all of them, and the DNS pop-up only the automatic mode has.
+/// tutorial's grid: each step in a mode that shows it, the offline mode
+/// first as it shows nearly all of them.
 #[test]
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn tuto_screens() {
     use crate::app::tuto::{screens, steps, texts::Texts};
+    use steps::Mode;
     let values = steps::Values::for_pc(Ipv4Addr::new(192, 168, 1, 27));
-    let offline = steps::steps_for(steps::Mode::Offline);
     for step in &steps::STEPS {
-        let mode = if offline.contains(&step) {
-            steps::Mode::Offline
-        } else {
-            steps::Mode::Auto
-        };
+        let mode = [Mode::Offline, Mode::Auto, Mode::Static]
+            .into_iter()
+            .find(|&mode| steps::steps_for(mode).contains(&step))
+            .unwrap_or(Mode::Offline);
         let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [1280, 720]);
         snapper.save_with(&format!("tuto-{}", step.id), |root| {
             screens::show(

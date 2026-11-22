@@ -3,13 +3,17 @@
 //! which lays each screen out on a 1280 × 720 grid; [`Canvas`] maps that
 //! grid onto whatever rectangle the assistant gives the screen.
 //!
-//! The console screen is dark whatever the app's theme, so this file,
-//! and only this one, names its own colours.
+//! The console screen is dark whatever the app's theme, so this module
+//! (this file, `form.rs` and `keyboard.rs`), and only it, names its own
+//! colours.
+
+mod form;
+mod keyboard;
 
 use super::steps::{Field, Mode, Screen, Values};
 use super::texts::Texts;
 use eframe::egui;
-use egui::epaint::{Mesh, PathShape, PathStroke, RoundedRect, Shadow};
+use egui::epaint::{CubicBezierShape, Mesh, PathShape, PathStroke, RoundedRect, Shadow};
 use egui::{
     Align2, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
     pos2, vec2,
@@ -123,8 +127,8 @@ pub fn show(
         Screen::Settings => settings(&canvas, texts),
         Screen::Networks { with_new } => networks(&canvas, texts, values, with_new),
         Screen::Keypad { field } => keypad(&canvas, texts, values, field),
-        Screen::Keyboard { field } => keyboard(&canvas, texts, values, field),
-        Screen::Form { .. } => form(&canvas, screen, texts, values, mode),
+        Screen::Keyboard { field } => keyboard::draw(&canvas, texts, values, field),
+        Screen::Form { .. } => form::draw(&canvas, screen, texts, values, mode),
     }
     rect
 }
@@ -146,6 +150,9 @@ enum Ring {
     Tight,
     /// The round dock icons.
     Round,
+    /// Pop-up options and dialog buttons: just outside the item
+    /// (`inset: -.1em`), with corners of this radius.
+    Snug(f32),
 }
 
 /// The line icons of the console, drawn from the 24 × 24 SVG paths of
@@ -166,6 +173,8 @@ enum Icon {
     Cards,
     Controller,
     Device,
+    Globe,
+    Shift,
 }
 
 impl Canvas {
@@ -266,6 +275,7 @@ impl Canvas {
                 let outer = item.expand(self.len(4.8));
                 (outer, outer.width() / 2.0)
             }
+            Ring::Snug(radius) => (item.expand(self.len(1.6)), self.len(radius)),
         };
         let glow = Shadow {
             offset: [0, 0],
@@ -287,6 +297,46 @@ impl Canvas {
             fill,
             stroke: PathStroke::new_uv(width, |bounds, pos| conic(bounds.center(), pos)),
         });
+    }
+
+    /// A text field of the keyboard or keypad whose top is at `top`:
+    /// the value typed in, the caret after it, the underline.
+    fn entry(&self, top: f32, value: &str) {
+        let field = self.rect(250.0, top, 780.0, 54.0);
+        let typed = self.text(
+            field.left_bottom() + vec2(6.0, -6.0) * self.scale,
+            Align2::LEFT_BOTTOM,
+            value,
+            34.4,
+            INK,
+        );
+        let caret = Rect::from_min_size(
+            pos2(typed.right() + self.len(1.6), self.at(0.0, top + 8.0).y),
+            vec2(2.72, 38.4) * self.scale,
+        );
+        self.fill(caret, 0.0, ACCENT);
+        self.fill(
+            Rect::from_min_max(field.left_bottom() - vec2(0.0, self.len(2.0)), field.max),
+            0.0,
+            INK,
+        );
+    }
+
+    /// The panel of the keyboard or keypad, from `top` to the bottom of
+    /// the screen, whose corners its own follow.
+    fn panel(&self, top: f32) {
+        let radius = self.len(20.0) as u8;
+        let corner = SCREEN_RADIUS as u8;
+        self.painter.rect_filled(
+            self.rect(0.0, top, 1280.0, 720.0 - top),
+            CornerRadius {
+                nw: radius,
+                ne: radius,
+                sw: corner,
+                se: corner,
+            },
+            PANEL,
+        );
     }
 
     /// One of the console's line icons, filling `rect` (a 24 × 24 box).
@@ -475,6 +525,36 @@ impl Canvas {
                 frame(6.5, 3.0, 11.0, 18.0, 1.8, 1.7);
                 segment((10.5, 18.0), (13.5, 18.0), 1.7);
             }
+            Icon::Globe => {
+                painter.circle_stroke(p(12.0, 12.0), 8.5 * unit, stroke(1.6));
+                segment((3.5, 12.0), (20.5, 12.0), 1.6);
+                for bulge in [-3.0, 3.0] {
+                    let meridian = [
+                        (12.0, 3.5),
+                        (12.0 + bulge, 6.7),
+                        (12.0 + bulge, 17.3),
+                        (12.0, 20.5),
+                    ];
+                    painter.add(CubicBezierShape::from_points_stroke(
+                        meridian.map(|(x, y)| p(x, y)),
+                        false,
+                        Color32::TRANSPARENT,
+                        stroke(1.6),
+                    ));
+                }
+            }
+            Icon::Shift => outline(
+                &[
+                    (12.0, 4.0),
+                    (19.5, 12.0),
+                    (15.0, 12.0),
+                    (15.0, 19.0),
+                    (9.0, 19.0),
+                    (9.0, 12.0),
+                    (4.5, 12.0),
+                ],
+                1.7,
+            ),
         }
     }
 }
@@ -806,25 +886,7 @@ fn keypad(c: &Canvas, texts: &Texts, values: &Values, field: Field) {
     c.painter.rect_filled(screen, SCREEN_RADIUS, BACKDROP);
     c.text(c.at(83.0, 66.0), Align2::LEFT_CENTER, prompt, 26.4, INK);
 
-    // The field: value, caret, underline, counter.
-    let field = c.rect(250.0, 178.0, 780.0, 54.0);
-    let typed = c.text(
-        field.left_bottom() + vec2(6.0, -6.0) * c.scale,
-        Align2::LEFT_BOTTOM,
-        &value,
-        34.4,
-        INK,
-    );
-    let caret = Rect::from_min_size(
-        pos2(typed.right() + c.len(1.6), c.at(0.0, 186.0).y),
-        vec2(2.72, 38.4) * c.scale,
-    );
-    c.fill(caret, 0.0, ACCENT);
-    c.fill(
-        Rect::from_min_max(field.left_bottom() - vec2(0.0, c.len(2.0)), field.max),
-        0.0,
-        INK,
-    );
+    c.entry(178.0, &value);
     c.text(
         c.at(1030.0, 248.0),
         Align2::RIGHT_CENTER,
@@ -833,19 +895,7 @@ fn keypad(c: &Canvas, texts: &Texts, values: &Values, field: Field) {
         INK,
     );
 
-    // The keyboard panel and its keys; its bottom follows the screen's corners.
-    let radius = c.len(20.0) as u8;
-    let corner = SCREEN_RADIUS as u8;
-    c.painter.rect_filled(
-        c.rect(0.0, 357.0, 1280.0, 363.0),
-        CornerRadius {
-            nw: radius,
-            ne: radius,
-            sw: corner,
-            se: corner,
-        },
-        PANEL,
-    );
+    c.panel(357.0);
     let keys = [
         ["1", "2", "3"],
         ["4", "5", "6"],
@@ -878,27 +928,29 @@ fn keypad(c: &Canvas, texts: &Texts, values: &Values, field: Field) {
     );
 }
 
-/// The on-screen keyboard of a text field. Drawn by the next part of
-/// the assistant; until then the bare screen.
-fn keyboard(_c: &Canvas, _texts: &Texts, _values: &Values, _field: Field) {}
-
-/// The manual-setup form, its pop-ups and its dialog. Drawn by the next
-/// part of the assistant; until then the bare screen.
-fn form(_c: &Canvas, _screen: &Screen, _texts: &Texts, _values: &Values, _mode: Mode) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::tuto::steps::STEPS;
+    use crate::app::tuto::steps::{Popup, STEPS};
     use crate::i18n::Language;
 
     fn values() -> Values {
         Values::for_pc([192, 168, 1, 27].into())
     }
 
-    /// One headless frame of `show`, in French: the rectangle it
-    /// returned and everything it painted.
+    /// One headless frame of `show`, in French and the offline mode: the
+    /// rectangle it returned and everything it painted.
     fn run(screen: &Screen, width: f32) -> (egui::Rect, egui::FullOutput) {
+        run_in(screen, width, Language::Fr, Mode::Offline)
+    }
+
+    /// One headless frame of `show` in `language` and `mode`.
+    fn run_in(
+        screen: &Screen,
+        width: f32,
+        language: Language,
+        mode: Mode,
+    ) -> (egui::Rect, egui::FullOutput) {
         let ctx = egui::Context::default();
         crate::ui::theme::install_fonts(&ctx);
         let input = egui::RawInput {
@@ -910,22 +962,20 @@ mod tests {
         };
         let mut rect = egui::Rect::NOTHING;
         let mut output = ctx.run_ui(input, |ui| {
-            rect = show(
-                ui,
-                width,
-                screen,
-                Texts::of(Language::Fr),
-                &values(),
-                Mode::Offline,
-            );
+            rect = show(ui, width, screen, Texts::of(language), &values(), mode);
         });
         // No texture is uploaded here: egui insists on being told.
         output.textures_delta.clear();
         (rect, output)
     }
 
-    /// Every text the screen paints.
+    /// Every text the screen paints, in the offline mode.
     fn painted(screen: &Screen) -> Vec<String> {
+        painted_in(screen, Mode::Offline)
+    }
+
+    /// Every text the screen paints in `mode`.
+    fn painted_in(screen: &Screen, mode: Mode) -> Vec<String> {
         fn visit(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
             match shape {
                 egui::epaint::Shape::Text(t) => out.push(t.galley.job.text.clone()),
@@ -933,12 +983,102 @@ mod tests {
                 _ => {}
             }
         }
-        let (_, output) = run(screen, 1280.0);
+        let (_, output) = run_in(screen, 1280.0, Language::Fr, mode);
         let mut out = Vec::new();
         for clipped in &output.shapes {
             visit(&clipped.shape, &mut out);
         }
         out
+    }
+
+    /// Every text of the form at `lvl`, scrolled to `top`, in `mode`.
+    fn painted_form(lvl: u8, top: Option<&'static str>, mode: Mode) -> Vec<String> {
+        let form = Screen::Form {
+            lvl,
+            top,
+            focus: None,
+            popup: None,
+            dialog_saved: false,
+        };
+        painted_in(&form, mode)
+    }
+
+    /// The form with `popup` open over the row it belongs to.
+    fn form_with_popup(popup: Popup) -> Screen {
+        let (lvl, top, focus) = match popup {
+            Popup::Security => (2, None, "security"),
+            Popup::Ipv4 => (5, Some("password"), "ipv4"),
+            Popup::Dns => (5, Some("ipAddress"), "dnsSettings"),
+        };
+        Screen::Form {
+            lvl,
+            top,
+            focus: Some(focus),
+            popup: Some(popup),
+            dialog_saved: false,
+        }
+    }
+
+    /// The filled-in form under the "settings saved" dialog.
+    fn form_saved() -> Screen {
+        Screen::Form {
+            lvl: 13,
+            top: Some("dns"),
+            focus: None,
+            popup: None,
+            dialog_saved: true,
+        }
+    }
+
+    #[test]
+    fn the_form_shows_the_rows_of_its_level() {
+        let auto = painted_form(5, Some("ipAddress"), Mode::Auto);
+        assert!(auto.contains(&"Paramétrage du DNS".to_owned()));
+        assert!(!auto.contains(&"Masque de sous-réseau".to_owned()));
+        let fixed = painted_form(9, Some("ipAddress"), Mode::Static);
+        assert!(
+            fixed.contains(&"192.168.001.050".to_owned())
+                && fixed.contains(&"192.168.001.001".to_owned())
+        );
+        assert!(
+            painted_form(9, Some("ipAddress"), Mode::Offline)
+                .contains(&"192.168.001.250".to_owned())
+        );
+        assert!(painted_form(13, Some("dns"), Mode::Auto).contains(&"192.168.001.027".to_owned()));
+    }
+
+    #[test]
+    fn popups_and_the_saved_dialog_are_painted() {
+        assert!(painted(&form_with_popup(Popup::Security)).contains(&"WPA3-Personal".to_owned()));
+        assert!(painted(&form_with_popup(Popup::Dns)).contains(&"Manuel".to_owned()));
+        assert!(painted(&form_saved()).contains(&"Paramètres sauvegardés.".to_owned()));
+    }
+
+    #[test]
+    fn the_keyboard_shows_the_locale_rows_and_the_field() {
+        let name = painted(&Screen::Keyboard {
+            field: Field::ConnectionName,
+        });
+        assert!(name.contains(&"Switch-DNS".to_owned()) && name.contains(&"a".to_owned()));
+        assert!(
+            !painted(&Screen::Keyboard {
+                field: Field::Password
+            })
+            .contains(&"Switch-DNS".to_owned())
+        );
+    }
+
+    #[test]
+    fn every_step_of_every_mode_paints_without_panicking() {
+        for step in STEPS {
+            for mode in Mode::ALL {
+                for language in [Language::Fr, Language::En] {
+                    for width in [240.0, 620.0] {
+                        run_in(&step.screen, width, language, mode);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
