@@ -192,7 +192,7 @@
   "noInterface": "No network connection found: type this PC's IPv4 address.",
   "invalidAddress": "Type an IPv4 address of this PC, for example 192.168.1.27.",
   "restartNotice": "The services run with {ip}. Changing the address restarts them at the end.",
-  "modeTitle": "How does the console get its IP address?",
+  "modeTitle": "How do you want to set up the console's IP address?",
   "examplesNote": "The fixed addresses are examples: adapt them to your network.",
   "endTitle": "The console is set up.",
   "endText": "Start the services, then run the connection test on the console: it will show up in the list.",

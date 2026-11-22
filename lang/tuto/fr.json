@@ -191,7 +191,7 @@
   "noInterface": "Aucune connexion réseau détectée : saisissez l'adresse IPv4 de ce PC.",
   "invalidAddress": "Saisissez une adresse IPv4 de ce PC, par exemple 192.168.1.27.",
   "restartNotice": "Les services tournent avec {ip}. Changer d'adresse les redémarrera à la fin.",
-  "modeTitle": "Comment la console obtient-elle son adresse IP ?",
+  "modeTitle": "Comment voulez-vous configurer l'adresse IP de la console ?",
   "examplesNote": "Les adresses fixes sont des exemples : adaptez-les à votre réseau.",
   "endTitle": "La console est réglée.",
   "endText": "Démarrez les services, puis lancez le test de connexion sur la console : elle apparaîtra dans la liste.",
