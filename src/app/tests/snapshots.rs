@@ -573,6 +573,65 @@ fn tuto_screens() {
     }
 }
 
+/// The setup assistant's pages in a window of 1000 × 650, both themes:
+/// the connection with two interfaces and with none, the mode page in
+/// the fixed mode, a console step with a tip, the end; and that step
+/// again in a narrow window, where the text goes above the screen.
+#[test]
+#[ignore = "writes pictures for a visual review; run on demand"]
+fn tuto_wizard() {
+    use crate::app::tuto::{Wizard, steps};
+    use steps::Mode;
+    let ip = |last| Ipv4Addr::new(192, 168, 1, last);
+    let two = || {
+        Wizard::new(
+            vec![("wlan0".into(), ip(84)), ("eno1".into(), ip(27))],
+            Some(ip(27)),
+            None,
+            None,
+        )
+    };
+    let dns_primary = 2 + steps::steps_for(Mode::Auto)
+        .iter()
+        .position(|step| step.id == "dnsPrimary")
+        .unwrap();
+    let pages: [(&str, Wizard); 5] = [
+        ("connection", two()),
+        ("no-interface", Wizard::new(vec![], None, None, None)),
+        ("mode", {
+            let mut wizard = two();
+            wizard.page = 1;
+            wizard.set_mode(Mode::Static);
+            wizard
+        }),
+        ("dns-primary", {
+            let mut wizard = two();
+            wizard.page = dns_primary;
+            wizard
+        }),
+        ("end", {
+            let mut wizard = two();
+            wizard.page = wizard.pages() - 1;
+            wizard
+        }),
+    ];
+    for (name, mut wizard) in pages {
+        let narrow = name == "dns-primary";
+        for (theme, label) in [(ThemeChoice::Dark, "dark"), (ThemeChoice::Light, "light")] {
+            let mut snapper = Snapper::new(theme, 1.0, [1000, 650]);
+            snapper.save_with(&format!("tuto-wizard-{name}-{label}"), |root| {
+                wizard.ui(root, Language::Fr);
+            });
+        }
+        if narrow {
+            let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [700, 650]);
+            snapper.save_with("tuto-wizard-dns-primary-narrow-dark", |root| {
+                wizard.ui(root, Language::Fr);
+            });
+        }
+    }
+}
+
 /// The proof that right-to-left texts display in reading order, read
 /// from where egui really puts the glyphs: for every Arabic and Urdu
 /// text that starts with a letter of its script, that first letter
