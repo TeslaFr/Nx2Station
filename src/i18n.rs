@@ -160,7 +160,7 @@ impl Language {
         }
     }
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     #[serde(flatten)]
@@ -243,6 +243,29 @@ pub enum CloseAction {
 }
 fn default_zoom() -> f32 {
     1.0
+}
+/// The settings of an empty file: a missing or unreadable one starts
+/// at normal size, not at the derived zoom of 0.
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            network: Config::default(),
+            language: None,
+            devices: Vec::new(),
+            confirmed_sources: Vec::new(),
+            force_standalone: false,
+            dns_rules: Vec::new(),
+            upstream_override: String::new(),
+            banned_etag: String::new(),
+            theme: crate::ui::theme::ThemeChoice::default(),
+            zoom: default_zoom(),
+            hide_hinted: false,
+            close_action: None,
+            hidden_domains: Vec::new(),
+            show_banned_traffic: false,
+            setup_pending: false,
+        }
+    }
 }
 /// A device remembered across sessions because the user added or named it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -761,6 +784,21 @@ const ERROR_TEXT: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_first_launch_starts_at_normal_zoom() {
+        // The defaults in code are those of an empty file.
+        let empty: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.zoom, 1.0);
+        assert_eq!(Settings::default().zoom, empty.zoom);
+        // No file at all, the first launch, included.
+        let missing = std::env::temp_dir().join(format!(
+            "nx2station-zoom-{}-missing.json",
+            std::process::id()
+        ));
+        let settings = load_settings_from(&missing).unwrap();
+        assert!(settings.setup_pending);
+        assert_eq!(settings.zoom, 1.0);
+    }
     #[test]
     fn exe_dir_scripts_take_precedence_over_config() {
         let exe = PathBuf::from("/opt/app/scripts.yaml");

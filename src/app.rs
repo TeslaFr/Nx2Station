@@ -2608,7 +2608,11 @@ crate::ui::directed(ui, language.rtl(), |ui| {
     }
     /// Open the setup assistant on the field's address when it is a
     /// valid one; running services tell it the address they serve.
+    /// Already open, it stays on its page.
     fn open_tuto(&mut self) {
+        if self.tuto.is_some() {
+            return;
+        }
         let running_with = self.active().then_some(self.config.answer);
         self.tuto = Some(tuto::Wizard::new(
             self.local_ips.clone(),
@@ -2636,13 +2640,11 @@ crate::ui::directed(ui, language.rtl(), |ui| {
         self.answer_custom = !self.local_ips.iter().any(|(_, ip)| *ip == answer);
         self.answer_error = None;
         self.config.answer = answer;
-        match self.persist() {
-            Ok(()) => {
-                self.toast = Some(crate::ui::Toast::new(
-                    self.language.text("Settings saved").to_owned(),
-                ));
-            }
-            Err(e) => self.error = Some(e),
+        let saved = self.persist();
+        if saved.is_ok() {
+            self.toast = Some(crate::ui::Toast::new(
+                self.language.text("Settings saved").to_owned(),
+            ));
         }
         match served {
             // The very start of the Services card, its errors included.
@@ -2656,6 +2658,13 @@ crate::ui::directed(ui, language.rtl(), |ui| {
                 self.push_running_state();
             }
             _ => {}
+        }
+        // A start clears the banner first: a failed save still shows,
+        // unless the start has its own failure to tell.
+        if let Err(e) = saved
+            && self.error.is_none()
+        {
+            self.error = Some(e);
         }
     }
     /// The settings window opened from the header's gear button:
@@ -6446,6 +6455,39 @@ mod tests {
         app.tuto = Some(wizard());
         app.apply_tuto(tuto::Outcome::Skip);
         assert!(app.error.is_some());
+    }
+    #[test]
+    fn a_failed_save_at_the_end_is_reported_after_the_start() {
+        let (mut app, _) = app();
+        app.path = None;
+        // The start is refused on its field, without an error of its
+        // own: the failed save must still show.
+        app.listen = "300.1.1.1".into();
+        app.tuto = Some(wizard());
+        app.apply_tuto(tuto::Outcome::Finish {
+            answer: D27,
+            start: true,
+        });
+        assert!(app.listen_error.is_some());
+        assert_eq!(
+            app.error.as_deref(),
+            Some("Répertoire de configuration utilisateur introuvable")
+        );
+    }
+    #[test]
+    fn the_settings_link_keeps_an_open_assistant_where_it_is() {
+        let (mut app, _) = app();
+        let mut wizard = wizard();
+        wizard.page = 5;
+        app.tuto = Some(wizard);
+        app.settings_open = true;
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let link = find(&out, "Assistant de configuration").unwrap().center();
+        click(&mut app, &ctx, link);
+        assert!(!app.settings_open);
+        assert_eq!(app.tuto.as_ref().map(|w| w.page), Some(5));
     }
     #[test]
     fn the_empty_state_and_the_settings_reopen_the_assistant() {
