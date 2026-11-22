@@ -1,5 +1,6 @@
-//! The steps of the console tutorial, the three address modes and the example
-//! values shown on the mirrored console screen. Pure logic, no drawing.
+//! The steps of the console tutorial, the three address modes, the two
+//! links (Wi-Fi or cable) and the example values shown on the mirrored
+//! console screen. Pure logic, no drawing.
 
 use std::net::Ipv4Addr;
 
@@ -20,6 +21,47 @@ impl Mode {
             Mode::Auto => "auto",
             Mode::Static => "static",
             Mode::Offline => "offline",
+        }
+    }
+}
+
+/// How the console reaches the network: by Wi-Fi, or by a network cable
+/// (a dock or an adapter). The cable skips the access point settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Wifi,
+    Wired,
+}
+
+impl Link {
+    pub const ALL: [Link; 2] = [Link::Wifi, Link::Wired];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Link::Wifi => "wifi",
+            Link::Wired => "wired",
+        }
+    }
+}
+
+/// A choice of the small menu that selecting the wired connection opens
+/// in the network list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WiredItem {
+    Connect,
+    Edit,
+    Reset,
+}
+
+impl WiredItem {
+    pub const ALL: [WiredItem; 3] = [WiredItem::Connect, WiredItem::Edit, WiredItem::Reset];
+
+    /// Its console label's key.
+    pub fn label(self) -> &'static str {
+        match self {
+            WiredItem::Connect => "wiredConnect",
+            WiredItem::Edit => "wiredEdit",
+            WiredItem::Reset => "wiredReset",
         }
     }
 }
@@ -46,8 +88,11 @@ pub enum Popup {
 pub enum Screen {
     Home,
     Settings,
+    /// The network list: with the new connection once it is saved, and
+    /// with the wired connection's menu open on one of its choices.
     Networks {
         with_new: bool,
+        menu: Option<WiredItem>,
     },
     Keyboard {
         field: Field,
@@ -69,6 +114,8 @@ pub struct Step {
     pub id: &'static str,
     /// Modes in which the step appears; `None` means all of them.
     pub modes: Option<&'static [Mode]>,
+    /// Links on which the step appears; `None` means both.
+    pub links: Option<&'static [Link]>,
     pub screen: Screen,
 }
 
@@ -91,26 +138,44 @@ const FIXED: &[Mode] = &[Mode::Static, Mode::Offline];
 const ONLINE: &[Mode] = &[Mode::Static];
 const OFFLINE: &[Mode] = &[Mode::Offline];
 const AUTO: &[Mode] = &[Mode::Auto];
+const WIFI: &[Link] = &[Link::Wifi];
+const WIRED: &[Link] = &[Link::Wired];
 
-pub const STEPS: [Step; 18] = [
+pub const STEPS: [Step; 20] = [
     Step {
         id: "home",
         modes: None,
+        links: None,
         screen: Screen::Home,
     },
     Step {
         id: "internet",
         modes: None,
+        links: None,
         screen: Screen::Settings,
+    },
+    Step {
+        id: "wired",
+        modes: None,
+        links: Some(WIRED),
+        screen: Screen::Networks {
+            with_new: false,
+            menu: Some(WiredItem::Edit),
+        },
     },
     Step {
         id: "manual",
         modes: None,
-        screen: Screen::Networks { with_new: false },
+        links: Some(WIFI),
+        screen: Screen::Networks {
+            with_new: false,
+            menu: None,
+        },
     },
     Step {
         id: "name",
         modes: None,
+        links: Some(WIFI),
         screen: Screen::Keyboard {
             field: Field::ConnectionName,
         },
@@ -118,16 +183,19 @@ pub const STEPS: [Step; 18] = [
     Step {
         id: "ssid",
         modes: None,
+        links: Some(WIFI),
         screen: form(2, None, Some("ssid"), None),
     },
     Step {
         id: "security",
         modes: None,
+        links: Some(WIFI),
         screen: form(2, None, Some("security"), Some(Popup::Security)),
     },
     Step {
         id: "password",
         modes: None,
+        links: Some(WIFI),
         screen: Screen::Keyboard {
             field: Field::Password,
         },
@@ -135,16 +203,19 @@ pub const STEPS: [Step; 18] = [
     Step {
         id: "ipv6",
         modes: None,
+        links: None,
         screen: form(5, Some("security"), Some("ipv6"), None),
     },
     Step {
         id: "ipv4Mode",
         modes: Some(FIXED),
+        links: None,
         screen: form(5, Some("password"), Some("ipv4"), Some(Popup::Ipv4)),
     },
     Step {
         id: "ipAddress",
         modes: Some(FIXED),
+        links: None,
         screen: Screen::Keypad {
             field: Field::StaticIp,
         },
@@ -152,26 +223,31 @@ pub const STEPS: [Step; 18] = [
     Step {
         id: "subnetMask",
         modes: Some(FIXED),
+        links: None,
         screen: form(8, Some("ipAddress"), Some("subnetMask"), None),
     },
     Step {
         id: "gateway",
         modes: Some(ONLINE),
+        links: None,
         screen: form(9, Some("ipAddress"), Some("gateway"), None),
     },
     Step {
         id: "gatewayOffline",
         modes: Some(OFFLINE),
+        links: None,
         screen: form(9, Some("ipAddress"), Some("gateway"), None),
     },
     Step {
         id: "dnsMode",
         modes: Some(AUTO),
+        links: None,
         screen: form(5, Some("ipAddress"), Some("dnsSettings"), Some(Popup::Dns)),
     },
     Step {
         id: "dnsPrimary",
         modes: None,
+        links: None,
         screen: Screen::Keypad {
             field: Field::DnsPrimary,
         },
@@ -179,11 +255,13 @@ pub const STEPS: [Step; 18] = [
     Step {
         id: "autoConnect",
         modes: None,
+        links: None,
         screen: form(13, Some("end"), Some("autoConnect"), None),
     },
     Step {
         id: "save",
         modes: None,
+        links: None,
         screen: Screen::Form {
             lvl: 13,
             top: Some("dns"),
@@ -195,15 +273,29 @@ pub const STEPS: [Step; 18] = [
     Step {
         id: "done",
         modes: None,
-        screen: Screen::Networks { with_new: true },
+        links: Some(WIFI),
+        screen: Screen::Networks {
+            with_new: true,
+            menu: None,
+        },
+    },
+    Step {
+        id: "doneWired",
+        modes: None,
+        links: Some(WIRED),
+        screen: Screen::Networks {
+            with_new: false,
+            menu: Some(WiredItem::Connect),
+        },
     },
 ];
 
-/// The steps shown in `mode`, in order.
-pub fn steps_for(mode: Mode) -> Vec<&'static Step> {
+/// The steps shown in `mode` on `link`, in order.
+pub fn steps_for(mode: Mode, link: Link) -> Vec<&'static Step> {
     STEPS
         .iter()
         .filter(|s| s.modes.is_none_or(|m| m.contains(&mode)))
+        .filter(|s| s.links.is_none_or(|l| l.contains(&link)))
         .collect()
 }
 
@@ -312,10 +404,15 @@ mod tests {
 
     #[test]
     fn steps_follow_the_mode() {
-        assert_eq!(steps_for(Mode::Auto).len(), 13);
-        assert_eq!(steps_for(Mode::Static).len(), 16);
-        assert_eq!(steps_for(Mode::Offline).len(), 16);
-        let ids = |m| steps_for(m).iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(steps_for(Mode::Auto, Link::Wifi).len(), 13);
+        assert_eq!(steps_for(Mode::Static, Link::Wifi).len(), 16);
+        assert_eq!(steps_for(Mode::Offline, Link::Wifi).len(), 16);
+        let ids = |m| {
+            steps_for(m, Link::Wifi)
+                .iter()
+                .map(|s| s.id)
+                .collect::<Vec<_>>()
+        };
         assert!(ids(Mode::Auto).contains(&"dnsMode") && !ids(Mode::Auto).contains(&"gateway"));
         assert!(
             ids(Mode::Static).contains(&"gateway")
@@ -326,6 +423,50 @@ mod tests {
                 && !ids(Mode::Offline).contains(&"dnsMode")
         );
         assert!(STEPS.iter().all(|s| s.id != "dnsSecondary"));
+    }
+
+    #[test]
+    fn steps_follow_the_link() {
+        let ids = |m, l| steps_for(m, l).iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(Mode::Auto, Link::Wired).len(), 9);
+        assert_eq!(ids(Mode::Static, Link::Wired).len(), 12);
+        assert_eq!(ids(Mode::Offline, Link::Wired).len(), 12);
+        const WIFI_ONLY: [&str; 6] = ["manual", "name", "ssid", "security", "password", "done"];
+        for mode in Mode::ALL {
+            let wired = ids(mode, Link::Wired);
+            let wifi = ids(mode, Link::Wifi);
+            assert_eq!(wired[..3], ["home", "internet", "wired"]);
+            assert_eq!(wired[3], "ipv6");
+            assert_eq!(wired.last(), Some(&"doneWired"));
+            assert!(
+                WIFI_ONLY
+                    .iter()
+                    .all(|id| !wired.contains(id) && wifi.contains(id))
+            );
+            assert!(!wifi.contains(&"wired") && !wifi.contains(&"doneWired"));
+            // The steps from IPv6 on are the same on both links.
+            let shared = |ids: &[&'static str]| {
+                ids.iter()
+                    .copied()
+                    .skip_while(|&id| id != "ipv6")
+                    .filter(|id| !["done", "doneWired"].contains(id))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(shared(&wired), shared(&wifi));
+        }
+        assert_eq!(Link::ALL.map(Link::key), ["wifi", "wired"]);
+    }
+
+    #[test]
+    fn the_wired_menu_opens_on_its_own_steps() {
+        let menu = |id: &str| match STEPS.iter().find(|s| s.id == id).unwrap().screen {
+            Screen::Networks { menu, .. } => menu,
+            _ => panic!("{id} shows no network list"),
+        };
+        assert_eq!(menu("wired"), Some(WiredItem::Edit));
+        assert_eq!(menu("doneWired"), Some(WiredItem::Connect));
+        assert_eq!(menu("manual"), None);
+        assert_eq!(menu("done"), None);
     }
 
     #[test]

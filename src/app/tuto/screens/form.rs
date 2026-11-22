@@ -6,23 +6,16 @@ use super::{
     ACCENT, CURSOR_FILL, Canvas, DARK_INK, INK, KEY_BLUE, ROW_SEPARATOR, Ring, SCREEN_RADIUS,
     SCROLLBAR, SECTION_BAR,
 };
-use crate::app::tuto::steps::{FormState, Mode, Popup, Screen, Values, form_state, pad_ip};
+use crate::app::tuto::steps::{FormState, Link, Mode, Popup, Screen, Values, form_state, pad_ip};
 use crate::app::tuto::texts::Texts;
 use eframe::egui;
-use egui::epaint::Shadow;
-use egui::{Align2, Color32, Rect, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, Color32, Rect, Stroke, pos2};
 use std::net::Ipv4Addr;
 
 const DISABLED_LABEL: Color32 = super::rgb(0x6a6a6a);
 const DISABLED_VALUE: Color32 = super::rgb(0x2a6888);
 const TOGGLE_ON: Color32 = super::rgb(0x1aa8ee);
 const TOGGLE_KNOB: Color32 = Color32::WHITE;
-/// The outline of the row whose pop-up is open.
-const PARENT_RING: Color32 = super::rgb(0x1f4b70);
-const POPUP: Color32 = super::rgb(0x2a2a2d);
-const POPUP_BORDER: Color32 = super::rgb(0x3e3e42);
-/// `0 .6em 1.8em rgba(0, 0, 0, .55)`.
-const POPUP_SHADOW: Color32 = Color32::from_black_alpha(140);
 const RADIO_RING: Color32 = super::rgb(0x7a7a7a);
 const RADIO_DOT: Color32 = Color32::WHITE;
 /// The veil over the form behind the dialog, `rgba(0, 0, 0, .62)`.
@@ -99,8 +92,9 @@ struct Row {
 
 /// The lines of the form in `state`, stacked from 0, as `formRows` lists
 /// them. Addresses are zero-padded, as the console shows them, and an
-/// address not yet typed in reads as zeros.
-fn rows(state: FormState, values: &Values, mode: Mode) -> Vec<Row> {
+/// address not yet typed in reads as zeros. The cable's form has no
+/// connection name and no access point: it starts at the IP address.
+fn rows(state: FormState, values: &Values, mode: Mode, link: Link) -> Vec<Row> {
     let row = |id, kind, label, right| Row {
         id,
         kind,
@@ -126,39 +120,44 @@ fn rows(state: FormState, values: &Values, mode: Mode) -> Vec<Row> {
         Mode::Auto | Mode::Static => values.gateway,
     };
 
-    let mut rows = vec![
-        row(
-            "connectionName",
-            Kind::Row,
-            "connectionName",
-            text_if(state.name, values.connection_name),
-        ),
-        row("accessPoint", Kind::Section, "accessPoint", Right::Nothing),
-        row("ssid", Kind::Row, "ssid", text_if(state.ssid, values.ssid)),
-        row(
-            "security",
-            Kind::Row,
-            "security",
-            if state.wpa2 {
-                Right::Text("WPA2-Personal".to_owned())
-            } else {
-                Right::Label("securityNone")
-            },
-        ),
-        Row {
-            disabled: !state.wpa2,
-            ..row(
-                "password",
+    let mut rows = Vec::new();
+    if link == Link::Wifi {
+        rows.extend([
+            row(
+                "connectionName",
                 Kind::Row,
-                "password",
-                if state.pwd {
-                    Right::Dots(5)
+                "connectionName",
+                text_if(state.name, values.connection_name),
+            ),
+            row("accessPoint", Kind::Section, "accessPoint", Right::Nothing),
+            row("ssid", Kind::Row, "ssid", text_if(state.ssid, values.ssid)),
+            row(
+                "security",
+                Kind::Row,
+                "security",
+                if state.wpa2 {
+                    Right::Text("WPA2-Personal".to_owned())
                 } else {
-                    Right::Nothing
+                    Right::Label("securityNone")
                 },
-            )
-        },
-        row("hidden", Kind::Row, "hiddenNetworks", Right::Toggle(false)),
+            ),
+            Row {
+                disabled: !state.wpa2,
+                ..row(
+                    "password",
+                    Kind::Row,
+                    "password",
+                    if state.pwd {
+                        Right::Dots(5)
+                    } else {
+                        Right::Nothing
+                    },
+                )
+            },
+            row("hidden", Kind::Row, "hiddenNetworks", Right::Toggle(false)),
+        ]);
+    }
+    rows.extend([
         row("ipAddress", Kind::Section, "ipAddress", Right::Nothing),
         row(
             "ipv6",
@@ -172,7 +171,7 @@ fn rows(state: FormState, values: &Values, mode: Mode) -> Vec<Row> {
             "ipv4Settings",
             manual_or_automatic(state.ip_manual),
         ),
-    ];
+    ]);
     if state.ip_manual {
         rows.extend([
             row(
@@ -277,8 +276,16 @@ fn scroll(rows: &[Row], top: Option<&str>) -> f32 {
     }
 }
 
-/// The form of a [`Screen::Form`] step.
-pub(super) fn draw(c: &Canvas, screen: &Screen, texts: &Texts, values: &Values, mode: Mode) {
+/// The form of a [`Screen::Form`] step: "Paramétrage manuel" on Wi-Fi,
+/// the wired connection's own settings on the cable.
+pub(super) fn draw(
+    c: &Canvas,
+    screen: &Screen,
+    texts: &Texts,
+    values: &Values,
+    mode: Mode,
+    link: Link,
+) {
     let Screen::Form {
         lvl,
         top,
@@ -289,11 +296,15 @@ pub(super) fn draw(c: &Canvas, screen: &Screen, texts: &Texts, values: &Values, 
     else {
         return;
     };
-    let rows = rows(form_state(lvl, mode), values, mode);
+    let rows = rows(form_state(lvl, mode), values, mode, link);
     let scroll = scroll(&rows, top);
     let screen_y = |row: &Row| VIEW_TOP + PAD_TOP - scroll + row.y;
 
-    c.header(texts.console("manualSetup"), false);
+    let title = match link {
+        Link::Wifi => "manualSetup",
+        Link::Wired => "wiredConnection",
+    };
+    c.header(texts.console(title), false);
 
     // The rows, clipped to the viewport so that the scrolled-out ones
     // stay off the header and footer.
@@ -398,15 +409,7 @@ fn draw_row(c: &Canvas, texts: &Texts, row: &Row, y: f32, ruled: bool, look: Loo
     let area = c.rect(left, y, width, height);
     match look {
         Look::Cursor => c.cursor(area, Ring::Wide, CURSOR_FILL),
-        Look::Parent => {
-            let ring = c.len(2.24);
-            c.painter.rect_stroke(
-                area.expand2(vec2(8.0, 3.2) * c.scale),
-                c.len(9.6),
-                Stroke::new(ring, PARENT_RING),
-                StrokeKind::Inside,
-            );
-        }
+        Look::Parent => c.parent(area),
         Look::Plain => {}
     }
     if ruled {
@@ -494,22 +497,7 @@ fn draw_popup(c: &Canvas, texts: &Texts, popup: Popup, row_y: f32) {
     let height = options.len() as f32 * option_h + 2.0 * padding;
     let centred = row_y + Kind::Row.height() / 2.0 - height / 2.0;
     let y = centred.min(VIEW_TOP + VIEW_H - height - 5.0).max(100.0);
-    let frame = c.rect(423.0, y, 350.0, height);
-
-    let shadow = Shadow {
-        offset: [0, c.len(9.6).round() as i8],
-        blur: c.len(28.8).round().clamp(1.0, 255.0) as u8,
-        spread: 0,
-        color: POPUP_SHADOW,
-    };
-    c.painter.add(shadow.as_shape(frame, c.len(9.6)));
-    c.fill(frame, 9.6, POPUP);
-    c.painter.rect_stroke(
-        frame,
-        c.len(9.6),
-        Stroke::new(c.len(1.0), POPUP_BORDER),
-        StrokeKind::Inside,
-    );
+    c.popup(c.rect(423.0, y, 350.0, height));
 
     for (i, option) in options.iter().enumerate() {
         let item = c.rect(
@@ -577,7 +565,37 @@ mod tests {
     }
 
     fn model(lvl: u8, mode: Mode) -> Vec<Row> {
-        rows(form_state(lvl, mode), &values(), mode)
+        rows(form_state(lvl, mode), &values(), mode, Link::Wifi)
+    }
+
+    #[test]
+    fn the_wired_form_starts_at_the_ip_address_section() {
+        let wired = rows(
+            form_state(5, Mode::Auto),
+            &values(),
+            Mode::Auto,
+            Link::Wired,
+        );
+        let wifi = model(5, Mode::Auto);
+        assert_eq!(wired.first().map(|r| r.id), Some("ipAddress"));
+        for id in [
+            "connectionName",
+            "accessPoint",
+            "ssid",
+            "security",
+            "password",
+            "hidden",
+        ] {
+            assert!(!ids(&wired).contains(&id), "{id}");
+        }
+        // The rest is the Wi-Fi form, moved up.
+        let from = ids(&wifi).iter().position(|&id| id == "ipAddress").unwrap();
+        assert_eq!(ids(&wired), ids(&wifi)[from..]);
+        assert_eq!(wired[0].y, 0.0);
+        // Anchors on rows the cable form lacks leave it unscrolled.
+        assert_eq!(scroll(&wired, Some("security")), 0.0);
+        assert_eq!(scroll(&wired, Some("password")), 0.0);
+        assert_eq!(scroll(&wired, Some("end")), max_scroll(&wired));
     }
 
     fn ids(rows: &[Row]) -> Vec<&'static str> {
@@ -668,6 +686,17 @@ mod tests {
             Right::Text("192.168.001.250".into())
         );
         let early = model(7, Mode::Offline);
+        // The cable's form shows the same addresses.
+        let wired = super::rows(
+            form_state(9, Mode::Offline),
+            &values(),
+            Mode::Offline,
+            Link::Wired,
+        );
+        assert_eq!(
+            right(&wired, "gateway"),
+            Right::Text("192.168.001.250".into())
+        );
         assert_eq!(
             right(&early, "subnetMask"),
             Right::Text("000.000.000.000".into())

@@ -36,6 +36,12 @@
    "title": "Go to Internet Settings",
    "text": "In the menu on the left, scroll down to {c:menuInternet}, then select {c:internetSettings}."
   },
+  "wired": {
+   "title": "Open the wired connection settings",
+   "text": "The console searches for nearby networks. In the list, select {c:wiredConnection}, then {c:wiredEdit} in the menu that opens.",
+   "tip": "With a cable there is no connection name and no Wi-Fi network to choose: you change the console's one wired connection.",
+   "warning": "Make these settings before plugging in the network cable: once it is plugged in, the console may connect by itself with its default settings."
+  },
   "manual": {
    "title": "Choose Manual Setup",
    "text": "The console searches for nearby networks. When the list appears, scroll to the bottom and select {c:manualSetup}.",
@@ -63,7 +69,8 @@
   },
   "ipv6": {
    "title": "Turn off IPv6",
-   "text": "Scroll down to the {c:ipAddress} section and turn off {c:ipv6Connection}: the toggle should turn grey."
+   "text": "Scroll down to the {c:ipAddress} section and turn off {c:ipv6Connection}: the toggle should turn grey.",
+   "text_wired": "The form opens straight on the {c:ipAddress} section: turn off {c:ipv6Connection}, the toggle should turn grey."
   },
   "ipv4Mode": {
    "title": "Set the IPv4 address to manual",
@@ -111,6 +118,11 @@
    "title": "All done!",
    "text": "The {v:connectionName} connection now appears in the network list. Since Auto-Connect is off, select it in this list whenever you want to connect to it.",
    "tip_offline": "The console will probably report that it can't reach the Internet. That's exactly what the dummy gateway is for."
+  },
+  "doneWired": {
+   "title": "All done!",
+   "text": "The wired connection settings are saved. You can now plug in the network cable. Since Auto-Connect is off, select {c:wiredConnection} then {c:wiredConnect} whenever you want to connect.",
+   "tip_offline": "The console will probably report that it can't reach the Internet. That's exactly what the dummy gateway is for."
   }
  },
  "console": {
@@ -139,6 +151,9 @@
   "macAddress": "System MAC Address",
   "registeredNetworks": "Registered Networks",
   "wiredConnection": "Wired Connection",
+  "wiredConnect": "Connect via Wired Connection",
+  "wiredEdit": "Change Settings",
+  "wiredReset": "Reset Settings",
   "manualSetup": "Manual Setup",
   "connectionName": "Connection Name",
   "accessPoint": "Access Point",
@@ -192,6 +207,12 @@
   "noInterface": "No network connection found: type this PC's IPv4 address.",
   "invalidAddress": "Type an IPv4 address of this PC, for example 192.168.1.27.",
   "restartNotice": "The services run with {ip}. Changing the address restarts them at the end.",
+  "linkTitle": "How will the console be connected to the network?",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "The console connects to your router's Wi-Fi.",
+  "linkWired": "Cable (Ethernet)",
+  "linkWiredText": "The console will be connected with a network cable (dock or adapter).",
+  "linkWiredWarning": "Make these settings before plugging in the network cable: once it is plugged in, the console may connect by itself with its default settings.",
   "modeTitle": "How do you want to set up the console's IP address?",
   "examplesNote": "The fixed addresses are examples: adapt them to your network.",
   "endTitle": "The console is set up.",

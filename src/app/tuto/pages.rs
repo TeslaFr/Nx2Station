@@ -2,7 +2,7 @@
 //! mode, a console step and the end. The state, the navigation and the
 //! frame around them live in the parent module.
 
-use super::steps::{Mode, Step, Values, steps_for};
+use super::steps::{Link, Mode, Step, Values, steps_for};
 use super::texts::{self, Span, Texts};
 use super::{Choice, Wizard, screens, text, valid};
 use crate::i18n::Language;
@@ -13,6 +13,16 @@ use std::net::Ipv4Addr;
 const NARROW: f32 = 720.0;
 /// The text column beside the console screen.
 const TEXT_WIDTH: f32 = 290.0;
+/// The summary column of the mode page, and the gap before it.
+const SUMMARY_WIDTH: f32 = 280.0;
+const SUMMARY_GAP: f32 = 20.0;
+/// Between the options of the mode page, and between an option's label
+/// and its description.
+const OPTION_GAP: f32 = 12.0;
+const DESCRIPTION_GAP: f32 = 3.0;
+/// Under a heading of the mode page, and between its two questions.
+const HEADING_GAP: f32 = 6.0;
+const SECTION_GAP: f32 = 16.0;
 
 impl Wizard {
     /// The current page, in a scrolling area of `size`: its width picks
@@ -43,7 +53,7 @@ impl Wizard {
                 paragraph(ui, texts, &values, self.mode, &text(texts, key));
             }
             page => {
-                let step = steps_for(self.mode)[page - 2];
+                let step = steps_for(self.mode, self.link)[page - 2];
                 self.step(ui, texts, &values, step, narrow, size.y);
             }
         }
@@ -139,40 +149,91 @@ impl Wizard {
         });
     }
 
-    /// The three address modes, with what each one sets on the console.
+    /// Two questions, each under its own heading: how the console is
+    /// linked, then how it gets its address; beside them, or under them
+    /// when narrow, what the choices set on the console. Kept tight: with
+    /// the cable's warning the page still fits a 960 × 620 window.
     fn mode_page(&mut self, ui: &mut egui::Ui, texts: &Texts, values: &Values, narrow: bool) {
-        title(ui, &text(texts, "wizard.modeTitle"));
-        ui.add_space(16.0);
+        let choices = |wizard: &mut Self, ui: &mut egui::Ui| {
+            // Every gap of the column is spelled out below.
+            ui.spacing_mut().item_spacing.y = 0.0;
+            title(ui, &text(texts, "wizard.linkTitle"));
+            ui.add_space(HEADING_GAP);
+            wizard.links(ui, texts, values);
+            ui.add_space(SECTION_GAP);
+            title(ui, &text(texts, "wizard.modeTitle"));
+            ui.add_space(HEADING_GAP);
+            wizard.modes(ui, texts);
+        };
         if narrow {
-            self.modes(ui, texts);
+            ui.scope(|ui| choices(self, ui));
             ui.add_space(16.0);
             self.summary(ui, texts, values);
         } else {
+            let left = ui.available_width() - SUMMARY_GAP - SUMMARY_WIDTH;
             ui.horizontal_top(|ui| {
-                ui.allocate_ui(egui::vec2(380.0, 0.0), |ui| {
-                    ui.set_width(380.0);
-                    crate::ui::column(ui, |ui| self.modes(ui, texts));
+                ui.allocate_ui(egui::vec2(left, 0.0), |ui| {
+                    ui.set_width(left);
+                    crate::ui::column(ui, |ui| choices(self, ui));
                 });
-                ui.add_space(24.0);
+                ui.add_space(SUMMARY_GAP);
                 crate::ui::column(ui, |ui| self.summary(ui, texts, values));
             });
         }
     }
 
+    /// Wi-Fi and cable side by side; under them, on the cable, its
+    /// warning: the console is set up before the cable is plugged in.
+    fn links(&mut self, ui: &mut egui::Ui, texts: &Texts, values: &Values) {
+        // Two columns 20 points apart, the item spacing included.
+        let extra = 4.0;
+        let cell = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x - extra) / 2.0;
+        ui.horizontal_top(|ui| {
+            for (i, link) in Link::ALL.into_iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(extra);
+                }
+                let key = match link {
+                    Link::Wifi => "wizard.linkWifi",
+                    Link::Wired => "wizard.linkWired",
+                };
+                let label = text(texts, key);
+                let description = text(texts, &format!("{key}Text"));
+                ui.allocate_ui(egui::vec2(cell, 0.0), |ui| {
+                    ui.set_width(cell);
+                    crate::ui::column(ui, |ui| {
+                        if choice(ui, self.link == link, label, description) {
+                            self.set_link(link);
+                        }
+                    });
+                });
+            }
+        });
+        if self.link == Link::Wired {
+            ui.add_space(OPTION_GAP);
+            let warning = text(texts, "wizard.linkWiredWarning");
+            let colour = crate::ui::palette(ui).warning;
+            note_box(
+                ui,
+                texts,
+                values,
+                self.mode,
+                "page.warningLabel",
+                colour,
+                &warning,
+            );
+        }
+    }
+
     fn modes(&mut self, ui: &mut egui::Ui, texts: &Texts) {
-        let colors = crate::ui::palette(ui);
-        for mode in Mode::ALL {
-            let key = |part: &str| format!("page.modes.{}.{part}", mode.key());
-            let label = egui::RichText::new(text(texts, &key("label"))).font(semibold(15.0));
-            if ui.radio(self.mode == mode, label).clicked() {
+        for (i, mode) in Mode::ALL.into_iter().enumerate() {
+            if i > 0 {
+                ui.add_space(OPTION_GAP);
+            }
+            let key = |part: &str| text(texts, &format!("page.modes.{}.{part}", mode.key()));
+            if choice(ui, self.mode == mode, key("label"), key("description")) {
                 self.set_mode(mode);
             }
-            ui.horizontal(|ui| {
-                // Under the label, past the radio button.
-                ui.add_space(24.0);
-                ui.label(egui::RichText::new(text(texts, &key("description"))).color(colors.muted));
-            });
-            ui.add_space(12.0);
         }
     }
 
@@ -232,28 +293,23 @@ impl Wizard {
             let colors = crate::ui::palette(ui);
             title(ui, &text(texts, &format!("steps.{}.title", step.id)));
             ui.add_space(10.0);
-            let body = text(texts, &format!("steps.{}.text", step.id));
+            let body = texts
+                .note(step.id, "text", self.mode, self.link)
+                .map_or_else(|| format!("steps.{}.text", step.id), str::to_owned);
             paragraph(ui, texts, values, self.mode, &body);
             for (kind, label, color) in [
                 ("tip", "page.tipLabel", ui.visuals().strong_text_color()),
                 ("warning", "page.warningLabel", colors.warning),
             ] {
-                if let Some(note) = texts.note(step.id, kind, self.mode) {
+                if let Some(note) = texts.note(step.id, kind, self.mode, self.link) {
                     ui.add_space(14.0);
-                    boxed(ui, |ui| {
-                        let mut spans =
-                            vec![Span::Bold(text(texts, label)), Span::Plain(" ".into())];
-                        spans.extend(texts::spans(note, texts, values, self.mode));
-                        let mut job = texts::layout(ui, &spans);
-                        job.sections[0].format.color = color;
-                        ui.label(job);
-                    });
+                    note_box(ui, texts, values, self.mode, label, color, note);
                 }
             }
         };
         let screen = |ui: &mut egui::Ui, width: f32| {
             let colors = crate::ui::palette(ui);
-            screens::show(ui, width, &step.screen, texts, values, self.mode);
+            screens::show(ui, width, &step.screen, texts, values, self.mode, self.link);
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(text(texts, "wizard.screenCaption"))
@@ -284,6 +340,28 @@ impl Wizard {
     }
 }
 
+/// A radio choice of the mode page: its label in bold, its description
+/// muted right under it, wrapped to the column. Returns whether it was
+/// clicked.
+fn choice(ui: &mut egui::Ui, selected: bool, label: String, description: String) -> bool {
+    let colors = crate::ui::palette(ui);
+    ui.scope(|ui| {
+        // A row just as tall as its label: the options sit close.
+        ui.spacing_mut().interact_size.y = 20.0;
+        ui.spacing_mut().item_spacing.y = DESCRIPTION_GAP;
+        let clicked = ui
+            .radio(selected, egui::RichText::new(label).font(semibold(15.0)))
+            .clicked();
+        ui.horizontal_top(|ui| {
+            // Under the label, past the radio button.
+            ui.add_space(24.0);
+            ui.add(egui::Label::new(egui::RichText::new(description).color(colors.muted)).wrap());
+        });
+        clicked
+    })
+    .inner
+}
+
 fn semibold(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("semibold".into()))
 }
@@ -301,6 +379,25 @@ fn title(ui: &mut egui::Ui, title: &str) {
 fn paragraph(ui: &mut egui::Ui, texts: &Texts, values: &Values, mode: Mode, text: &str) {
     let spans = texts::spans(text, texts, values, mode);
     ui.label(texts::layout(ui, &spans));
+}
+
+/// A tip or a warning in its box, after its label in `colour`.
+fn note_box(
+    ui: &mut egui::Ui,
+    texts: &Texts,
+    values: &Values,
+    mode: Mode,
+    label: &str,
+    colour: egui::Color32,
+    note: &str,
+) {
+    boxed(ui, |ui| {
+        let mut spans = vec![Span::Bold(text(texts, label)), Span::Plain(" ".into())];
+        spans.extend(texts::spans(note, texts, values, mode));
+        let mut job = texts::layout(ui, &spans);
+        job.sections[0].format.color = colour;
+        ui.label(job);
+    });
 }
 
 /// The quiet framed box of the tips and of the summary.

@@ -36,6 +36,12 @@
    "title": "Aller dans les paramètres Internet",
    "text": "Dans le menu de gauche, descendez jusqu'à {c:menuInternet}, puis sélectionnez {c:internetSettings}."
   },
+  "wired": {
+   "title": "Ouvrir les paramètres de la connexion par câble",
+   "text": "La console recherche les réseaux à proximité. Dans la liste, sélectionnez {c:wiredConnection}, puis {c:wiredEdit} dans le menu qui s'ouvre.",
+   "tip": "En câble, il n'y a ni nom de connexion ni réseau wifi à choisir : on modifie l'unique connexion par câble de la console.",
+   "warning": "Faites ces réglages avant de brancher le câble réseau : une fois le câble branché, la console peut se connecter toute seule avec ses réglages par défaut."
+  },
   "manual": {
    "title": "Choisir le paramétrage manuel",
    "text": "La console recherche les réseaux à proximité. Quand la liste s'affiche, descendez tout en bas et sélectionnez {c:manualSetup}.",
@@ -63,7 +69,8 @@
   },
   "ipv6": {
    "title": "Désactiver l'IPv6",
-   "text": "Descendez jusqu'à la section {c:ipAddress} et désactivez {c:ipv6Connection} : l'interrupteur doit devenir gris."
+   "text": "Descendez jusqu'à la section {c:ipAddress} et désactivez {c:ipv6Connection} : l'interrupteur doit devenir gris.",
+   "text_wired": "Le formulaire s'ouvre directement sur la section {c:ipAddress} : désactivez {c:ipv6Connection}, l'interrupteur doit devenir gris."
   },
   "ipv4Mode": {
    "title": "Passer l'adresse IPv4 en manuel",
@@ -111,6 +118,11 @@
    "title": "C'est terminé !",
    "text": "La connexion {v:connectionName} apparaît maintenant dans la liste des réseaux. La connexion automatique étant désactivée, sélectionnez-la dans cette liste quand vous voulez vous y connecter.",
    "tip_offline": "La console signalera sans doute qu'elle ne peut pas accéder à Internet : c'est l'effet recherché avec la passerelle bidon."
+  },
+  "doneWired": {
+   "title": "C'est terminé !",
+   "text": "Les réglages de la connexion par câble sont enregistrés. Vous pouvez maintenant brancher le câble réseau. La connexion automatique étant désactivée, sélectionnez {c:wiredConnection} puis {c:wiredConnect} quand vous voulez vous connecter.",
+   "tip_offline": "La console signalera sans doute qu'elle ne peut pas accéder à Internet : c'est l'effet recherché avec la passerelle bidon."
   }
  },
  "console": {
@@ -138,6 +150,9 @@
   "macAddress": "Adresse MAC de la console",
   "registeredNetworks": "Réseaux enregistrés",
   "wiredConnection": "Connexion par câble",
+  "wiredConnect": "Se connecter par câble",
+  "wiredEdit": "Modifier les paramètres",
+  "wiredReset": "Réinitialiser les paramètres",
   "manualSetup": "Paramétrage manuel",
   "connectionName": "Nom de la connexion",
   "accessPoint": "Point d'accès",
@@ -191,6 +206,12 @@
   "noInterface": "Aucune connexion réseau détectée : saisissez l'adresse IPv4 de ce PC.",
   "invalidAddress": "Saisissez une adresse IPv4 de ce PC, par exemple 192.168.1.27.",
   "restartNotice": "Les services tournent avec {ip}. Changer d'adresse les redémarrera à la fin.",
+  "linkTitle": "Comment la console va-t-elle être reliée au réseau ?",
+  "linkWifi": "Wi-Fi",
+  "linkWifiText": "La console se connecte au wifi de votre box.",
+  "linkWired": "Câble (Ethernet)",
+  "linkWiredText": "La console sera reliée par un câble réseau (station d'accueil ou adaptateur).",
+  "linkWiredWarning": "Faites ces réglages avant de brancher le câble réseau : une fois le câble branché, la console peut se connecter toute seule avec ses réglages par défaut.",
   "modeTitle": "Comment voulez-vous configurer l'adresse IP de la console ?",
   "examplesNote": "Les adresses fixes sont des exemples : adaptez-les à votre réseau.",
   "endTitle": "La console est réglée.",

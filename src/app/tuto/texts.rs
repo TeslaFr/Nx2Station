@@ -1,7 +1,7 @@
 //! The assistant's texts: one JSON file per language, English behind
 //! the French one and behind every language that has no file here.
 
-use super::steps::{Mode, Values};
+use super::steps::{Link, Mode, Values};
 use crate::i18n::Language;
 use eframe::egui;
 use serde_json::Value;
@@ -65,10 +65,16 @@ impl Texts {
             .unwrap_or([""; 4])
     }
 
-    /// A step's note of one kind ("tip", "warning"): the one for the
-    /// mode ("tip_offline") wins over the general one.
-    pub fn note(&self, step: &str, kind: &str, mode: Mode) -> Option<&str> {
-        self.get(&format!("steps.{step}.{kind}_{}", mode.key()))
+    /// A step's text or note of one kind ("text", "tip", "warning"): the
+    /// one for the mode ("tip_offline") wins, then on the cable the one
+    /// for it ("text_wired"), then the general one.
+    pub fn note(&self, step: &str, kind: &str, mode: Mode, link: Link) -> Option<&str> {
+        let variant = |suffix: &str| self.get(&format!("steps.{step}.{kind}_{suffix}"));
+        variant(mode.key())
+            .or_else(|| match link {
+                Link::Wired => variant(link.key()),
+                Link::Wifi => None,
+            })
             .or_else(|| self.get(&format!("steps.{step}.{kind}")))
     }
 }
@@ -274,23 +280,23 @@ mod tests {
                 collect(t, root, &mut paths);
             }
             for mode in Mode::ALL {
-                let mut all: Vec<String> = paths.clone();
-                for step in STEPS {
-                    for part in ["title", "text"] {
-                        all.push(format!("steps.{}.{part}", step.id));
+                for link in Link::ALL {
+                    let mut all: Vec<String> = paths.clone();
+                    for step in STEPS {
+                        all.push(format!("steps.{}.title", step.id));
                     }
-                }
-                let mut texts: Vec<&str> = all.iter().filter_map(|p| t.get(p)).collect();
-                for step in STEPS {
-                    for kind in ["tip", "warning"] {
-                        texts.extend(t.note(step.id, kind, mode));
+                    let mut texts: Vec<&str> = all.iter().filter_map(|p| t.get(p)).collect();
+                    for step in STEPS {
+                        for kind in ["text", "tip", "warning"] {
+                            texts.extend(t.note(step.id, kind, mode, link));
+                        }
                     }
-                }
-                for text in texts {
-                    for span in spans(text, t, &v, mode) {
-                        if let Span::Plain(s) = span {
-                            for tag in ["{c:", "{v:", "{btn:"] {
-                                assert!(!s.contains(tag), "{lang:?} {mode:?}: {text}");
+                    for text in texts {
+                        for span in spans(text, t, &v, mode) {
+                            if let Span::Plain(s) = span {
+                                for tag in ["{c:", "{v:", "{btn:"] {
+                                    assert!(!s.contains(tag), "{lang:?} {mode:?} {link:?}: {text}");
+                                }
                             }
                         }
                     }
@@ -364,21 +370,40 @@ mod tests {
 
     #[test]
     fn a_mode_note_wins_over_the_general_one() {
-        assert!(
-            Texts::of(Language::Fr)
-                .note("done", "tip", Mode::Offline)
-                .is_some()
-        );
+        let fr = Texts::of(Language::Fr);
+        assert!(fr.note("done", "tip", Mode::Offline, Link::Wifi).is_some());
+        assert_eq!(fr.note("done", "tip", Mode::Auto, Link::Wifi), None);
         assert_eq!(
-            Texts::of(Language::Fr).note("done", "tip", Mode::Auto),
-            None
+            fr.note("doneWired", "tip", Mode::Offline, Link::Wired),
+            fr.note("done", "tip", Mode::Offline, Link::Wifi)
         );
         // Without a mode note the general one answers.
-        assert!(
-            Texts::of(Language::Fr)
-                .note("manual", "tip", Mode::Static)
-                .is_some()
+        assert!(fr.note("manual", "tip", Mode::Static, Link::Wifi).is_some());
+    }
+
+    #[test]
+    fn a_wired_text_wins_over_the_plain_one_on_cable_only() {
+        let t = Texts::from_json(
+            r#"{"steps":{"s":{"text":"wifi","text_wired":"cable","tip":"t","tip_offline":"o","warning_wired":"w"}}}"#,
+            "{}",
         );
+        assert_eq!(t.note("s", "text", Mode::Auto, Link::Wifi), Some("wifi"));
+        assert_eq!(t.note("s", "text", Mode::Auto, Link::Wired), Some("cable"));
+        assert_eq!(t.note("s", "tip", Mode::Auto, Link::Wired), Some("t"));
+        assert_eq!(t.note("s", "tip", Mode::Offline, Link::Wired), Some("o"));
+        assert_eq!(t.note("s", "warning", Mode::Static, Link::Wifi), None);
+        assert_eq!(t.note("s", "warning", Mode::Static, Link::Wired), Some("w"));
+        // The shipped files tell the cable user where the form starts.
+        for lang in [Language::Fr, Language::En] {
+            let shipped = Texts::of(lang);
+            let wired = shipped.note("ipv6", "text", Mode::Auto, Link::Wired);
+            let wifi = shipped.note("ipv6", "text", Mode::Auto, Link::Wifi);
+            assert!(
+                wired.is_some() && wifi.is_some() && wired != wifi,
+                "{lang:?}"
+            );
+            assert_eq!(wifi, shipped.get("steps.ipv6.text"));
+        }
     }
 
     #[test]

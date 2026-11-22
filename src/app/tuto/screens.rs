@@ -10,7 +10,7 @@
 mod form;
 mod keyboard;
 
-use super::steps::{Field, Mode, Screen, Values};
+use super::steps::{Field, Link, Mode, Screen, Values, WiredItem};
 use super::texts::Texts;
 use eframe::egui;
 use egui::epaint::{CubicBezierShape, Mesh, PathShape, PathStroke, RoundedRect, Shadow};
@@ -102,11 +102,20 @@ const AVATARS: [(Color32, Color32); 2] = [
     (rgb(0x3f4fa0), rgb(0xf6dcc0)),
 ];
 
+/// The outline of the item whose pop-up list or menu is open.
+const PARENT_RING: Color32 = rgb(0x1f4b70);
+/// The pop-up lists and menus: their surface, edge and shadow
+/// (`0 .6em 1.8em rgba(0, 0, 0, .55)`).
+const POPUP: Color32 = rgb(0x2a2a2d);
+const POPUP_BORDER: Color32 = rgb(0x3e3e42);
+const POPUP_SHADOW: Color32 = Color32::from_black_alpha(140);
+
 /// The glyph of the footer drawn as the left stick rather than a button.
 const STICK: &str = "stick";
 
 /// Draws the screen of a step in a 16:9 rectangle `width` wide and
-/// returns that rectangle.
+/// returns that rectangle. The link picks the form: the cable has no
+/// access point settings.
 pub fn show(
     ui: &mut egui::Ui,
     width: f32,
@@ -114,6 +123,7 @@ pub fn show(
     texts: &Texts,
     values: &Values,
     mode: Mode,
+    link: Link,
 ) -> Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(width, width * 9.0 / 16.0), egui::Sense::hover());
     let canvas = Canvas {
@@ -125,10 +135,10 @@ pub fn show(
     match *screen {
         Screen::Home => home(&canvas, texts),
         Screen::Settings => settings(&canvas, texts),
-        Screen::Networks { with_new } => networks(&canvas, texts, values, with_new),
+        Screen::Networks { with_new, menu } => networks(&canvas, texts, values, with_new, menu),
         Screen::Keypad { field } => keypad(&canvas, texts, values, field),
         Screen::Keyboard { field } => keyboard::draw(&canvas, texts, values, field),
-        Screen::Form { .. } => form::draw(&canvas, screen, texts, values, mode),
+        Screen::Form { .. } => form::draw(&canvas, screen, texts, values, mode, link),
     }
     rect
 }
@@ -297,6 +307,34 @@ impl Canvas {
             fill,
             stroke: PathStroke::new_uv(width, |bounds, pos| conic(bounds.center(), pos)),
         });
+    }
+
+    /// The dark-blue outline of an item whose pop-up is open over it.
+    fn parent(&self, item: Rect) {
+        self.painter.rect_stroke(
+            item.expand2(vec2(8.0, 3.2) * self.scale),
+            self.len(9.6),
+            Stroke::new(self.len(2.24), PARENT_RING),
+            StrokeKind::Inside,
+        );
+    }
+
+    /// The surface of a pop-up list or menu, with its shadow and edge.
+    fn popup(&self, frame: Rect) {
+        let shadow = Shadow {
+            offset: [0, self.len(9.6).round() as i8],
+            blur: self.len(28.8).round().clamp(1.0, 255.0) as u8,
+            spread: 0,
+            color: POPUP_SHADOW,
+        };
+        self.painter.add(shadow.as_shape(frame, self.len(9.6)));
+        self.fill(frame, 9.6, POPUP);
+        self.painter.rect_stroke(
+            frame,
+            self.len(9.6),
+            Stroke::new(self.len(1.0), POPUP_BORDER),
+            StrokeKind::Inside,
+        );
     }
 
     /// A text field of the keyboard or keypad whose top is at `top`:
@@ -783,8 +821,9 @@ fn settings(c: &Canvas, texts: &Texts) {
     );
 }
 
-/// The registered networks; with the new connection once it is saved.
-fn networks(c: &Canvas, texts: &Texts, values: &Values, with_new: bool) {
+/// The registered networks; with the new connection once it is saved;
+/// with the wired connection's menu open on `menu`.
+fn networks(c: &Canvas, texts: &Texts, values: &Values, with_new: bool, menu: Option<WiredItem>) {
     c.header(texts.console("internetSettings"), false);
     c.fill(c.rect(218.0, 130.0, 3.2, 32.0), 0.0, SECTION_BAR);
     c.text(
@@ -800,6 +839,8 @@ fn networks(c: &Canvas, texts: &Texts, values: &Values, with_new: bool) {
         icons: &'a [Icon],
         help: bool,
         focus: bool,
+        /// Its menu is open.
+        parent: bool,
     }
     let mut rows: Vec<Row> = values
         .networks
@@ -809,6 +850,7 @@ fn networks(c: &Canvas, texts: &Texts, values: &Values, with_new: bool) {
             icons: &[Icon::Wifi, Icon::Lock],
             help: false,
             focus: false,
+            parent: false,
         })
         .collect();
     if with_new {
@@ -817,6 +859,7 @@ fn networks(c: &Canvas, texts: &Texts, values: &Values, with_new: bool) {
             icons: &[Icon::Lock],
             help: false,
             focus: true,
+            parent: false,
         });
     }
     rows.push(Row {
@@ -824,18 +867,25 @@ fn networks(c: &Canvas, texts: &Texts, values: &Values, with_new: bool) {
         icons: &[],
         help: true,
         focus: false,
+        parent: menu.is_some(),
     });
     rows.push(Row {
         label: texts.console("manualSetup"),
         icons: &[],
         help: false,
-        focus: !with_new,
+        focus: !with_new && menu.is_none(),
+        parent: false,
     });
+    let mut menu_top = None;
     for (i, row) in rows.iter().enumerate() {
         let y = 172.0 + i as f32 * 75.0;
         let area = c.rect(218.0, y, 844.0, 75.0);
         if row.focus {
             c.cursor(area, Ring::Wide, CURSOR_FILL);
+        }
+        if row.parent {
+            c.parent(area);
+            menu_top = Some(y + 75.0 + 8.0);
         }
         c.fill(c.rect(218.0, y + 74.0, 844.0, 1.0), 0.0, ROW_SEPARATOR);
         c.text(
@@ -871,6 +921,35 @@ fn networks(c: &Canvas, texts: &Texts, values: &Values, with_new: bool) {
         ],
         true,
     );
+    if let (Some(top), Some(selected)) = (menu_top, menu) {
+        wired_menu(c, texts, top, selected);
+    }
+}
+
+/// The menu of the wired connection, under its row and right-aligned
+/// with it, over the row below; `selected` under the cursor.
+fn wired_menu(c: &Canvas, texts: &Texts, top: f32, selected: WiredItem) {
+    let (left, width, option_h, padding) = (667.0, 423.0, 66.0, 15.0);
+    let height = WiredItem::ALL.len() as f32 * option_h + 2.0 * padding;
+    c.popup(c.rect(left, top, width, height));
+    for (i, item) in WiredItem::ALL.into_iter().enumerate() {
+        let area = c.rect(
+            left + padding,
+            top + padding + i as f32 * option_h,
+            width - 2.0 * padding,
+            option_h,
+        );
+        if item == selected {
+            c.cursor(area, Ring::Snug(9.6), CURSOR_FILL);
+        }
+        c.text(
+            pos2(area.left() + c.len(25.6), area.center().y),
+            Align2::LEFT_CENTER,
+            texts.console(item.label()),
+            23.0,
+            INK,
+        );
+    }
 }
 
 /// The numeric keypad of an address field, the address typed in.
@@ -931,7 +1010,7 @@ fn keypad(c: &Canvas, texts: &Texts, values: &Values, field: Field) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::tuto::steps::{Popup, STEPS};
+    use crate::app::tuto::steps::{Link, Popup, STEPS};
     use crate::i18n::Language;
 
     fn values() -> Values {
@@ -941,15 +1020,16 @@ mod tests {
     /// One headless frame of `show`, in French and the offline mode: the
     /// rectangle it returned and everything it painted.
     fn run(screen: &Screen, width: f32) -> (egui::Rect, egui::FullOutput) {
-        run_in(screen, width, Language::Fr, Mode::Offline)
+        run_in(screen, width, Language::Fr, Mode::Offline, Link::Wifi)
     }
 
-    /// One headless frame of `show` in `language` and `mode`.
+    /// One headless frame of `show` in `language`, `mode` and `link`.
     fn run_in(
         screen: &Screen,
         width: f32,
         language: Language,
         mode: Mode,
+        link: Link,
     ) -> (egui::Rect, egui::FullOutput) {
         let ctx = egui::Context::default();
         crate::ui::theme::install_fonts(&ctx);
@@ -962,7 +1042,15 @@ mod tests {
         };
         let mut rect = egui::Rect::NOTHING;
         let mut output = ctx.run_ui(input, |ui| {
-            rect = show(ui, width, screen, Texts::of(language), &values(), mode);
+            rect = show(
+                ui,
+                width,
+                screen,
+                Texts::of(language),
+                &values(),
+                mode,
+                link,
+            );
         });
         // No texture is uploaded here: egui insists on being told.
         output.textures_delta.clear();
@@ -974,8 +1062,13 @@ mod tests {
         painted_in(screen, Mode::Offline)
     }
 
-    /// Every text the screen paints in `mode`.
+    /// Every text the screen paints in `mode`, on Wi-Fi.
     fn painted_in(screen: &Screen, mode: Mode) -> Vec<String> {
+        painted_on(screen, mode, Link::Wifi)
+    }
+
+    /// Every text the screen paints in `mode` and on `link`.
+    fn painted_on(screen: &Screen, mode: Mode, link: Link) -> Vec<String> {
         fn visit(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
             match shape {
                 egui::epaint::Shape::Text(t) => out.push(t.galley.job.text.clone()),
@@ -983,7 +1076,7 @@ mod tests {
                 _ => {}
             }
         }
-        let (_, output) = run_in(screen, 1280.0, Language::Fr, mode);
+        let (_, output) = run_in(screen, 1280.0, Language::Fr, mode, link);
         let mut out = Vec::new();
         for clipped in &output.shapes {
             visit(&clipped.shape, &mut out);
@@ -1072,23 +1165,84 @@ mod tests {
     fn every_step_of_every_mode_paints_without_panicking() {
         for step in STEPS {
             for mode in Mode::ALL {
-                for language in [Language::Fr, Language::En] {
-                    for width in [240.0, 620.0] {
-                        run_in(&step.screen, width, language, mode);
+                for link in Link::ALL {
+                    for language in [Language::Fr, Language::En] {
+                        for width in [240.0, 620.0] {
+                            run_in(&step.screen, width, language, mode, link);
+                        }
                     }
                 }
             }
         }
     }
 
+    fn step(id: &str) -> &'static Screen {
+        &STEPS.iter().find(|s| s.id == id).unwrap().screen
+    }
+
+    #[test]
+    fn the_wired_menu_paints_its_three_choices() {
+        for id in ["wired", "doneWired"] {
+            let shown = painted_on(step(id), Mode::Auto, Link::Wired);
+            for label in [
+                "Se connecter par câble",
+                "Modifier les paramètres",
+                "Réinitialiser les paramètres",
+                "Connexion par câble",
+            ] {
+                assert!(shown.contains(&label.to_owned()), "{id}: {label}");
+            }
+        }
+        assert!(
+            !painted(&Screen::Networks {
+                with_new: false,
+                menu: None
+            })
+            .contains(&"Modifier les paramètres".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_wired_form_has_no_wifi_rows() {
+        for id in ["ipv6", "ipv4Mode", "dnsMode", "save"] {
+            let wired = painted_on(step(id), Mode::Static, Link::Wired);
+            assert!(wired.contains(&"Connexion par câble".to_owned()), "{id}");
+            for absent in [
+                "Paramétrage manuel",
+                "Nom de la connexion",
+                "SSID",
+                "Point d'accès",
+            ] {
+                assert!(!wired.contains(&absent.to_owned()), "{id}: {absent}");
+            }
+        }
+        let ipv6 = painted_on(step("ipv6"), Mode::Auto, Link::Wired);
+        for row in ["Adresse IP", "Connexion IPv6", "Paramétrage du DNS"] {
+            assert!(ipv6.contains(&row.to_owned()), "{row}");
+        }
+        let wifi = painted_in(step("ssid"), Mode::Auto);
+        assert!(
+            wifi.contains(&"Paramétrage manuel".to_owned()) && wifi.contains(&"SSID".to_owned())
+        );
+    }
+
     #[test]
     fn each_screen_paints_its_console_labels() {
         assert!(painted(&Screen::Settings).contains(&"Paramètres Internet".to_owned()));
         assert!(
-            painted(&Screen::Networks { with_new: false })
-                .contains(&"Paramétrage manuel".to_owned())
+            painted(&Screen::Networks {
+                with_new: false,
+                menu: None
+            })
+            .contains(&"Paramétrage manuel".to_owned())
         );
-        assert!(painted(&Screen::Networks { with_new: true }).contains(&"Switch-DNS".to_owned()));
+        assert!(
+            painted(&Screen::Networks {
+                with_new: true,
+                menu: None
+            })
+            .contains(&"Switch-DNS".to_owned())
+        );
         let keypad = painted(&Screen::Keypad {
             field: Field::DnsPrimary,
         });

@@ -7,7 +7,7 @@ use crate::i18n::Language;
 use crate::locals::Local;
 use eframe::egui;
 use std::net::Ipv4Addr;
-use steps::{Mode, steps_for};
+use steps::{Link, Mode, steps_for};
 use texts::Texts;
 
 /// The bottom bar: its separator, its gap and its buttons.
@@ -32,13 +32,16 @@ pub enum Outcome {
     Finish { answer: Ipv4Addr, start: bool },
 }
 
-/// The setup assistant: the connection, the address mode, the console
-/// steps of that mode and the end, one page at a time.
+/// The setup assistant: the connection, the link and the address mode,
+/// the console steps of that link and mode, and the end, one page at a
+/// time.
 pub struct Wizard {
     /// 0 is the connection, 1 the mode, then the console steps; the
     /// last page is the end.
     pub page: usize,
     pub mode: Mode,
+    /// Wi-Fi or cable, chosen on the mode page.
+    pub link: Link,
     pub choice: Choice,
     /// The "Autre adresse" field.
     pub other: String,
@@ -81,6 +84,7 @@ impl Wizard {
         Self {
             page: 0,
             mode: Mode::Auto,
+            link: Link::Wifi,
             choice,
             other,
             locals,
@@ -89,9 +93,9 @@ impl Wizard {
         }
     }
 
-    /// Connection, mode, the console steps of the mode, end.
+    /// Connection, mode, the console steps of the link and mode, end.
     pub fn pages(&self) -> usize {
-        2 + steps_for(self.mode).len() + 1
+        2 + steps_for(self.mode, self.link).len() + 1
     }
 
     /// The chosen address, when it is a valid one.
@@ -108,6 +112,12 @@ impl Wizard {
         self.page = self.page.min(self.pages() - 1);
     }
 
+    /// The cable has fewer steps than Wi-Fi: the page stays in them.
+    pub fn set_link(&mut self, link: Link) {
+        self.link = link;
+        self.page = self.page.min(self.pages() - 1);
+    }
+
     /// The whole assistant in `ui`: header, current page, bottom bar.
     /// `serving` is the address the services run with right now, `None`
     /// while they are stopped: read on every frame, it follows a start
@@ -119,7 +129,7 @@ impl Wizard {
         language: Language,
         serving: Option<Ipv4Addr>,
     ) -> Option<Outcome> {
-        // A page past the end (a public field, a shorter mode) shows
+        // A page past the end (a public field, a shorter mode or link) shows
         // the last one rather than indexing out of the steps.
         self.page = self.page.min(self.pages() - 1);
         let texts = Texts::of(language);
@@ -140,13 +150,19 @@ impl Wizard {
                     let layout = *ui.layout();
                     ui.scope_builder(egui::UiBuilder::new().max_rect(body).layout(layout), |ui| {
                         // A page taller than the window (a small one, a
-                        // narrow one with its full-width screen) shows
-                        // its scroll bar at rest: what is below the
-                        // bottom bar must not look cut off.
-                        ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+                        // narrow one with its full-width screen, a large
+                        // zoom) says so to someone who never used the
+                        // app: a solid scroll bar in the text colour, and
+                        // the page fading out above the bottom bar while
+                        // there is more below.
+                        ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                            bar_width: 8.0,
+                            foreground_color: true,
+                            ..egui::style::ScrollStyle::solid()
+                        };
                         // One scroll offset per page: a page read to
                         // its end does not open the next one scrolled.
-                        egui::ScrollArea::vertical()
+                        let page = egui::ScrollArea::vertical()
                             .id_salt(self.page)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
@@ -154,6 +170,12 @@ impl Wizard {
                                     self.body(ui, texts, language, body.size(), serving);
                                 });
                             });
+                        let view = page.inner_rect;
+                        let below =
+                            page.content_size.y - page.state.clamped_offset().y - view.height();
+                        if below > 1.0 {
+                            fade(ui, view);
+                        }
                     });
                     let bar = egui::Rect::from_min_max(
                         egui::pos2(full.left(), full.bottom() - BAR_HEIGHT),
@@ -275,6 +297,32 @@ impl Wizard {
     }
 }
 
+/// How tall the fade over the bottom of a page that scrolls on is.
+const FADE_HEIGHT: f32 = 36.0;
+
+/// The bottom of `view` fading into the page's background: there is more
+/// to scroll to.
+fn fade(ui: &egui::Ui, view: egui::Rect) {
+    let solid = ui.visuals().panel_fill;
+    let clear = solid.gamma_multiply(0.0);
+    let band = egui::Rect::from_min_max(
+        egui::pos2(view.left(), view.bottom() - FADE_HEIGHT),
+        view.max,
+    );
+    let mut mesh = egui::epaint::Mesh::default();
+    for (pos, colour) in [
+        (band.left_top(), clear),
+        (band.right_top(), clear),
+        (band.right_bottom(), solid),
+        (band.left_bottom(), solid),
+    ] {
+        mesh.colored_vertex(pos, colour);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 /// A text of the assistant; a missing one shows its key, so the gap is
 /// seen rather than hidden.
 fn text(texts: &Texts, path: &str) -> String {
@@ -314,6 +362,8 @@ mod tests {
     impl Window {
         fn new() -> Self {
             let ctx = egui::Context::default();
+            // The app's own spacing, so the page is as tall as on screen.
+            crate::ui::theme::apply_appearance(&ctx, crate::ui::theme::ThemeChoice::Dark, 1.0);
             crate::ui::theme::install_fonts(&ctx);
             Self {
                 ctx,
@@ -475,6 +525,85 @@ mod tests {
         w.page = 18;
         w.set_mode(Mode::Auto);
         assert_eq!(w.page, 15);
+    }
+
+    #[test]
+    fn the_page_count_follows_the_link_and_the_page_stays_in_range() {
+        let mut w = wizard();
+        assert_eq!(w.link, Link::Wifi);
+        w.set_link(Link::Wired);
+        assert_eq!(w.pages(), 12);
+        w.set_mode(Mode::Static);
+        assert_eq!(w.pages(), 15);
+        w.set_link(Link::Wifi);
+        w.page = 18;
+        w.set_link(Link::Wired);
+        assert_eq!(w.page, 14);
+        w.set_link(Link::Wifi);
+        assert_eq!((w.page, w.pages()), (14, 19));
+    }
+
+    #[test]
+    fn choosing_the_cable_on_the_mode_page_shortens_the_assistant() {
+        let window = Window::new();
+        let mut w = wizard();
+        w.page = 1;
+        let fr = Texts::of(Language::Fr);
+        let out = window.show(&mut w, Language::Fr);
+        assert!(find(&out, fr.get("wizard.linkTitle").unwrap()).is_some());
+        for key in ["linkWifiText", "linkWiredText"] {
+            let description = fr.get(&format!("wizard.{key}")).unwrap();
+            assert!(find(&out, description).is_some(), "{description}");
+        }
+        // The link comes before the modes.
+        let wifi = find(&out, "Wi-Fi").unwrap();
+        let auto = find(&out, fr.get("page.modes.auto.label").unwrap()).unwrap();
+        assert!(wifi.top() < auto.top());
+        assert!(find(&out, "Étape 2 sur 16").is_some());
+        let warning = fr.get("wizard.linkWiredWarning").unwrap();
+        assert!(!shows_containing(&out, warning));
+        window.click(&mut w, "Câble (Ethernet)");
+        assert_eq!(w.link, Link::Wired);
+        let out = window.show(&mut w, Language::Fr);
+        assert!(find(&out, "Étape 2 sur 12").is_some());
+        // Under its label, in the warnings' colour.
+        assert!(shows_containing(&out, &format!("Important : {warning}")));
+        window.click(&mut w, "Wi-Fi");
+        let out = window.show(&mut w, Language::Fr);
+        assert!(!shows_containing(&out, warning));
+        w.set_link(Link::Wired);
+        // The next page is the cable's own first step after the menus.
+        w.page = 4;
+        let out = window.show(&mut w, Language::Fr);
+        assert!(find(&out, fr.get("steps.wired.title").unwrap()).is_some());
+        assert!(shows_containing(&out, &format!("Important : {warning}")));
+    }
+
+    #[test]
+    fn the_mode_page_fits_the_window_without_scrolling() {
+        let window = Window::new();
+        let mut w = wizard();
+        w.page = 1;
+        w.set_mode(Mode::Offline);
+        let fr = Texts::of(Language::Fr);
+        let warning = fr.get("wizard.linkWiredWarning").unwrap();
+        // On Wi-Fi, and on the cable with its warning, the tallest the
+        // page gets.
+        for link in Link::ALL {
+            w.set_link(link);
+            let out = window.show(&mut w, Language::Fr);
+            assert_eq!(shows_containing(&out, warning), link == Link::Wired);
+            // The page scrolls above the bottom bar: 24 points of
+            // margin and the bar at the bottom of the 650 high window.
+            let page_bottom = 650.0 - 24.0 - BAR_HEIGHT;
+            for last in [
+                fr.get("page.modes.offline.description").unwrap(),
+                fr.get("wizard.examplesNote").unwrap(),
+            ] {
+                let rect = find(&out, last).unwrap_or_else(|| panic!("{last}"));
+                assert!(rect.bottom() <= page_bottom, "{link:?} {last}: {rect:?}");
+            }
+        }
     }
 
     #[test]
@@ -666,7 +795,7 @@ mod tests {
         window.show(&mut w, Language::Fr);
         let out = window.show(&mut w, Language::En);
         assert_eq!(w.page, 5);
-        let step = steps_for(Mode::Auto)[3];
+        let step = steps_for(Mode::Auto, Link::Wifi)[3];
         let title = Texts::of(Language::En)
             .get(&format!("steps.{}.title", step.id))
             .unwrap();
@@ -678,7 +807,7 @@ mod tests {
     fn the_step_text_shows_the_chosen_address() {
         let window = Window::new();
         let mut w = wizard();
-        w.page = 2 + steps_for(Mode::Auto)
+        w.page = 2 + steps_for(Mode::Auto, Link::Wifi)
             .iter()
             .position(|s| s.id == "dnsPrimary")
             .unwrap();

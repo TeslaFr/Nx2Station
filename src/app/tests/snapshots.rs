@@ -421,15 +421,22 @@ fn logo_snapshots() {
 }
 
 /// The assistant open on the page of the primary DNS step, in the
-/// automatic mode.
+/// automatic mode, on Wi-Fi.
 fn tuto_step(app: &mut App) {
+    tuto_step_on(app, crate::app::tuto::steps::Link::Wifi, "dnsPrimary");
+}
+
+/// The assistant open on the page of step `id`, in the automatic mode,
+/// on `link`.
+fn tuto_step_on(app: &mut App, link: crate::app::tuto::steps::Link, id: &str) {
     use crate::app::tuto::steps::{self, Mode};
     app.open_tuto();
     let wizard = app.tuto.as_mut().unwrap();
     wizard.set_mode(Mode::Auto);
-    wizard.page = 2 + steps::steps_for(Mode::Auto)
+    wizard.set_link(link);
+    wizard.page = 2 + steps::steps_for(Mode::Auto, link)
         .iter()
-        .position(|step| step.id == "dnsPrimary")
+        .position(|step| step.id == id)
         .unwrap();
 }
 
@@ -437,7 +444,7 @@ fn tuto_step(app: &mut App) {
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn ui_snapshots() {
     type Stage = fn(&mut App, &Arc<FakeRunner>, &egui::Context);
-    let stages: [(&str, [usize; 2], Stage); 19] = [
+    let stages: [(&str, [usize; 2], Stage); 20] = [
         ("1-empty", [1000, 650], |_, _, _| {}),
         ("2-running", [1000, 650], |app, _, _| populate(app)),
         ("3-advanced-error", [1000, 650], |app, _, _| {
@@ -561,6 +568,9 @@ fn ui_snapshots() {
         ("9g-tuto-step-minimum", [720, 480], |app, _, _| {
             tuto_step(app)
         }),
+        ("9h-tuto-step-wired", [1000, 650], |app, _, _| {
+            tuto_step_on(app, crate::app::tuto::steps::Link::Wired, "wired")
+        }),
     ];
     for (theme, theme_name) in [(ThemeChoice::Dark, "dark"), (ThemeChoice::Light, "light")] {
         for (name, size, stage) in stages {
@@ -587,36 +597,43 @@ fn ui_snapshots() {
 }
 
 /// Every console screen of the setup assistant, at the size of the
-/// console's layout grid: each step in a mode that shows it, the offline mode
-/// first as it shows nearly all of them.
+/// console's layout grid: each step of a link in a mode that shows it, the
+/// offline mode first as it shows nearly all of them. The Wi-Fi steps are
+/// `tuto-<id>`, the cable's `tuto-wired-<id>`.
 #[test]
 #[ignore = "writes pictures for a visual review; run on demand"]
 fn tuto_screens() {
     use crate::app::tuto::{screens, steps, texts::Texts};
-    use steps::Mode;
+    use steps::{Link, Mode};
     let values = steps::Values::for_pc(Ipv4Addr::new(192, 168, 1, 27));
-    for step in &steps::STEPS {
-        let mode = [Mode::Offline, Mode::Auto, Mode::Static]
-            .into_iter()
-            .find(|&mode| steps::steps_for(mode).contains(&step))
-            .unwrap_or(Mode::Offline);
-        let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [1280, 720]);
-        snapper.save_with(&format!("tuto-{}", step.id), |root| {
-            screens::show(
-                root,
-                1280.0,
-                &step.screen,
-                Texts::of(Language::Fr),
-                &values,
-                mode,
-            );
-        });
+    for (link, prefix) in [(Link::Wifi, "tuto-"), (Link::Wired, "tuto-wired-")] {
+        for step in &steps::STEPS {
+            let Some(mode) = [Mode::Offline, Mode::Auto, Mode::Static]
+                .into_iter()
+                .find(|&mode| steps::steps_for(mode, link).contains(&step))
+            else {
+                continue;
+            };
+            let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [1280, 720]);
+            snapper.save_with(&format!("{prefix}{}", step.id), |root| {
+                screens::show(
+                    root,
+                    1280.0,
+                    &step.screen,
+                    Texts::of(Language::Fr),
+                    &values,
+                    mode,
+                    link,
+                );
+            });
+        }
     }
 }
 
 /// The setup assistant's pages in a window of 1000 × 650, both themes:
 /// the connection with two interfaces and with none, the mode page in
-/// the fixed mode, a console step with a tip, the end; and that step
+/// the fixed mode, and on the cable without Internet, a console step with
+/// a tip, the end; and that step
 /// again in narrow windows, where the text goes above the screen: at
 /// 720 × 650, and at the minimum window of 720 × 480 scrolled to the
 /// end, where the screen's bottom and its caption must show.
@@ -633,17 +650,24 @@ fn tuto_wizard() {
             None,
         )
     };
-    let dns_primary = 2 + steps::steps_for(Mode::Auto)
+    let dns_primary = 2 + steps::steps_for(Mode::Auto, steps::Link::Wifi)
         .iter()
         .position(|step| step.id == "dnsPrimary")
         .unwrap();
-    let pages: [(&str, Wizard); 5] = [
+    let pages: [(&str, Wizard); 6] = [
         ("connection", two()),
         ("no-interface", Wizard::new(vec![], None, None)),
         ("mode", {
             let mut wizard = two();
             wizard.page = 1;
             wizard.set_mode(Mode::Static);
+            wizard
+        }),
+        ("mode-wired", {
+            let mut wizard = two();
+            wizard.page = 1;
+            wizard.set_mode(Mode::Offline);
+            wizard.set_link(steps::Link::Wired);
             wizard
         }),
         ("dns-primary", {
@@ -689,6 +713,85 @@ fn tuto_wizard() {
                 wizard.ui(root, Language::Fr, None);
             });
         }
+    }
+}
+
+/// The mode page in the app, its header included: in the smallest usual
+/// window of 960 × 620 on Wi-Fi with an automatic address, and at its
+/// tallest, on the cable with its warning and without Internet, in both
+/// themes and in English; and in the minimum window of 720 × 480, where it
+/// scrolls and must say so.
+#[test]
+#[ignore = "writes pictures for a visual review; run on demand"]
+fn tuto_mode_page() {
+    use crate::app::tuto::steps::{Link, Mode};
+    let small = [960, 620];
+    let cases = [
+        (
+            "wifi-auto-dark",
+            Link::Wifi,
+            Mode::Auto,
+            Language::Fr,
+            ThemeChoice::Dark,
+            small,
+        ),
+        (
+            "wifi-auto-light",
+            Link::Wifi,
+            Mode::Auto,
+            Language::Fr,
+            ThemeChoice::Light,
+            small,
+        ),
+        (
+            "wired-offline-dark",
+            Link::Wired,
+            Mode::Offline,
+            Language::Fr,
+            ThemeChoice::Dark,
+            small,
+        ),
+        (
+            "wired-offline-light",
+            Link::Wired,
+            Mode::Offline,
+            Language::Fr,
+            ThemeChoice::Light,
+            small,
+        ),
+        (
+            "wired-offline-en-dark",
+            Link::Wired,
+            Mode::Offline,
+            Language::En,
+            ThemeChoice::Dark,
+            small,
+        ),
+        (
+            "narrow-wired-offline-dark",
+            Link::Wired,
+            Mode::Offline,
+            Language::Fr,
+            ThemeChoice::Dark,
+            [720, 480],
+        ),
+    ];
+    for (name, link, mode, language, theme, size) in cases {
+        let mut app = staged(Arc::new(FakeRunner::default()));
+        app.language = language;
+        app.language_override = Some(language);
+        app.theme = theme;
+        let mut snapper = Snapper::new(theme, 1.0, size);
+        snapper.frame(&mut app);
+        app.open_tuto();
+        let wizard = app.tuto.as_mut().unwrap();
+        wizard.page = 1;
+        wizard.set_mode(mode);
+        wizard.set_link(link);
+        snapper.save(
+            &mut app,
+            &format!("tuto-wizard-mode-{}x{}-{name}", size[0], size[1]),
+        );
     }
 }
 
