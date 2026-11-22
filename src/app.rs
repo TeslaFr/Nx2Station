@@ -171,6 +171,11 @@ pub struct App {
     /// A run waiting on the confirmation dialog for its not-yet-trusted source;
     /// the bool is the update-first flag chosen in the Scripts menu.
     pending_run: Option<(Script, Ipv4Addr, bool)>,
+    /// The setup assistant is still to be done; persisted, so leaving
+    /// the app halfway brings it back at the next launch.
+    setup_pending: bool,
+    /// The setup assistant, open in place of the cards.
+    tuto: Option<tuto::Wizard>,
 }
 /// The quick filters of a traffic window, above the text search.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -409,7 +414,7 @@ impl App {
             },
             None => Vec::new(),
         };
-        Self {
+        let mut app = Self {
             listen: config.listen.to_string(),
             answer: answer.to_string(),
             config,
@@ -481,7 +486,13 @@ impl App {
             runner: Arc::new(Runner::new()),
             data_dir: i18n::data_dir(),
             pending_run: None,
+            setup_pending: settings.setup_pending,
+            tuto: None,
+        };
+        if app.setup_pending {
+            app.open_tuto();
         }
+        app
     }
     /// Apply a language picked from the dropdown: `None` returns to
     /// the system's language and clears the stored preference.
@@ -575,6 +586,7 @@ impl App {
                 })
                 .collect(),
             show_banned_traffic: !self.hidden.banned,
+            setup_pending: self.setup_pending,
         })
         .map_err(|e| e.to_string())?;
         std::fs::write(path, data).map_err(|e| format!("Enregistrement des paramètres : {e}"))
@@ -626,7 +638,11 @@ impl App {
             self.focus_answer = self.answer_error.is_some();
             return;
         }
-        match self.parse_config().and_then(|cfg| {
+        self.start(self.parse_config());
+    }
+    /// Start the services with `config`, or say why they cannot run.
+    fn start(&mut self, config: Result<Config, String>) {
+        match config.and_then(|cfg| {
             let forwarding = self.forwarding(&cfg);
             Server::start(cfg.clone(), self.history.clone(), Some(forwarding))
                 .map(|server| (cfg, server))
@@ -1275,6 +1291,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
         // card keeps the two closures from borrowing the app at once.
         let (mut open_rules, mut open_add, mut reset) = (false, false, false);
         let mut open_hidden = false;
+        let mut open_assistant = false;
         crate::ui::card_with_actions(
             ui,
             &title,
@@ -1309,7 +1326,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
                 // so an empty table leaves no dead third below it.
                 ui.set_min_height(ui.available_height().max(170.0));
                 if rows.is_empty() {
-                    self.empty_devices_ui(ui);
+                    open_assistant = self.empty_devices_ui(ui);
                     return;
                 }
                 let mut action = None;
@@ -1442,6 +1459,9 @@ crate::ui::directed(ui, language.rtl(), |ui| {
         }
         if open_hidden {
             self.open_hidden_dialog();
+        }
+        if open_assistant {
+            self.open_tuto();
         }
     }
     /// The add-device dialog, with labelled fields: the permanent
@@ -1661,13 +1681,14 @@ crate::ui::directed(ui, language.rtl(), |ui| {
         }
     }
     /// The empty table guides the first launch: a centered block of
-    /// left-aligned steps, alive to the service state, with the guide
-    /// one click away.
-    fn empty_devices_ui(&self, ui: &mut egui::Ui) {
+    /// left-aligned steps, alive to the service state, with the setup
+    /// assistant one click away. Returns whether it was asked for.
+    fn empty_devices_ui(&self, ui: &mut egui::Ui) -> bool {
         let language = self.language;
         let colors = crate::ui::palette(ui);
         let active = self.active();
         let indent = ((ui.available_width() - 460.0) / 2.0).max(0.0);
+        let mut assistant = false;
         ui.horizontal(|ui| {
             ui.add_space(indent);
             crate::ui::column(ui, |ui| {
@@ -1712,16 +1733,10 @@ crate::ui::directed(ui, language.rtl(), |ui| {
                     .color(colors.muted),
                 );
                 ui.add_space(8.0);
-                // The guide: the README of the active language, from
-                // the repository named in Cargo.toml.
-                if ui.button(language.text("Configuration guide")).clicked() {
-                    ui.ctx()
-                        .open_url(egui::OpenUrl::new_tab(repository_file(readme_file(
-                            self.language,
-                        ))));
-                }
+                assistant = ui.button(tuto::open_label(language)).clicked();
             });
         });
+        assistant
     }
     /// Run the toast's action: put back what the last step removed.
     fn apply_undo(&mut self) {
@@ -2591,6 +2606,58 @@ crate::ui::directed(ui, language.rtl(), |ui| {
             }
         }
     }
+    /// Open the setup assistant on the field's address when it is a
+    /// valid one; running services tell it the address they serve.
+    fn open_tuto(&mut self) {
+        let running_with = self.active().then_some(self.config.answer);
+        self.tuto = Some(tuto::Wizard::new(
+            self.local_ips.clone(),
+            crate::locals::best(&self.local_ips),
+            tuto::valid(&self.answer),
+            running_with,
+        ));
+    }
+    /// Close the assistant and apply how it ended. Either way it is
+    /// done and will not open by itself again.
+    fn apply_tuto(&mut self, outcome: tuto::Outcome) {
+        self.tuto = None;
+        self.setup_pending = false;
+        let tuto::Outcome::Finish { answer, start } = outcome else {
+            // Skipped: no address is saved; the field keeps its
+            // pre-fill, as without the assistant.
+            if let Err(e) = self.persist() {
+                self.error = Some(e);
+            }
+            return;
+        };
+        let served = self.active().then_some(self.config.answer);
+        // Saved like an address confirmed in its field.
+        self.answer = answer.to_string();
+        self.answer_custom = !self.local_ips.iter().any(|(_, ip)| *ip == answer);
+        self.answer_error = None;
+        self.config.answer = answer;
+        match self.persist() {
+            Ok(()) => {
+                self.toast = Some(crate::ui::Toast::new(
+                    self.language.text("Settings saved").to_owned(),
+                ));
+            }
+            Err(e) => self.error = Some(e),
+        }
+        match served {
+            // The very start of the Services card, its errors included.
+            None if start => self.toggle(),
+            // Never announce one address while serving another: the
+            // services restart where they run, with the new one.
+            Some(served) if served != answer => {
+                self.server.take();
+                self.error = None;
+                self.start(Ok(self.config.clone()));
+                self.push_running_state();
+            }
+            _ => {}
+        }
+    }
     /// The settings window opened from the header's gear button:
     /// appearance, scripts and about, all in one place.
     fn settings_dialog(&mut self, ctx: &egui::Context) {
@@ -2599,6 +2666,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
         }
         let language = self.language;
         let mut close = false;
+        let mut assistant = false;
         let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_max_width(420.0);
             crate::ui::directed(ui, language.rtl(), |ui| {
@@ -2705,6 +2773,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     // A link moves to the next row whole, never cut in two.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    assistant |= ui.link(tuto::open_label(language)).clicked();
                     if ui.link(language.text("Configuration guide")).clicked() {
                         ui.ctx()
                             .open_url(egui::OpenUrl::new_tab(repository_file(readme_file(
@@ -2734,6 +2803,10 @@ crate::ui::directed(ui, language.rtl(), |ui| {
         });
         if close || modal.should_close() {
             self.settings_open = false;
+        }
+        if assistant {
+            self.settings_open = false;
+            self.open_tuto();
         }
     }
 }
@@ -2870,8 +2943,10 @@ impl eframe::App for App {
         // A live run (or a finished one that still has output) gets a console
         // docked at the bottom; the device table keeps the space above it.
         // Closing it puts it away until the next launch.
-        if (!matches!(self.runner.status(), Status::Idle)
-            || !self.runner.console_lines().is_empty())
+        // The assistant takes the whole window below the header.
+        if self.tuto.is_none()
+            && (!matches!(self.runner.status(), Status::Idle)
+                || !self.runner.console_lines().is_empty())
             && !self.console_hidden
         {
             // Resizable: the user can drag its top edge to grow or shrink the
@@ -2885,7 +2960,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(150));
             }
         }
-        egui::CentralPanel::default().show(root, |ui| {
+        let outcome = egui::CentralPanel::default().show(root, |ui| {
             // Global alerts sit above the cards: one line each, closable.
             // Errors are red, the one-time hide hint stays quiet.
             if let Some(error) = self.error.clone()
@@ -2909,6 +2984,11 @@ impl eframe::App for App {
             {
                 self.notice = None;
             }
+            // The assistant shows below the banners, so a failed start
+            // stays in sight when it is reopened.
+            if let Some(wizard) = &mut self.tuto {
+                return wizard.ui(ui, language);
+            }
             // The cards scroll together when the window is too short
             // for both (small window, large text, open console), so
             // the devices never drop out of reach.
@@ -2924,7 +3004,11 @@ impl eframe::App for App {
                         self.devices_ui(ui);
                     });
                 });
+            None
         });
+        if let Some(outcome) = outcome.inner {
+            self.apply_tuto(outcome);
+        }
         paint_window_border(root, window);
         // A brief confirmation floats above the bottom edge, without
         // stealing the focus and without shifting the layout. With an
@@ -2971,24 +3055,36 @@ impl eframe::App for App {
         // dialogs render: a finished ban-list update only stores its
         // ETag here.
         self.apply_ban_update();
-        self.name_dialog(&ctx);
-        self.run_dialog(&ctx);
+        // The dialogs of the cards wait while the assistant is open;
+        // the header's (Settings, the close question) stay with it, and
+        // the traffic windows are windows of their own.
+        let cards = self.tuto.is_none();
+        if cards {
+            self.name_dialog(&ctx);
+            self.run_dialog(&ctx);
+        }
         // Shown last so that a Hide or Clear handled above already applies.
         self.traffic_windows(&ctx);
-        // The Allow buttons live in traffic viewports: their dialog is
-        // shown once they have all reported the row the user picked.
-        self.allow_dialog(&ctx);
-        // The rules dialog is opened from the devices heading row above.
-        self.rules_dialog(&ctx);
-        // The add-device dialog, from the same heading row.
-        self.add_device_dialog(&ctx);
-        // The counter-reset confirmation, from the ... menu.
-        self.clear_confirm_dialog(&ctx);
+        if cards {
+            // The Allow buttons live in traffic viewports: their dialog
+            // is shown once they have all reported the row the user
+            // picked.
+            self.allow_dialog(&ctx);
+            // The rules dialog is opened from the devices heading row
+            // above.
+            self.rules_dialog(&ctx);
+            // The add-device dialog, from the same heading row.
+            self.add_device_dialog(&ctx);
+            // The counter-reset confirmation, from the ... menu.
+            self.clear_confirm_dialog(&ctx);
+        }
         // Settings: opened from the header's gear button.
         self.settings_dialog(&ctx);
-        // The hidden-domains editor, from the card menu or a traffic
-        // window.
-        self.hidden_dialog(&ctx);
+        if cards {
+            // The hidden-domains editor, from the card menu or a
+            // traffic window.
+            self.hidden_dialog(&ctx);
+        }
         // The close question, from the window's close button.
         self.close_dialog(&ctx);
         // A zoom chosen in Settings is applied after the frame; any
@@ -4157,6 +4253,9 @@ mod tests {
                 // the "missing data dir" path clear it explicitly.
                 data_dir: Some(std::env::temp_dir()),
                 pending_run: None,
+                // Tests open the assistant themselves.
+                setup_pending: false,
+                tuto: None,
             },
             tx,
         )
@@ -6133,7 +6232,7 @@ mod tests {
         assert!(!app.focus_listen);
     }
     #[test]
-    fn the_empty_state_follows_the_service_state_and_links_the_guide() {
+    fn the_empty_state_follows_the_service_state_and_offers_the_assistant() {
         let (mut app, _) = app();
         let network = Config {
             listen: Ipv4Addr::LOCALHOST,
@@ -6148,8 +6247,232 @@ mod tests {
         // Running services tick the first step, in the success colour.
         assert!(find(&out, "DNS + HTTP démarrés.").is_some());
         assert!(find(&out, "1. Démarrez DNS + HTTP.").is_none());
-        // The guide opens the README of the active language: the
-        // command rides the release frame.
+        // The assistant, not the README, is one click away.
+        assert!(find(&out, "Assistant de configuration").is_some());
+        assert!(find(&out, "Guide de configuration").is_none());
+        // Stopped, the step comes back with its number.
+        drop(app.server.take());
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "1. Démarrez DNS + HTTP.").is_some());
+        assert!(find(&out, "DNS + HTTP démarrés.").is_none());
+    }
+    const D27: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 27);
+    /// The assistant of a PC with one wired interface.
+    fn wizard() -> tuto::Wizard {
+        tuto::Wizard::new(vec![("eno1".into(), D27)], Some(D27), None, None)
+    }
+    /// The settings file as written, raw.
+    fn saved_json(path: &Path) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+    #[test]
+    fn a_missing_settings_file_marks_the_setup_pending() {
+        // An existing file without the marker never opens the assistant.
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.setup_pending);
+        let pending = Settings {
+            setup_pending: true,
+            ..Settings::default()
+        };
+        let value = serde_json::to_value(&pending).unwrap();
+        assert_eq!(value["setup_pending"], true);
+        // Cleared, the marker leaves the file.
+        let done = serde_json::to_value(Settings::default()).unwrap();
+        assert!(done.get("setup_pending").is_none());
+        // No file at all: the first launch.
+        let path = temp_settings("missing");
+        assert!(i18n::load_settings_from(&path).unwrap().setup_pending);
+        std::fs::write(&path, r#"{"answer":"192.168.1.27"}"#).unwrap();
+        let existing = i18n::load_settings_from(&path).unwrap();
+        assert!(!existing.setup_pending);
+        assert_eq!(existing.network.answer, D27);
+        std::fs::remove_file(&path).unwrap();
+    }
+    #[test]
+    fn the_first_launch_opens_the_assistant_instead_of_the_cards() {
+        let (mut app, _) = app();
+        app.tuto = Some(wizard());
+        // A failed start stays visible above a reopened assistant.
+        app.error = Some("Démarrage impossible : boom.".into());
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Quelle connexion relie ce PC à votre console ?").is_some());
+        // The header stays, the cards go.
+        assert!(find(&out, "NX2 Station").is_some());
+        assert!(find_containing(&out, "Démarrage impossible").is_some());
+        assert!(find_containing(&out, "Équipements").is_none());
+        assert!(find(&out, "Services").is_none());
+        // Closed, the cards come back.
+        app.tuto = None;
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find_containing(&out, "Équipements").is_some());
+    }
+    #[test]
+    fn skipping_saves_no_address_and_does_not_come_back() {
+        let (mut app, _) = app();
+        let path = temp_settings("tuto-skip");
+        app.path = Some(path.clone());
+        app.setup_pending = true;
+        app.tuto = Some(wizard());
+        app.apply_tuto(tuto::Outcome::Skip);
+        assert!(app.tuto.is_none());
+        assert!(!app.setup_pending);
+        let saved = saved_json(&path);
+        assert!(saved.get("setup_pending").is_none());
+        assert_eq!(
+            saved["answer"],
+            Config::default().answer.to_string(),
+            "skipping writes no chosen address"
+        );
+        assert!(app.error.is_none());
+        std::fs::remove_file(&path).unwrap();
+    }
+    #[test]
+    fn finishing_saves_the_address_and_clears_the_marker() {
+        let (mut app, _) = app();
+        let path = temp_settings("tuto-finish");
+        app.path = Some(path.clone());
+        app.setup_pending = true;
+        app.tuto = Some(wizard());
+        app.apply_tuto(tuto::Outcome::Finish {
+            answer: D27,
+            start: false,
+        });
+        assert!(app.tuto.is_none());
+        assert!(!app.setup_pending);
+        assert_eq!(app.config.answer, D27);
+        assert_eq!(app.answer, "192.168.1.27");
+        let saved = saved_json(&path);
+        assert!(saved.get("setup_pending").is_none());
+        assert_eq!(saved["answer"], "192.168.1.27");
+        // "Terminer" does not start anything.
+        assert!(!app.active());
+        assert!(app.error.is_none());
+        std::fs::remove_file(&path).unwrap();
+    }
+    #[test]
+    fn an_interrupted_first_launch_keeps_the_marker() {
+        let (mut app, _) = app();
+        let path = temp_settings("tuto-interrupted");
+        app.path = Some(path.clone());
+        app.setup_pending = true;
+        app.tuto = Some(wizard());
+        // Another setting is saved while the assistant is open.
+        app.theme = crate::ui::theme::ThemeChoice::Dark;
+        app.persist().unwrap();
+        assert!(i18n::load_settings_from(&path).unwrap().setup_pending);
+        std::fs::remove_file(&path).unwrap();
+    }
+    /// Services started the way the app starts them: the config they
+    /// run with is the app's, on throwaway local ports, so a restart
+    /// lands on a new port and shows.
+    fn serve(app: &mut App) -> SocketAddr {
+        app.config = Config {
+            listen: Ipv4Addr::LOCALHOST,
+            dns_port: 0,
+            http_port: 0,
+            ..Config::default()
+        };
+        app.server = Some(Server::start(app.config.clone(), app.history.clone(), None).unwrap());
+        app.server.as_ref().unwrap().dns_addr()
+    }
+    #[test]
+    fn finishing_with_a_new_address_restarts_running_services() {
+        let (mut app, _) = app();
+        let before = serve(&mut app);
+        app.tuto = Some(wizard());
+        assert_ne!(app.config.answer, D27);
+        app.apply_tuto(tuto::Outcome::Finish {
+            answer: D27,
+            start: false,
+        });
+        // Never announce one address while serving another.
+        assert!(app.active(), "{:?}", app.error);
+        assert_eq!(app.config.answer, D27);
+        assert_ne!(app.server.as_ref().unwrap().dns_addr(), before);
+        drop(app.server.take());
+    }
+    #[test]
+    fn finishing_with_the_same_address_leaves_the_services_alone() {
+        let (mut app, _) = app();
+        let before = serve(&mut app);
+        app.tuto = Some(wizard());
+        let served = app.config.answer;
+        app.apply_tuto(tuto::Outcome::Finish {
+            answer: served,
+            start: false,
+        });
+        assert!(app.tuto.is_none());
+        assert!(app.active());
+        // A new server would have taken a new port.
+        assert_eq!(app.server.as_ref().unwrap().dns_addr(), before);
+        drop(app.server.take());
+    }
+    #[test]
+    fn a_failed_start_closes_the_assistant_and_reports_in_the_main_window() {
+        let (mut app, _) = app();
+        let path = temp_settings("tuto-failed-start");
+        app.path = Some(path.clone());
+        app.setup_pending = true;
+        app.listen = "300.1.1.1".into();
+        app.tuto = Some(wizard());
+        app.apply_tuto(tuto::Outcome::Finish {
+            answer: D27,
+            start: true,
+        });
+        assert!(app.tuto.is_none());
+        assert!(!app.setup_pending);
+        assert!(!app.active());
+        assert!(app.listen_error.is_some() || app.error.is_some());
+        // The address and the end of the assistant are saved anyway.
+        let saved = saved_json(&path);
+        assert_eq!(saved["answer"], "192.168.1.27");
+        assert!(saved.get("setup_pending").is_none());
+        std::fs::remove_file(&path).unwrap();
+    }
+    #[test]
+    fn finishing_without_a_settings_folder_reports_an_error() {
+        let (mut app, _) = app();
+        app.path = None;
+        app.tuto = Some(wizard());
+        app.apply_tuto(tuto::Outcome::Finish {
+            answer: D27,
+            start: false,
+        });
+        assert!(app.tuto.is_none());
+        assert!(app.error.is_some());
+        let (mut app, _) = self::app();
+        app.tuto = Some(wizard());
+        app.apply_tuto(tuto::Outcome::Skip);
+        assert!(app.error.is_some());
+    }
+    #[test]
+    fn the_empty_state_and_the_settings_reopen_the_assistant() {
+        let (mut app, _) = app();
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let button = find(&out, "Assistant de configuration").unwrap().center();
+        click(&mut app, &ctx, button);
+        assert!(app.tuto.is_some());
+
+        // From the Settings: the new link closes them and opens it.
+        app.tuto = None;
+        app.settings_open = true;
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The dialog paints over the empty state: its link is the last.
+        let link = *find_all(&out, "Assistant de configuration").last().unwrap();
+        click(&mut app, &ctx, link.center());
+        assert!(app.tuto.is_some());
+        assert!(!app.settings_open);
+
+        // The README link of the Settings is still there and unchanged.
+        app.tuto = None;
+        app.settings_open = true;
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
         let guide = find(&out, "Guide de configuration").unwrap().center();
         pointer_frame(
             &mut app,
@@ -6176,11 +6499,7 @@ mod tests {
                 env!("CARGO_PKG_REPOSITORY")
             )]
         );
-        // Stopped, the step comes back with its number.
-        drop(app.server.take());
-        let out = pointer_frame(&mut app, &ctx, vec![]);
-        assert!(find(&out, "1. Démarrez DNS + HTTP.").is_some());
-        assert!(find(&out, "DNS + HTTP démarrés.").is_none());
+        assert!(app.tuto.is_none());
     }
     #[test]
     fn a_double_click_on_a_row_opens_its_traffic() {

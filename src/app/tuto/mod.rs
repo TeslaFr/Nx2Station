@@ -1,6 +1,3 @@
-// Until the assistant is wired into the app, nothing here is reached.
-#![allow(dead_code)]
-
 mod pages;
 pub mod screens;
 pub mod steps;
@@ -57,7 +54,7 @@ pub struct Wizard {
 
 /// What a valid DNS address is for the console, the rule of the main
 /// window's address field.
-fn valid(text: &str) -> Option<Ipv4Addr> {
+pub fn valid(text: &str) -> Option<Ipv4Addr> {
     text.trim()
         .parse::<Ipv4Addr>()
         .ok()
@@ -119,6 +116,9 @@ impl Wizard {
     /// The whole assistant in `ui`: header, current page, bottom bar.
     /// Returns how it ended, the frame it ends.
     pub fn ui(&mut self, ui: &mut egui::Ui, language: Language) -> Option<Outcome> {
+        // A page past the end (a public field, a shorter mode) shows
+        // the last one rather than indexing out of the steps.
+        self.page = self.page.min(self.pages() - 1);
         let texts = Texts::of(language);
         let rtl = language.rtl();
         egui::Frame::new()
@@ -136,7 +136,10 @@ impl Wizard {
                     );
                     let layout = *ui.layout();
                     ui.scope_builder(egui::UiBuilder::new().max_rect(body).layout(layout), |ui| {
+                        // One scroll offset per page: a page read to
+                        // its end does not open the next one scrolled.
                         egui::ScrollArea::vertical()
+                            .id_salt(self.page)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 crate::ui::directed(ui, rtl, |ui| {
@@ -262,6 +265,11 @@ impl Wizard {
 /// seen rather than hidden.
 fn text(texts: &Texts, path: &str) -> String {
     texts.get(path).unwrap_or(path).to_owned()
+}
+
+/// The label of the main window's entries that reopen the assistant.
+pub fn open_label(language: Language) -> String {
+    text(Texts::of(language), "wizard.open")
 }
 
 #[cfg(test)]
@@ -567,6 +575,16 @@ mod tests {
                 start: false
             })
         );
+    }
+
+    #[test]
+    fn a_page_out_of_range_shows_the_last_one() {
+        let window = Window::new();
+        let mut w = wizard();
+        w.page = 999;
+        let out = window.show(&mut w, Language::Fr);
+        assert_eq!(w.page, w.pages() - 1);
+        assert!(find(&out, "Étape 16 sur 16").is_some());
     }
 
     #[test]

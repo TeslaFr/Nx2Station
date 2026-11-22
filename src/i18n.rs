@@ -225,6 +225,12 @@ pub struct Settings {
     /// default, it is noise the user can do nothing about.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub show_banned_traffic: bool,
+    /// The setup assistant is still to be done: set when the settings
+    /// file is missing, cleared once it is finished or skipped. A file
+    /// written meanwhile (language, theme) keeps it, and a file
+    /// without it never opens the assistant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setup_pending: bool,
 }
 /// The remembered answer to "hide or quit?".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,12 +422,24 @@ fn macos_language() -> Option<Language> {
     }
 }
 pub fn load_settings() -> Result<Settings, String> {
-    let Some(path) = config_path() else {
-        return Ok(Settings::default());
-    };
+    // Without a settings folder nothing could be saved, the end of the
+    // assistant included: it is not offered on every launch.
+    match config_path() {
+        Some(path) => load_settings_from(&path),
+        None => Ok(Settings::default()),
+    }
+}
+/// The settings saved at `path`; none there is a first launch, which
+/// the setup assistant awaits.
+pub fn load_settings_from(path: &Path) -> Result<Settings, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Settings {
+                setup_pending: true,
+                ..Settings::default()
+            });
+        }
         Err(e) => return Err(format!("Lecture des paramètres : {e}")),
     };
     serde_json::from_str(&text).map_err(|e| format!("Paramètres illisibles : {e}"))
