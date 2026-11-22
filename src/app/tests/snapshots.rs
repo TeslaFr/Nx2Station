@@ -71,6 +71,11 @@ impl Snapper {
         }
     }
     fn frame(&mut self, app: &mut App) -> egui::FullOutput {
+        let mut frame = eframe::Frame::_new_kittest();
+        self.frame_with(|root| app.ui(root, &mut frame))
+    }
+    /// One frame of whatever `paint` draws on the root `Ui`.
+    fn frame_with(&mut self, paint: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -80,8 +85,7 @@ impl Snapper {
             ..Default::default()
         };
         self.time += 0.5;
-        let mut frame = eframe::Frame::_new_kittest();
-        let mut output = self.ctx.run_ui(input, |root| app.ui(root, &mut frame));
+        let mut output = self.ctx.run_ui(input, paint);
         let deltas = output
             .textures_delta
             .set
@@ -117,10 +121,15 @@ impl Snapper {
     /// Settle the layout over a few frames, then paint the last one
     /// into `target/ui-snapshots/<name>.png`.
     fn save(&mut self, app: &mut App, name: &str) {
+        let mut frame = eframe::Frame::_new_kittest();
+        self.save_with(name, |root| app.ui(root, &mut frame));
+    }
+    /// [`Self::save`] for whatever `paint` draws on the root `Ui`.
+    fn save_with(&mut self, name: &str, mut paint: impl FnMut(&mut egui::Ui)) {
         for _ in 0..4 {
-            self.frame(app);
+            self.frame_with(&mut paint);
         }
-        let output = self.frame(app);
+        let output = self.frame_with(&mut paint);
         let scale = output.pixels_per_point;
         let primitives = self.ctx.tessellate(output.shapes, scale);
         let [width, height] = self.size;
@@ -533,6 +542,35 @@ fn ui_snapshots() {
                 snapper.save(&mut app, &format!("{name}-{theme_name}-{percent}"));
             }
         }
+    }
+}
+
+/// Every console screen of the setup assistant, at the size of the web
+/// tutorial's grid: each step of the offline mode, which shows nearly
+/// all of them, and the DNS pop-up only the automatic mode has.
+#[test]
+#[ignore = "writes pictures for a visual review; run on demand"]
+fn tuto_screens() {
+    use crate::app::tuto::{screens, steps, texts::Texts};
+    let values = steps::Values::for_pc(Ipv4Addr::new(192, 168, 1, 27));
+    let offline = steps::steps_for(steps::Mode::Offline);
+    for step in &steps::STEPS {
+        let mode = if offline.contains(&step) {
+            steps::Mode::Offline
+        } else {
+            steps::Mode::Auto
+        };
+        let mut snapper = Snapper::new(ThemeChoice::Dark, 1.0, [1280, 720]);
+        snapper.save_with(&format!("tuto-{}", step.id), |root| {
+            screens::show(
+                root,
+                1280.0,
+                &step.screen,
+                Texts::of(Language::Fr),
+                &values,
+                mode,
+            );
+        });
     }
 }
 
