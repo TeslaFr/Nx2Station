@@ -1,0 +1,209 @@
+{
+ "page": {
+  "title": "Configurer une connexion wifi avec un DNS personnalisé",
+  "subtitle": "Nintendo Switch 2 · IPv6 désactivé · connexion automatique désactivée",
+  "intro": "Ce guide vous montre comment créer manuellement une connexion wifi sur votre console, avec un serveur DNS personnalisé, l'IPv6 désactivé et la connexion automatique désactivée. Comptez environ 5 minutes.",
+  "languageLabel": "Langue",
+  "modeTitle": "Quelle configuration souhaitez-vous ?",
+  "modes": {
+   "auto": {
+    "label": "Adresse IP automatique",
+    "description": "Le plus simple : la box attribue l'adresse IP. La console garde l'accès à Internet."
+   },
+   "static": {
+    "label": "IP fixe avec Internet",
+    "description": "Vous choisissez l'adresse IP de la console. La passerelle est votre box."
+   },
+   "offline": {
+    "label": "IP fixe sans Internet",
+    "description": "Une passerelle bidon coupe l'accès à Internet. Seul le réseau local reste joignable."
+   }
+  },
+  "summaryTitle": "Réglages à appliquer",
+  "stepLabel": "Étape {n}",
+  "tipLabel": "Astuce :",
+  "warningLabel": "Important :",
+  "screenLabel": "Écran de la console",
+  "footer": "Les écrans sont des reconstitutions simplifiées : l'aspect peut légèrement varier selon la version du système de la console."
+ },
+ "summary": {
+  "ipv6": "{c:ipv6Connection} : désactivée",
+  "ipAuto": "{c:ipv4Settings} : {c:automatic}",
+  "ipStatic": "{c:ipv4Settings} : {c:manual} — adresse {v:staticIp}, masque {v:subnetMask}",
+  "gateway": "{c:gatewayV4} : {v:gateway} (l'adresse de votre box)",
+  "gatewayOffline": "{c:gatewayV4} : {v:fakeGateway} (adresse bidon, pas d'accès à Internet)",
+  "dns": "{c:dnsSettings} : {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
+  "autoConnect": "{c:autoConnect} : désactivée"
+ },
+ "steps": {
+  "home": {
+   "title": "Ouvrir les paramètres de la console",
+   "text": "Depuis le menu HOME, sélectionnez l'icône en forme d'engrenage {c:systemSettings} dans la barre du bas, puis appuyez sur {btn:A}."
+  },
+  "internet": {
+   "title": "Aller dans les paramètres Internet",
+   "text": "Dans le menu de gauche, descendez jusqu'à {c:menuInternet}, puis sélectionnez {c:internetSettings}."
+  },
+  "manual": {
+   "title": "Choisir le paramétrage manuel",
+   "text": "La console recherche les réseaux à proximité. Quand la liste s'affiche, descendez tout en bas et sélectionnez {c:manualSetup}.",
+   "tip": "Ne sélectionnez pas votre réseau directement dans la liste : le paramétrage manuel permet de tout régler en une seule fois."
+  },
+  "name": {
+   "title": "Nommer la connexion",
+   "text": "Sélectionnez {c:connectionName}, puis saisissez un nom de votre choix, par exemple {v:connectionName}. Validez avec OK (ou le bouton {btn:+}).",
+   "tip": "Ce nom sert uniquement à reconnaître la connexion dans la liste (15 caractères maximum)."
+  },
+  "ssid": {
+   "title": "Saisir le nom du réseau (SSID)",
+   "text": "Sélectionnez {c:ssid} et saisissez le nom exact du réseau wifi de votre box, puis validez.",
+   "tip": "Respectez les majuscules, les minuscules et les tirets. Le nom du réseau figure généralement sur l'étiquette de la box."
+  },
+  "security": {
+   "title": "Choisir le type de sécurité",
+   "text": "Sélectionnez {c:security} et choisissez le même type de sécurité que celui de votre box. Le plus courant est **WPA2-Personal**.",
+   "tip": "Ce réglage est visible dans l'interface de votre box, rubrique Wi-Fi. En cas de doute, essayez d'abord WPA2-Personal, puis WPA3-Personal si la connexion échoue."
+  },
+  "password": {
+   "title": "Saisir le mot de passe wifi",
+   "text": "Sélectionnez {c:password}, saisissez la clé wifi de votre box, puis validez avec OK.",
+   "warning": "La clé doit contenir au moins 8 caractères. Si la console affiche « Assurez-vous d'avoir entré le mot de passe correctement… », vérifiez la clé et le type de sécurité choisi."
+  },
+  "ipv6": {
+   "title": "Désactiver l'IPv6",
+   "text": "Descendez jusqu'à la section {c:ipAddress} et désactivez {c:ipv6Connection} : l'interrupteur doit devenir gris."
+  },
+  "ipv4Mode": {
+   "title": "Passer l'adresse IPv4 en manuel",
+   "text": "Juste en dessous, sélectionnez {c:ipv4Settings} et choisissez {c:manual}. Trois nouvelles lignes apparaissent : {c:ipAddressV4}, {c:subnetMask} et {c:gatewayV4}.",
+   "tip": "Le {c:dnsSettings} passe alors automatiquement sur {c:manual} : c'est normal."
+  },
+  "ipAddress": {
+   "title": "Saisir l'adresse IP de la console",
+   "text": "Sélectionnez {c:ipAddressV4}. Effacez les zéros déjà présents avec la touche ⌫ (ou {btn:B}), saisissez {v:staticIp}, puis validez avec OK.",
+   "tip": "Choisissez une adresse libre sur le réseau de votre box : les trois premiers nombres doivent être identiques à ceux de la box (par ex. {v:gateway}), et le dernier ne doit être utilisé par aucun autre appareil."
+  },
+  "subnetMask": {
+   "title": "Saisir le masque de sous-réseau",
+   "text": "Sélectionnez {c:subnetMask} et saisissez {v:subnetMask} de la même façon.",
+   "tip": "C'est la valeur utilisée par la grande majorité des box."
+  },
+  "gateway": {
+   "title": "Saisir la passerelle",
+   "text": "Sélectionnez {c:gatewayV4} et saisissez l'adresse IP de votre box, par exemple {v:gateway}.",
+   "tip": "L'adresse de la box est souvent 192.168.1.1, 192.168.0.1 ou 192.168.1.254. Elle est indiquée sur l'étiquette ou dans la notice de la box."
+  },
+  "gatewayOffline": {
+   "title": "Saisir une passerelle bidon",
+   "text": "Sélectionnez {c:gatewayV4} et saisissez une adresse qui ne correspond à aucun appareil de votre réseau, par exemple {v:fakeGateway}. Sans passerelle valide, la console n'a plus accès à Internet.",
+   "warning": "N'utilisez ni l'adresse de votre box ni celle d'un autre appareil. La console ne pourra joindre que les appareils de votre réseau local : le serveur DNS doit donc se trouver sur ce réseau."
+  },
+  "dnsMode": {
+   "title": "Passer le DNS en manuel",
+   "text": "Dans la section {c:dns}, sélectionnez {c:dnsSettings} et choisissez {c:manual}."
+  },
+  "dnsPrimary": {
+   "title": "Saisir le DNS primaire",
+   "text": "Sélectionnez {c:dnsPrimaryV4}. Effacez les zéros déjà présents avec la touche ⌫ (ou {btn:B}), saisissez {v:dnsPrimary}, puis validez avec OK.",
+   "tip": "Une fois validée, l'adresse s'affiche avec des zéros, par exemple {v:dnsPrimaryPadded} : c'est normal."
+  },
+  "autoConnect": {
+   "title": "Désactiver la connexion automatique",
+   "text": "Descendez tout en bas de la liste et désactivez {c:autoConnect}. Ne modifiez pas {c:proxySettings} ni {c:mtu}."
+  },
+  "save": {
+   "title": "Sauvegarder",
+   "text": "Sélectionnez {c:save} à droite de l'écran. Quand le message {c:saved} s'affiche, appuyez sur OK."
+  },
+  "done": {
+   "title": "C'est terminé !",
+   "text": "La connexion {v:connectionName} apparaît maintenant dans la liste des réseaux. La connexion automatique étant désactivée, sélectionnez-la dans cette liste quand vous voulez vous y connecter.",
+   "tip_offline": "La console signalera sans doute qu'elle ne peut pas accéder à Internet : c'est l'effet recherché avec la passerelle bidon."
+  }
+ },
+ "console": {
+  "ok": "OK",
+  "back": "Retour",
+  "quit": "Quitter",
+  "enter": "Entrer",
+  "newSearch": "Nouvelle recherche",
+  "caps": "Majuscules",
+  "space": "Espace",
+  "enterKey": "Entrée",
+  "kbOk": "OK",
+  "show": "Afficher",
+  "systemSettings": "Paramètres de la console",
+  "menuSupport": "Assistance",
+  "menuAirplane": "Mode avion",
+  "menuBrightness": "Luminosité",
+  "menuBluetoothAudio": "Audio Bluetooth®",
+  "menuInternet": "Internet",
+  "menuParental": "Contrôle parental",
+  "menuAccessibility": "Accessibilité",
+  "internetSettings": "Paramètres Internet",
+  "connection": "Connexion",
+  "noConnection": "Pas de connexion",
+  "macAddress": "Adresse MAC de la console",
+  "registeredNetworks": "Réseaux enregistrés",
+  "wiredConnection": "Connexion par câble",
+  "manualSetup": "Paramétrage manuel",
+  "connectionName": "Nom de la connexion",
+  "accessPoint": "Point d'accès",
+  "ssid": "SSID",
+  "security": "Sécurité",
+  "securityNone": "Aucune",
+  "password": "Entrer le mot de passe",
+  "hiddenNetworks": "Connexion aux réseaux masqués",
+  "ipAddress": "Adresse IP",
+  "ipv6Connection": "Connexion IPv6",
+  "ipv4Settings": "Paramétrage de l'adresse IPv4",
+  "automatic": "Automatique",
+  "manual": "Manuel",
+  "ipAddressV4": "Adresse IP (IPv4)",
+  "subnetMask": "Masque de sous-réseau",
+  "gatewayV4": "Passerelle (IPv4)",
+  "dns": "DNS",
+  "dnsSettings": "Paramétrage du DNS",
+  "dnsPrimaryV4": "DNS primaire (IPv4)",
+  "dnsSecondaryV4": "DNS secondaire (IPv4)",
+  "dnsPrimaryV6": "DNS primaire (IPv6)",
+  "dnsSecondaryV6": "DNS secondaire (IPv6)",
+  "proxy": "Proxy",
+  "proxySettings": "Paramétrer le proxy",
+  "mtu": "MTU",
+  "autoConnect": "Connexion automatique",
+  "save": "Sauvegarder",
+  "saved": "Paramètres sauvegardés.",
+  "promptDnsPrimary": "Entrez le DNS primaire (IPv4).",
+  "promptDnsSecondary": "Entrez le DNS secondaire (IPv4).",
+  "promptIpAddress": "Entrez l'adresse IP (IPv4).",
+  "keyboardRows": [
+   "1234567890@",
+   "azertyuiop+",
+   "qsdfghjklm:",
+   "wxcvbn_,.-/"
+  ]
+ },
+ "wizard": {
+  "title": "Configurer la console",
+  "counter": "Étape {n} sur {total}",
+  "previous": "Précédent",
+  "next": "Suivant",
+  "skip": "Passer le tutoriel",
+  "finish": "Terminer",
+  "open": "Assistant de configuration",
+  "connectionTitle": "Quelle connexion relie ce PC à votre console ?",
+  "connectionText": "La console devra utiliser cette adresse comme DNS.",
+  "recommended": "recommandé",
+  "otherAddress": "Autre adresse",
+  "noInterface": "Aucune connexion réseau détectée : saisissez l'adresse IPv4 de ce PC.",
+  "invalidAddress": "Saisissez une adresse IPv4 de ce PC, par exemple 192.168.1.27.",
+  "restartNotice": "Les services tournent avec {ip}. Changer d'adresse les redémarrera à la fin.",
+  "modeTitle": "Comment la console obtient-elle son adresse IP ?",
+  "examplesNote": "Les adresses fixes sont des exemples : adaptez-les à votre réseau.",
+  "endTitle": "La console est réglée.",
+  "endText": "Démarrez les services, puis lancez le test de connexion sur la console : elle apparaîtra dans la liste.",
+  "start": "Démarrer DNS + HTTP",
+  "screenCaption": "Écran de la console (reproduction)"
+ }
+}
