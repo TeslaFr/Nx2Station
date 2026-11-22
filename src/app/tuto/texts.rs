@@ -1,8 +1,9 @@
 //! The assistant's texts: one JSON file per language, English behind
 //! the French one and behind every language that has no file here.
 
-use super::steps::Mode;
+use super::steps::{Mode, Values};
 use crate::i18n::Language;
+use eframe::egui;
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -72,11 +73,231 @@ impl Texts {
     }
 }
 
+/// One styled piece of a tutorial text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Span {
+    Plain(String),
+    Bold(String),
+    /// A console label, written the way the console shows it.
+    Label(String),
+    /// An example value to type, shown in monospace.
+    Value(String),
+    /// A controller button ("A", "+"…).
+    Button(String),
+}
+
+/// Reads the markup of a text: `{c:key}` is a console label, `{v:key}` an
+/// example value, `{btn:A}` a button, `**x**` bold. Anything that is not
+/// well-formed (unknown value key, unclosed or unknown tag) stays as written,
+/// so a typo in a text file shows up on screen instead of vanishing.
+pub fn spans(text: &str, texts: &Texts, values: &Values, mode: Mode) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut plain = String::new();
+    let mut rest = text;
+    // Pushes the pending plain text, so adjacent plain pieces merge.
+    fn flush(plain: &mut String, out: &mut Vec<Span>) {
+        if !plain.is_empty() {
+            out.push(Span::Plain(std::mem::take(plain)));
+        }
+    }
+    while let Some(first) = rest.chars().next() {
+        let tagged = if first == '{' {
+            rest.find('}').and_then(|end| {
+                let inner = &rest[1..end];
+                let span = match inner.split_once(':')? {
+                    ("c", key) => Span::Label(texts.console(key).to_string()),
+                    ("v", key) => Span::Value(values.get(key, mode)?),
+                    ("btn", label) if !label.is_empty() => Span::Button(label.to_string()),
+                    _ => return None,
+                };
+                Some((span, end + 1))
+            })
+        } else if let Some(body) = rest.strip_prefix("**") {
+            body.find("**")
+                .filter(|&end| end > 0)
+                .map(|end| (Span::Bold(body[..end].to_string()), end + 4))
+        } else {
+            None
+        };
+        match tagged {
+            Some((span, used)) => {
+                flush(&mut plain, &mut out);
+                out.push(span);
+                rest = &rest[used..];
+            }
+            None => {
+                plain.push(first);
+                rest = &rest[first.len_utf8()..];
+            }
+        }
+    }
+    flush(&mut plain, &mut out);
+    out
+}
+
+/// The spans as one wrapped paragraph: labels, bold and buttons in SemiBold,
+/// values in monospace green, the rest in body text.
+pub fn layout(ui: &egui::Ui, spans: &[Span]) -> egui::text::LayoutJob {
+    use egui::{FontFamily, FontId, TextFormat};
+    let colors = crate::ui::palette(ui);
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = ui.available_width();
+    let strong = |color| TextFormat {
+        font_id: FontId::new(14.0, FontFamily::Name("semibold".into())),
+        color,
+        line_height: Some(21.0),
+        ..Default::default()
+    };
+    for span in spans {
+        let (text, format) = match span {
+            Span::Plain(text) => (
+                text,
+                TextFormat {
+                    font_id: FontId::proportional(14.0),
+                    color: ui.visuals().text_color(),
+                    line_height: Some(21.0),
+                    ..Default::default()
+                },
+            ),
+            Span::Bold(text) | Span::Label(text) | Span::Button(text) => {
+                (text, strong(ui.visuals().strong_text_color()))
+            }
+            Span::Value(text) => (
+                text,
+                TextFormat {
+                    font_id: FontId::monospace(14.0),
+                    color: colors.success,
+                    line_height: Some(21.0),
+                    ..Default::default()
+                },
+            ),
+        };
+        job.append(text, 0.0, format);
+    }
+    job
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::tuto::steps::STEPS;
     use std::collections::BTreeSet;
+
+    fn values() -> Values {
+        Values::for_pc([192, 168, 1, 27].into())
+    }
+
+    #[test]
+    fn markup_becomes_spans() {
+        let t = Texts::of(Language::Fr);
+        assert_eq!(
+            spans(
+                "Sur {c:save}, tapez {v:dnsPrimary} puis {btn:A}, **vite**.",
+                t,
+                &values(),
+                Mode::Auto
+            ),
+            vec![
+                Span::Plain("Sur ".into()),
+                Span::Label("Sauvegarder".into()),
+                Span::Plain(", tapez ".into()),
+                Span::Value("192.168.1.27".into()),
+                Span::Plain(" puis ".into()),
+                Span::Button("A".into()),
+                Span::Plain(", ".into()),
+                Span::Bold("vite".into()),
+                Span::Plain(".".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_markup_is_shown_as_written() {
+        let t = Texts::of(Language::Fr);
+        let v = values();
+        for text in [
+            "{c:nope}",
+            "{v:nope}",
+            "a {c:save",
+            "**a",
+            "{x:y}",
+            "{}",
+            "",
+        ] {
+            let _ = spans(text, t, &v, Mode::Auto);
+        }
+        let plain = |s: &str| vec![Span::Plain(s.into())];
+        assert_eq!(spans("{v:nope}", t, &v, Mode::Auto), plain("{v:nope}"));
+        assert_eq!(spans("a {c:save", t, &v, Mode::Auto), plain("a {c:save"));
+        assert_eq!(spans("**a", t, &v, Mode::Auto), plain("**a"));
+        assert_eq!(spans("{x:y}", t, &v, Mode::Auto), plain("{x:y}"));
+        assert_eq!(spans("{}", t, &v, Mode::Auto), plain("{}"));
+        assert_eq!(spans("{btn:}", t, &v, Mode::Auto), plain("{btn:}"));
+        assert_eq!(
+            spans("{c:nope}", t, &v, Mode::Auto),
+            vec![Span::Label("nope".into())]
+        );
+        assert_eq!(spans("", t, &v, Mode::Auto), vec![]);
+        assert_eq!(
+            spans("{btn:+} é**é**", t, &v, Mode::Auto),
+            vec![
+                Span::Button("+".into()),
+                Span::Plain(" é".into()),
+                Span::Bold("é".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn every_shipped_text_resolves_all_its_placeholders() {
+        fn collect(texts: &Texts, root: &str, out: &mut Vec<String>) {
+            fn walk(value: &Value, prefix: &str, out: &mut Vec<String>) {
+                match value {
+                    Value::Object(map) => {
+                        for (key, child) in map {
+                            walk(child, &format!("{prefix}.{key}"), out);
+                        }
+                    }
+                    Value::String(_) => out.push(prefix.to_string()),
+                    _ => {}
+                }
+            }
+            if let Some(node) = texts.english.get(root) {
+                walk(node, root, out);
+            }
+        }
+        let v = values();
+        for lang in [Language::Fr, Language::En] {
+            let t = Texts::of(lang);
+            let mut paths = Vec::new();
+            for root in ["summary", "page", "wizard"] {
+                collect(t, root, &mut paths);
+            }
+            for mode in Mode::ALL {
+                let mut all: Vec<String> = paths.clone();
+                for step in STEPS {
+                    for part in ["title", "text"] {
+                        all.push(format!("steps.{}.{part}", step.id));
+                    }
+                }
+                let mut texts: Vec<&str> = all.iter().filter_map(|p| t.get(p)).collect();
+                for step in STEPS {
+                    for kind in ["tip", "warning"] {
+                        texts.extend(t.note(step.id, kind, mode));
+                    }
+                }
+                for text in texts {
+                    for span in spans(text, t, &v, mode) {
+                        if let Span::Plain(s) = span {
+                            for tag in ["{c:", "{v:", "{btn:"] {
+                                assert!(!s.contains(tag), "{lang:?} {mode:?}: {text}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fn paths(value: &Value, prefix: &str, out: &mut BTreeSet<String>) {
         match value {
