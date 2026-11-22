@@ -50,6 +50,9 @@ pub struct Wizard {
     best: Option<Ipv4Addr>,
     /// The restart notice was closed.
     notice_closed: bool,
+    /// The last frame's page was taller than its view: it scrolled, with
+    /// the scroll bar showing.
+    overflows: bool,
 }
 
 /// What a valid DNS address is for the console, the rule of the main
@@ -90,6 +93,7 @@ impl Wizard {
             locals,
             best,
             notice_closed: false,
+            overflows: false,
         }
     }
 
@@ -104,6 +108,13 @@ impl Wizard {
             Choice::Local(index) => self.locals.get(index).map(|(_, ip)| *ip),
             Choice::Other => valid(&self.other),
         }
+    }
+
+    /// Whether the page shown last scrolled: taller than its view, so
+    /// with the scroll bar and, above its end, the fade.
+    #[cfg(test)]
+    pub fn overflows(&self) -> bool {
+        self.overflows
     }
 
     /// Another mode has another number of steps: the page stays in it.
@@ -171,9 +182,10 @@ impl Wizard {
                                 });
                             });
                         let view = page.inner_rect;
+                        self.overflows = page.content_size.y > view.height();
                         let below =
                             page.content_size.y - page.state.clamped_offset().y - view.height();
-                        if below > 1.0 {
+                        if self.overflows && below > 1.0 {
                             fade(ui, view);
                         }
                     });
@@ -593,6 +605,7 @@ mod tests {
             w.set_link(link);
             let out = window.show(&mut w, Language::Fr);
             assert_eq!(shows_containing(&out, warning), link == Link::Wired);
+            assert!(!w.overflows(), "{link:?}");
             // The page scrolls above the bottom bar: 24 points of
             // margin and the bar at the bottom of the 650 high window.
             let page_bottom = 650.0 - 24.0 - BAR_HEIGHT;

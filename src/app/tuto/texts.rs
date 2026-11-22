@@ -68,6 +68,8 @@ impl Texts {
     /// A step's text or note of one kind ("text", "tip", "warning"): the
     /// one for the mode ("tip_offline") wins, then on the cable the one
     /// for it ("text_wired"), then the general one.
+    /// Precedence: mode variant, then wired variant, then plain; there is
+    /// no combined mode and wired key ("tip_offline_wired").
     pub fn note(&self, step: &str, kind: &str, mode: Mode, link: Link) -> Option<&str> {
         let variant = |suffix: &str| self.get(&format!("steps.{step}.{kind}_{suffix}"));
         variant(mode.key())

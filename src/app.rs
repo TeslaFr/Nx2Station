@@ -3739,9 +3739,6 @@ mod tests {
     mod snapshots;
 
     /// Bounding box of the first painted text that is exactly `text`.
-    /// From the top of the assistant's bottom bar (its separator) to the
-    /// text of its buttons.
-    const BAR_ABOVE_BUTTONS: f32 = 25.0;
     fn find(out: &egui::FullOutput, text: &str) -> Option<egui::Rect> {
         find_all(out, text).into_iter().next()
     }
@@ -6301,12 +6298,16 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
     /// The mode page at its tallest (the cable with its warning, the
-    /// mode without Internet) in a 960 × 620 window, header included:
-    /// its last option shows in full above the assistant's bottom bar,
-    /// in French and in English, without scrolling.
+    /// mode without Internet) in a 960 × 620 window, header included,
+    /// does not scroll, in French and in English; in the minimum window
+    /// of 720 × 480 it does, so the check cannot pass for nothing.
     #[test]
     fn the_mode_page_fits_a_small_window_at_its_tallest() {
-        for language in [Language::Fr, Language::En] {
+        for (language, size, scrolls) in [
+            (Language::Fr, [960.0, 620.0], false),
+            (Language::En, [960.0, 620.0], false),
+            (Language::Fr, [720.0, 480.0], true),
+        ] {
             let (mut app, _) = app();
             app.language = language;
             app.language_override = Some(language);
@@ -6319,11 +6320,12 @@ mod tests {
             crate::ui::theme::apply_appearance(&ctx, crate::ui::theme::ThemeChoice::Dark, 1.0);
             crate::ui::theme::install_fonts(&ctx);
             let mut out = None;
+            // Settled: the first frames only measure some widgets.
             for _ in 0..3 {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(960.0, 620.0),
+                        egui::Vec2::from(size),
                     )),
                     ..Default::default()
                 };
@@ -6332,24 +6334,18 @@ mod tests {
                 output.textures_delta.clear();
                 out = Some(output);
             }
-            let out = out.unwrap();
+            // The page painted is the cable's mode page, warning included.
             let texts = tuto::texts::Texts::of(language);
-            let back = find(&out, texts.get("wizard.previous").unwrap()).unwrap();
-            for key in [
-                "wizard.linkWiredWarning",
-                "page.modes.offline.description",
-                "wizard.examplesNote",
-            ] {
-                let shown = texts.get(key).unwrap();
-                let rect =
-                    find_containing(&out, shown).unwrap_or_else(|| panic!("{language:?} {key}"));
-                // The bar: its separator and the gaps above the buttons.
-                assert!(
-                    rect.bottom() <= back.top() - BAR_ABOVE_BUTTONS,
-                    "{language:?} {key}: {rect:?}, buttons at {}",
-                    back.top()
-                );
-            }
+            let warning = texts.get("wizard.linkWiredWarning").unwrap();
+            assert!(
+                find_containing(&out.unwrap(), warning).is_some(),
+                "{language:?}"
+            );
+            assert_eq!(
+                app.tuto.as_ref().unwrap().overflows(),
+                scrolls,
+                "{language:?} at {size:?}"
+            );
         }
     }
     #[test]
