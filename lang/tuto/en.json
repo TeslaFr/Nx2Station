@@ -1,10 +1,5 @@
 {
  "page": {
-  "title": "Set up a Wi-Fi connection with a custom DNS",
-  "subtitle": "Nintendo Switch 2 · IPv6 off · Auto-Connect off",
-  "intro": "This guide shows you how to manually create a Wi-Fi connection on your console, with a custom DNS server, IPv6 turned off and Auto-Connect turned off. It takes about 5 minutes.",
-  "languageLabel": "Language",
-  "modeTitle": "Which setup do you want?",
   "modes": {
    "auto": {
     "label": "Automatic IP address",
@@ -20,11 +15,8 @@
    }
   },
   "summaryTitle": "Settings to apply",
-  "stepLabel": "Step {n}",
   "tipLabel": "Tip:",
-  "warningLabel": "Important:",
-  "screenLabel": "Console screen",
-  "footer": "Screens are simplified recreations: they may look slightly different depending on your console's system version."
+  "warningLabel": "Important:"
  },
  "summary": {
   "ipv6": "{c:ipv6Connection}: off",

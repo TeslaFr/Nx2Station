@@ -586,8 +586,8 @@ fn ui_snapshots() {
     }
 }
 
-/// Every console screen of the setup assistant, at the size of the web
-/// tutorial's grid: each step in a mode that shows it, the offline mode
+/// Every console screen of the setup assistant, at the size of the
+/// console's layout grid: each step in a mode that shows it, the offline mode
 /// first as it shows nearly all of them.
 #[test]
 #[ignore = "writes pictures for a visual review; run on demand"]

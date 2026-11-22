@@ -1,6 +1,6 @@
-//! The on-screen keyboard of a text field (`screenKeyboard` of `tuto.js`):
-//! the connection name as typed, or the password as dots, over the keys
-//! of the language's layout.
+//! The console's on-screen keyboard of a text field: the connection
+//! name as typed, or the password as dots, over the keys of the
+//! language's layout.
 
 use super::{
     ACCENT, BACKDROP, Canvas, DARK_INK, INK, Icon, KEY, KEY_BLUE, KEY_BLUE_BADGE_INK, Ring,

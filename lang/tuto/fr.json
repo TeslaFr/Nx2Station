@@ -1,10 +1,5 @@
 {
  "page": {
-  "title": "Configurer une connexion wifi avec un DNS personnalisé",
-  "subtitle": "Nintendo Switch 2 · IPv6 désactivé · connexion automatique désactivée",
-  "intro": "Ce guide vous montre comment créer manuellement une connexion wifi sur votre console, avec un serveur DNS personnalisé, l'IPv6 désactivé et la connexion automatique désactivée. Comptez environ 5 minutes.",
-  "languageLabel": "Langue",
-  "modeTitle": "Quelle configuration souhaitez-vous ?",
   "modes": {
    "auto": {
     "label": "Adresse IP automatique",
@@ -20,11 +15,8 @@
    }
   },
   "summaryTitle": "Réglages à appliquer",
-  "stepLabel": "Étape {n}",
   "tipLabel": "Astuce :",
-  "warningLabel": "Important :",
-  "screenLabel": "Écran de la console",
-  "footer": "Les écrans sont des reconstitutions simplifiées : l'aspect peut légèrement varier selon la version du système de la console."
+  "warningLabel": "Important :"
  },
  "summary": {
   "ipv6": "{c:ipv6Connection} : désactivée",

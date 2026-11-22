@@ -1,7 +1,7 @@
 //! The console screens of the tutorial, drawn natively. Every position,
-//! size and colour comes from the web tutorial (`tuto.js`, `tuto.css`),
-//! which lays each screen out on a 1280 × 720 grid; [`Canvas`] maps that
-//! grid onto whatever rectangle the assistant gives the screen.
+//! size and colour is given on the console's 1280 × 720 layout grid;
+//! [`Canvas`] maps that grid onto whatever rectangle the assistant gives
+//! the screen.
 //!
 //! The console screen is dark whatever the app's theme, so this module
 //! (this file, `form.rs` and `keyboard.rs`), and only it, names its own
@@ -27,8 +27,8 @@ const fn rgb(hex: u32) -> Color32 {
 const SCREEN_RADIUS: f32 = 6.0;
 /// The screen behind the menus.
 const SCREEN: Color32 = rgb(0x121212);
-/// The backdrop of the keypad and keyboard, a dark radial gradient on
-/// the web page, flattened.
+/// The backdrop of the keypad and keyboard: the console's dark radial
+/// gradient, flattened.
 const BACKDROP: Color32 = rgb(0x0b0b0c);
 const INK: Color32 = rgb(0xf0f0f0);
 /// Text on a light or blue surface: glyphs, badges, the blue key.
@@ -84,7 +84,7 @@ const CURSOR_RING: [Color32; 7] = [
 ];
 
 /// The game tiles and the avatars of the home menu: flat colours that
-/// stand for the gradients of the web page.
+/// stand for the console's gradients.
 const TILES: [Color32; 5] = [
     rgb(0xd9472f),
     rgb(0xd96a8d),
@@ -134,7 +134,7 @@ pub fn show(
 }
 
 /// Where a screen is drawn: the painter, clipped to the screen, and the
-/// mapping from the 1280 × 720 grid of the web tutorial.
+/// mapping from the console's 1280 × 720 layout grid.
 struct Canvas {
     painter: egui::Painter,
     origin: Pos2,
@@ -155,8 +155,7 @@ enum Ring {
     Snug(f32),
 }
 
-/// The line icons of the console, drawn from the 24 × 24 SVG paths of
-/// the web tutorial.
+/// The line icons of the console, drawn from 24 × 24 line paths.
 #[derive(Clone, Copy)]
 enum Icon {
     Wifi,
@@ -200,7 +199,8 @@ impl Canvas {
         self.fill(self.rect(x, y, w, h), 0.0, SEPARATOR);
     }
 
-    /// Text of `size` grid pixels (an `em` of the web page is 16).
+    /// Text of `size` grid pixels; an `em`, as the cursor rings count
+    /// it, is 16 of them.
     fn text(&self, pos: Pos2, align: Align2, text: &str, size: f32, colour: Color32) -> Rect {
         let font = FontId::proportional(self.len(size));
         self.painter.text(pos, align, text, font, colour)

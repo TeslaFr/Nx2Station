@@ -1,7 +1,6 @@
-//! The manual-setup form (`formRows` and `screenForm` of `tuto.js`): its
-//! rows, which [`rows`] works out without drawing, scrolled inside a
-//! viewport, the Save button, and the pop-up list or the dialog drawn
-//! over them.
+//! The console's manual-setup form: its rows, which [`rows`] works out
+//! without drawing, scrolled inside a viewport, the Save button, and the
+//! pop-up list or the dialog drawn over them.
 
 use super::{
     ACCENT, CURSOR_FILL, Canvas, DARK_INK, INK, KEY_BLUE, ROW_SEPARATOR, Ring, SCREEN_RADIUS,
@@ -60,7 +59,7 @@ enum Kind {
 }
 
 impl Kind {
-    /// Its height on the grid (`H` of `tuto.js`).
+    /// Its height on the grid.
     fn height(self) -> f32 {
         match self {
             Kind::Row | Kind::Sub => 75.0,
@@ -677,13 +676,14 @@ mod tests {
     }
 
     #[test]
-    fn manual_dns_rows_follow_the_web_tutorial() {
+    fn manual_dns_rows_show_the_console_values() {
         let rows = model(13, Mode::Auto);
         assert_eq!(
             right(&rows, "dnsPrimary"),
             Right::Text("192.168.001.027".into())
         );
-        // No secondary DNS is ever suggested: zeros, as on the web page.
+        // No secondary DNS is ever suggested: the console shows an
+        // empty one as zeros.
         assert_eq!(
             right(&rows, "dnsSecondary"),
             Right::Text("000.000.000.000".into())
