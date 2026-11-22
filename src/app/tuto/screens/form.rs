@@ -136,7 +136,7 @@ fn rows(state: FormState, values: &Values, mode: Mode, link: Link) -> Vec<Row> {
                 Kind::Row,
                 "security",
                 if state.wpa2 {
-                    Right::Text("WPA2-Personal".to_owned())
+                    Right::Label("securityWpa2")
                 } else {
                     Right::Label("securityNone")
                 },
@@ -485,9 +485,9 @@ fn draw_popup(c: &Canvas, texts: &Texts, popup: Popup, row_y: f32) {
         Popup::Security => (
             vec![
                 texts.console("securityNone"),
-                "WPA-Personal",
-                "WPA2-Personal",
-                "WPA3-Personal",
+                texts.console("securityWpa"),
+                texts.console("securityWpa2"),
+                texts.console("securityWpa3"),
             ],
             2,
         ),
@@ -634,10 +634,7 @@ mod tests {
         assert_eq!(right(&rows, "ipv4"), Right::Label("automatic"));
         assert_eq!(right(&rows, "ipv6"), Right::Toggle(false));
         assert_eq!(right(&rows, "password"), Right::Dots(5));
-        assert_eq!(
-            right(&rows, "security"),
-            Right::Text("WPA2-Personal".into())
-        );
+        assert_eq!(right(&rows, "security"), Right::Label("securityWpa2"));
     }
 
     #[test]
