@@ -62,9 +62,10 @@ pub fn valid(text: &str) -> Option<Ipv4Addr> {
 }
 
 impl Wizard {
-    /// `current`: the address to preselect when it is one of `locals`,
-    /// else `best`. When neither is an interface, "Autre adresse" is
-    /// chosen, filled with `current` if there is one.
+    /// `current`: the address of the main window's field, preselected
+    /// when it is one of `locals`. An address typed there that is no
+    /// interface fills "Autre adresse", so reopening the assistant keeps
+    /// it; without one, `best` is preselected, or "Autre adresse" empty.
     pub fn new(
         locals: Vec<Local>,
         best: Option<Ipv4Addr>,
@@ -77,7 +78,10 @@ impl Wizard {
                 .position(|(_, ip)| Some(*ip) == wanted)
                 .map(Choice::Local)
         };
-        let choice = index(current).or(index(best)).unwrap_or(Choice::Other);
+        let choice = match current {
+            Some(_) => index(current).unwrap_or(Choice::Other),
+            None => index(best).unwrap_or(Choice::Other),
+        };
         let other = match choice {
             Choice::Other => current.map(|ip| ip.to_string()).unwrap_or_default(),
             Choice::Local(_) => String::new(),
@@ -413,6 +417,21 @@ mod tests {
         );
         assert_eq!(w.choice, Choice::Local(0));
         assert_eq!(w.answer(), Some(ip(84)));
+    }
+
+    #[test]
+    fn a_typed_address_is_kept_when_the_assistant_reopens() {
+        // The main window's field holds an address of no interface.
+        let typed = Ipv4Addr::new(10, 0, 0, 5);
+        let w = Wizard::new(
+            vec![("wlan0".into(), ip(84)), ("eno1".into(), ip(27))],
+            Some(ip(27)),
+            Some(typed),
+            None,
+        );
+        assert_eq!(w.choice, Choice::Other);
+        assert_eq!(w.other, "10.0.0.5");
+        assert_eq!(w.answer(), Some(typed));
     }
 
     #[test]
