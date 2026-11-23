@@ -60,3 +60,27 @@ scripts:
   #   python: "3.10"
   #   pre-exec: pip install -r requirements.txt
   #   exec: python send.py {IP}
+
+  # One repo, several named commands: the same project can expose a
+  # permanent action and a temporary one without a second entry. The
+  # Scripts menu then lists one entry per command, as "Script name -
+  # Command name" (a flat script above shows its name alone), and the
+  # commands share the repo's project tree, its update and its
+  # confirmation. Each command needs a unique name and an exec; dir
+  # (optional) is its working directory, relative inside the project, and
+  # any line can name its own with a { cmd, dir } mapping, which overrides
+  # the command's dir. Use commands OR the flat phases, never both.
+  # - name: Example Commands
+  #   repo: https://example.com/commands-project
+  #   ref: main
+  #   node: 20
+  #   commands:
+  #     - name: Permanent      # survives a reboot
+  #       dir: tools           # this command's lines run in tools/
+  #       pre-exec: npm install
+  #       exec:
+  #         - npm run build
+  #         - cmd: npm run send -- {IP}   # this line runs in sender/
+  #           dir: sender                  # (a line's dir overrides the command's)
+  #     - name: Temporary      # undone by the next reboot
+  #       exec: node clean.js {IP}         # no dir: the project root
