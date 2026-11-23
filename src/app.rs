@@ -283,6 +283,9 @@ impl ScriptRunner for Runner {
         Runner::launch(
             self,
             script,
+            // The desktop menu does not name commands yet; None selects the
+            // implicit command (or the first of a `commands:` script).
+            None,
             ip,
             data_dir,
             update,
@@ -4177,10 +4180,13 @@ mod tests {
                 reference: "main".into(),
             },
             deps: runner::config::Deps::default(),
-            pre: Vec::new(),
-            exec: vec!["true".into()],
-            post: Vec::new(),
-            commands: Vec::new(),
+            commands: vec![runner::config::ScriptCommand {
+                name: None,
+                dir: None,
+                pre: Vec::new(),
+                exec: vec![runner::config::CmdSpec::Line("true".into())],
+                post: Vec::new(),
+            }],
             visible,
         }
     }

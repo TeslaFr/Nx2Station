@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use config::Script;
+use config::{Script, ScriptCommand, script_label};
 use exec::{Console, Stream};
 use fetch::Fetch;
 
@@ -22,6 +22,8 @@ use fetch::Fetch;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     Idle,
+    /// The run's display label: `script_label`'s "Script - Command" for a
+    /// named command, the script's name alone for a flat script.
     Running {
         script: String,
         ip: Ipv4Addr,
@@ -89,14 +91,22 @@ impl Runner {
         self.active.load(Ordering::SeqCst)
     }
 
-    /// Start running `script` against `ip` on a background thread. Refuses a
-    /// second run while one is already active. With `update` true the project
-    /// tree is conditionally refreshed (ETag) before the phases run. With
-    /// `force_standalone` true the private, downloaded runtime is always used;
-    /// otherwise a compatible system runtime is reused when present.
+    /// Start running one `command` of `script` against `ip` on a background
+    /// thread. `command` names the command to run: `None` selects the
+    /// implicit command a flat script carries, and on a script written with
+    /// `commands:` - whose commands are all named - it falls back to the
+    /// FIRST command; the UIs never send None for such scripts, so the
+    /// fallback is defense in depth, not a user-reachable path. A name the
+    /// script does not define fails the run at once. Refuses a second run
+    /// while one is already active. With `update` true the project tree is
+    /// conditionally refreshed (ETag) before the phases run. With
+    /// `force_standalone` true the private, downloaded runtime is always
+    /// used; otherwise a compatible system runtime is reused when present.
+    #[allow(clippy::too_many_arguments)]
     pub fn launch<F: Fetch + Send + 'static>(
         &self,
         script: Script,
+        command: Option<String>,
         ip: Ipv4Addr,
         data_dir: PathBuf,
         update: bool,
@@ -112,10 +122,24 @@ impl Runner {
         }
         self.stop.store(false, Ordering::SeqCst);
         self.console.clear();
+        // Resolve before anything runs: the Running label needs the chosen
+        // command, and an unknown name fails the run before a single byte
+        // is downloaded or provisioned.
+        let chosen = match resolve_command(&script, command.as_deref()) {
+            Ok(chosen) => chosen,
+            Err(message) => {
+                self.active.store(false, Ordering::SeqCst);
+                self.console
+                    .push(Stream::Status, format!("error: {message}"));
+                self.set_status(Status::Failed { message });
+                return Ok(());
+            }
+        };
         self.set_status(Status::Running {
-            script: script.name.clone(),
+            script: script_label(&script, chosen),
             ip,
         });
+        let chosen = chosen.clone();
 
         let console = self.console.clone();
         let stop = Arc::clone(&self.stop);
@@ -134,6 +158,7 @@ impl Runner {
             };
             let outcome = run_chain(
                 &script,
+                &chosen,
                 ip,
                 &data_dir,
                 &fetch,
@@ -165,6 +190,28 @@ impl Runner {
 
     fn set_status(&self, status: Status) {
         *self.status.lock().unwrap_or_else(|e| e.into_inner()) = status;
+    }
+}
+
+/// The command a run targets. `None` selects the implicit command a flat
+/// script carries (its only entry) and, on a script written with
+/// `commands:`, the first named one; the UIs never send None for such
+/// scripts, so the fallback is defense in depth. `Some` must name one of
+/// the script's commands, or the run fails before anything is provisioned.
+fn resolve_command<'a>(
+    script: &'a Script,
+    command: Option<&str>,
+) -> Result<&'a ScriptCommand, String> {
+    match command {
+        Some(name) => script
+            .commands
+            .iter()
+            .find(|entry| entry.name.as_deref() == Some(name))
+            .ok_or_else(|| format!("unknown command '{name}'")),
+        None => script
+            .commands
+            .first()
+            .ok_or_else(|| "the script defines no command".to_string()),
     }
 }
 
@@ -568,16 +615,18 @@ fn stopped(stop: &Arc<AtomicBool>) -> bool {
     stop.load(Ordering::SeqCst)
 }
 
-/// Run the whole chain: provision Node and Python (if needed), provision
-/// the project and, for a Python script, its venv, then run the `pre`,
-/// `exec` and `post` phases in order. Returns the final exit code on
-/// success, or an error message describing the failure.
+/// Run the whole chain for `command`: provision the runtimes the script
+/// needs (Node and Python), provision the project and, for a Python
+/// script, its venv, then run the command's `pre`, `exec` and `post`
+/// phases in order. Returns the final exit code on success, or an error
+/// message describing the failure.
 ///
 /// Supported on Linux, macOS and Windows. On any other platform the runner
 /// refuses to download and execute third-party code, running nothing.
 #[allow(clippy::too_many_arguments)]
 fn run_chain(
     script: &Script,
+    command: &ScriptCommand,
     ip: Ipv4Addr,
     data_dir: &Path,
     fetch: &dyn Fetch,
@@ -590,6 +639,7 @@ fn run_chain(
     {
         run_chain_supported(
             script,
+            command,
             ip,
             data_dir,
             fetch,
@@ -604,6 +654,7 @@ fn run_chain(
     {
         let _ = (
             script,
+            command,
             ip,
             data_dir,
             fetch,
@@ -624,6 +675,7 @@ fn run_chain(
 #[allow(clippy::too_many_arguments)]
 fn run_chain_supported(
     script: &Script,
+    command: &ScriptCommand,
     ip: Ipv4Addr,
     data_dir: &Path,
     fetch: &dyn Fetch,
@@ -722,11 +774,12 @@ fn run_chain_supported(
         return Err("stopped".to_string());
     }
 
-    // 3. Phases. Each phase's PATH starts with the venv bin (when a Python
-    // was resolved), then the private Python bin and the private Node bin
-    // (whichever were provisioned). A runtime-less script gets NO
-    // provisioned runtime and no PATH changes, only the project dir as
-    // its working dir.
+    // 3. Phases of the chosen command. Each line's PATH starts with the venv
+    // bin (when a Python was resolved), then the private Python bin and the
+    // private Node bin (whichever were provisioned). A runtime-less script
+    // gets NO provisioned runtime and no PATH changes; each line's cwd is
+    // the project dir, or the subdir its own `dir` (failing that, the
+    // command's) names.
     let extra_paths: Vec<PathBuf> = venv_bin
         .into_iter()
         .chain(python_bin)
@@ -734,18 +787,23 @@ fn run_chain_supported(
         .collect();
     let mut last = 0;
     for (label, steps) in [
-        ("pre", &script.pre),
-        ("exec", &script.exec),
-        ("post", &script.post),
+        ("pre", &command.pre),
+        ("exec", &command.exec),
+        ("post", &command.post),
     ] {
-        for command_line in steps {
+        for spec in steps {
             if stopped(stop) {
                 return Err("stopped".to_string());
             }
+            let (command_line, line_dir) = spec.parts();
             let argv = command::render(command_line, ip)?;
             console.push(Stream::Status, format!("$ {command_line}"));
+            // A line's own dir wins over the command's; neither means the
+            // project root. Load-time validation keeps the join inside the
+            // project tree.
+            let cwd = project_dir.join(line_dir.or(command.dir.as_deref()).unwrap_or_default());
             let phase = exec::Phase { argv };
-            let code = exec::run_phase(&phase, &project_dir, &extra_paths, stop, console)?;
+            let code = exec::run_phase(&phase, &cwd, &extra_paths, stop, console)?;
             // A user Stop mid-phase kills the child (looks like exit 143): treat
             // it as a stop, not a command failure.
             if stopped(stop) {
@@ -899,7 +957,7 @@ mod python_choice_tests {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
-    use config::{Deps, Source};
+    use config::{CmdSpec, Deps, ScriptCommand, Source};
     use fetch::Fetched;
     use std::collections::HashMap;
     use std::io::Write;
@@ -982,15 +1040,49 @@ mod tests {
     const URL: &str = "test://proj.zip";
 
     fn script(pre: &[&str], exec: &[&str], post: &[&str]) -> Script {
+        let line = |steps: &[&str]| {
+            steps
+                .iter()
+                .map(|step| CmdSpec::Line(step.to_string()))
+                .collect()
+        };
         Script {
             id: "runner-test".to_string(),
             name: "Runner Test".to_string(),
             source: Source::Zip { url: URL.into() },
             deps: Deps::default(),
-            pre: pre.iter().map(|s| s.to_string()).collect(),
-            exec: exec.iter().map(|s| s.to_string()).collect(),
-            post: post.iter().map(|s| s.to_string()).collect(),
-            commands: Vec::new(),
+            commands: vec![ScriptCommand {
+                name: None,
+                dir: None,
+                pre: line(pre),
+                exec: line(exec),
+                post: line(post),
+            }],
+            visible: true,
+        }
+    }
+
+    /// One named command echoing `<marker>-PRE/EXEC/POST`, so the console
+    /// proves exactly which command's phases ran.
+    fn named(name: &str, marker: &str) -> ScriptCommand {
+        let line = |phase: &str| CmdSpec::Line(format!("/bin/echo {marker}-{phase}"));
+        ScriptCommand {
+            name: Some(name.to_string()),
+            dir: None,
+            pre: vec![line("PRE")],
+            exec: vec![line("EXEC")],
+            post: vec![line("POST")],
+        }
+    }
+
+    /// A script carrying two named commands, Alpha and Beta.
+    fn two_commands() -> Script {
+        Script {
+            id: "runner-test".to_string(),
+            name: "Runner Test".to_string(),
+            source: Source::Zip { url: URL.into() },
+            deps: Deps::default(),
+            commands: vec![named("Alpha", "A"), named("Beta", "B")],
             visible: true,
         }
     }
@@ -1021,7 +1113,15 @@ mod tests {
         let runner = Runner::new();
         let s = script(&["/bin/echo PRE"], &["/bin/echo EXEC"], &["/bin/echo POST"]);
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, false, fetch())
+            .launch(
+                s,
+                None,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
             .unwrap();
 
         let done = wait_until(
@@ -1043,6 +1143,335 @@ mod tests {
     }
 
     #[test]
+    fn a_two_command_script_runs_only_the_chosen_command() {
+        let data = scratch("choose-command");
+        let runner = Runner::new();
+        let s = two_commands();
+        runner
+            .launch(
+                s,
+                Some("Beta".into()),
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+
+        let done = wait_until(
+            &runner,
+            |s| matches!(s, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(done, Status::Done { code: 0 });
+        // Only Beta's phases ran: Alpha's markers are nowhere.
+        let out: Vec<String> = runner
+            .console()
+            .snapshot()
+            .into_iter()
+            .filter(|l| l.stream == Stream::Out)
+            .map(|l| l.text)
+            .collect();
+        assert_eq!(out, vec!["B-PRE", "B-EXEC", "B-POST"]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn the_running_status_carries_the_composite_label_for_a_named_command() {
+        let data = scratch("label-command");
+        let runner = Runner::new();
+        let mut s = two_commands();
+        // Hold the Running state long enough to read it back.
+        s.commands[1].exec = vec![CmdSpec::Line("/bin/sh -c 'sleep 0.3'".into())];
+        runner
+            .launch(
+                s,
+                Some("Beta".into()),
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+        // Running is set synchronously by launch, before the thread runs.
+        assert_eq!(
+            runner.status(),
+            Status::Running {
+                script: "Runner Test - Beta".to_string(),
+                ip: Ipv4Addr::LOCALHOST,
+            }
+        );
+        let done = wait_until(
+            &runner,
+            |s| matches!(s, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(done, Status::Done { code: 0 });
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_flat_script_with_none_runs_as_today_and_keeps_its_plain_label() {
+        let data = scratch("label-flat");
+        let runner = Runner::new();
+        let s = script(
+            &["/bin/echo PRE"],
+            &["/bin/sh -c 'sleep 0.3'"],
+            &["/bin/echo POST"],
+        );
+        runner
+            .launch(
+                s,
+                None,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+        // The flat script's label is its name alone, as before commands.
+        assert_eq!(
+            runner.status(),
+            Status::Running {
+                script: "Runner Test".to_string(),
+                ip: Ipv4Addr::LOCALHOST,
+            }
+        );
+        let done = wait_until(
+            &runner,
+            |s| matches!(s, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(done, Status::Done { code: 0 });
+        let out: Vec<String> = runner
+            .console()
+            .snapshot()
+            .into_iter()
+            .filter(|l| l.stream == Stream::Out)
+            .map(|l| l.text)
+            .collect();
+        assert_eq!(out, vec!["PRE", "POST"]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn an_unknown_command_name_fails_the_run_immediately() {
+        let data = scratch("unknown-command");
+        let runner = Runner::new();
+        let s = two_commands();
+        runner
+            .launch(
+                s,
+                Some("missing".into()),
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+
+        // The failure is synchronous: no Running state, nothing fetched or
+        // provisioned, the slot already free.
+        assert_eq!(
+            runner.status(),
+            Status::Failed {
+                message: "unknown command 'missing'".to_string()
+            }
+        );
+        assert!(!runner.active(), "the refused run must free the slot");
+        let lines = runner.console().snapshot();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.stream == Stream::Status && l.text == "error: unknown command 'missing'"),
+            "the failure must reach the console in the existing style: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.text == "provisioning project"),
+            "an unknown command must provision nothing: {lines:?}"
+        );
+        // The runner is reusable at once.
+        runner
+            .launch(
+                two_commands(),
+                Some("Alpha".into()),
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+        let done = wait_until(
+            &runner,
+            |s| matches!(s, Status::Done { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(done, Status::Done { code: 0 });
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn none_on_a_nested_script_selects_the_first_command() {
+        let data = scratch("none-first-command");
+        let runner = Runner::new();
+        let s = two_commands();
+        runner
+            .launch(
+                s,
+                None,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+
+        let done = wait_until(
+            &runner,
+            |s| matches!(s, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(done, Status::Done { code: 0 });
+        // The fallback the launch doc names: Alpha, the first command.
+        let out: Vec<String> = runner
+            .console()
+            .snapshot()
+            .into_iter()
+            .filter(|l| l.stream == Stream::Out)
+            .map(|l| l.text)
+            .collect();
+        assert_eq!(out, vec!["A-PRE", "A-EXEC", "A-POST"]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_line_runs_in_its_own_dir_the_command_dir_or_the_project_root() {
+        let data = scratch("line-dirs");
+        let runner = Runner::new();
+        let project = data.join("projects").join("runner-test");
+        let inside = ScriptCommand {
+            name: Some("Inside".to_string()),
+            dir: Some("tools".to_string()),
+            // The mkdir line's own dir (".", the project root) overrides the
+            // command's, creating the dirs the exec lines will run in.
+            pre: vec![CmdSpec::WithDir {
+                cmd: "mkdir -p tools sub".to_string(),
+                dir: Some(".".to_string()),
+            }],
+            // pwd reports each line's cwd into the console.
+            exec: vec![
+                CmdSpec::Line("pwd".to_string()),
+                CmdSpec::WithDir {
+                    cmd: "pwd".to_string(),
+                    dir: Some("sub".to_string()),
+                },
+            ],
+            post: vec![],
+        };
+        let at_root = ScriptCommand {
+            name: Some("Root".to_string()),
+            dir: None,
+            pre: vec![],
+            exec: vec![
+                CmdSpec::Line("pwd".to_string()),
+                CmdSpec::WithDir {
+                    cmd: "pwd".to_string(),
+                    dir: Some("sub".to_string()),
+                },
+            ],
+            post: vec![],
+        };
+        let s = Script {
+            id: "runner-test".to_string(),
+            name: "Runner Test".to_string(),
+            source: Source::Zip { url: URL.into() },
+            deps: Deps::default(),
+            commands: vec![inside, at_root],
+            visible: true,
+        };
+        runner
+            .launch(
+                s.clone(),
+                Some("Inside".into()),
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+        let done = wait_until(
+            &runner,
+            |s| matches!(s, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            done,
+            Status::Done { code: 0 },
+            "console: {:?}",
+            runner.console().snapshot()
+        );
+        // pwd prints the physical path, so compare against canonicalized
+        // expectations (temp dirs can be symlinked, e.g. macOS /tmp).
+        let tools = std::fs::canonicalize(project.join("tools"))
+            .unwrap()
+            .display()
+            .to_string();
+        let sub = std::fs::canonicalize(project.join("sub"))
+            .unwrap()
+            .display()
+            .to_string();
+        let out: Vec<String> = runner
+            .console()
+            .snapshot()
+            .into_iter()
+            .filter(|l| l.stream == Stream::Out)
+            .map(|l| l.text)
+            .collect();
+        // The command's dir applies when the line has none; the line's own
+        // dir overrides it (the project's sub, not tools/sub).
+        assert_eq!(out, vec![tools, sub.clone()]);
+
+        runner
+            .launch(
+                s,
+                Some("Root".into()),
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+        let done = wait_until(
+            &runner,
+            |s| matches!(s, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(done, Status::Done { code: 0 });
+        let root = std::fs::canonicalize(&project)
+            .unwrap()
+            .display()
+            .to_string();
+        let out: Vec<String> = runner
+            .console()
+            .snapshot()
+            .into_iter()
+            .filter(|l| l.stream == Stream::Out)
+            .map(|l| l.text)
+            .collect();
+        // No command dir: the project root, and a line's dir still applies.
+        assert_eq!(out, vec![root, sub]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn a_second_launch_while_running_is_refused() {
         let data = scratch("busy");
         let runner = Runner::new();
@@ -1050,6 +1479,7 @@ mod tests {
         runner
             .launch(
                 slow,
+                None,
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
                 false,
@@ -1060,6 +1490,7 @@ mod tests {
 
         let second = runner.launch(
             script(&[], &["/bin/echo hi"], &[]),
+            None,
             Ipv4Addr::LOCALHOST,
             data.clone(),
             false,
@@ -1077,6 +1508,7 @@ mod tests {
         runner
             .launch(
                 script(&[], &["/bin/echo again"], &[]),
+                None,
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
                 false,
@@ -1102,7 +1534,15 @@ mod tests {
             &["/bin/echo POST"],
         );
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, false, fetch())
+            .launch(
+                s,
+                None,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
             .unwrap();
 
         let status = wait_until(
@@ -1135,7 +1575,15 @@ mod tests {
             &["/bin/echo POST"],
         );
         runner
-            .launch(s, Ipv4Addr::LOCALHOST, data.clone(), false, false, fetch())
+            .launch(
+                s,
+                None,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
             .unwrap();
 
         // Wait until the exec phase has actually started (PRE is on the console).
@@ -1180,6 +1628,7 @@ mod tests {
         runner
             .launch(
                 s,
+                None,
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
                 false,
@@ -1239,6 +1688,7 @@ mod tests {
         runner
             .launch(
                 script(&[], &["/bin/echo hi"], &[]),
+                None,
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
                 false,
@@ -1264,6 +1714,7 @@ mod tests {
         runner
             .launch(
                 script(&[], &["/bin/echo again"], &[]),
+                None,
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
                 false,
@@ -1298,15 +1749,19 @@ mod tests {
                 reference: "master".to_string(),
             },
             deps: Deps::default(),
-            pre: vec![],
-            exec: vec!["cat README".to_string()],
-            post: vec![],
-            commands: Vec::new(),
+            commands: vec![ScriptCommand {
+                name: None,
+                dir: None,
+                pre: vec![],
+                exec: vec![CmdSpec::Line("cat README".to_string())],
+                post: vec![],
+            }],
             visible: true,
         };
         runner
             .launch(
                 s,
+                None,
                 Ipv4Addr::LOCALHOST,
                 data.clone(),
                 false,
@@ -1631,6 +2086,7 @@ mod tests {
 
         let code = run_chain_supported(
             &s,
+            &s.commands[0],
             Ipv4Addr::LOCALHOST,
             &data,
             &fetch(),
@@ -1685,6 +2141,7 @@ mod tests {
 
         let code = run_chain_supported(
             &s,
+            &s.commands[0],
             Ipv4Addr::LOCALHOST,
             &data,
             &fetch(),
@@ -1739,6 +2196,7 @@ mod tests {
 
         let err = run_chain_supported(
             &s,
+            &s.commands[0],
             Ipv4Addr::LOCALHOST,
             &data,
             &fetch,
@@ -1782,6 +2240,7 @@ mod tests {
 
         let code = run_chain_supported(
             &s,
+            &s.commands[0],
             Ipv4Addr::LOCALHOST,
             &data,
             &fetch(),

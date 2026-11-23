@@ -495,6 +495,10 @@ impl Core {
                 self.runner
                     .launch(
                         script,
+                        // The web menu does not name commands yet; None
+                        // selects the implicit command (or the first of a
+                        // `commands:` script).
+                        None,
                         ip,
                         data_dir,
                         flag_of(body, "update"),

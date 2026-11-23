@@ -8,11 +8,6 @@ pub struct Script {
     pub name: String,
     pub source: Source,
     pub deps: Deps,
-    /// The flat form's phases, as written; a script that uses `commands:`
-    /// has none. A flat script's phases also live in its one command.
-    pub pre: Vec<String>,
-    pub exec: Vec<String>,
-    pub post: Vec<String>,
     /// The script's commands: a flat script has exactly one, implicit,
     /// carrying its phases; a `commands:` script has one named entry each.
     pub commands: Vec<ScriptCommand>,
@@ -68,7 +63,6 @@ impl CmdSpec {
 /// The label every surface shows for one command of a script: the script's
 /// name and the command's, joined by " - ". The implicit command of a flat
 /// script is the script's name alone.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn script_label(script: &Script, command: &ScriptCommand) -> String {
     match &command.name {
         Some(name) => format!("{} - {}", script.name, name),
@@ -202,7 +196,7 @@ fn convert(raw: RawScript) -> Result<Script, String> {
         (None, None) => return Err(format!("Script '{name}': missing 'repo' or 'zip'")),
     };
     let flat_phases = raw.pre.is_some() || raw.exec.is_some() || raw.post.is_some();
-    let (pre, exec, post, commands) = match raw.commands {
+    let commands = match raw.commands {
         Some(entries) => {
             if flat_phases {
                 return Err(format!(
@@ -215,11 +209,10 @@ fn convert(raw: RawScript) -> Result<Script, String> {
                 ));
             }
             let mut names = Vec::new();
-            let commands = entries
+            entries
                 .into_iter()
                 .map(|entry| convert_command(&name, entry, &mut names))
-                .collect::<Result<Vec<_>, _>>()?;
-            (Vec::new(), Vec::new(), Vec::new(), commands)
+                .collect::<Result<Vec<_>, _>>()?
         }
         None => {
             // Flat form: the same rules and messages as before, with the
@@ -235,14 +228,13 @@ fn convert(raw: RawScript) -> Result<Script, String> {
                     return Err(format!("Script '{name}': blank command in '{phase}'"));
                 }
             }
-            let command = ScriptCommand {
+            vec![ScriptCommand {
                 name: None,
                 dir: None,
                 pre: lines(&pre),
                 exec: lines(&exec),
                 post: lines(&post),
-            };
-            (pre, exec, post, vec![command])
+            }]
         }
     };
     let python = match raw.python {
@@ -257,9 +249,6 @@ fn convert(raw: RawScript) -> Result<Script, String> {
             node: raw.node,
             python,
         },
-        pre,
-        exec,
-        post,
         commands,
         visible: raw.visible.unwrap_or(true),
     })
@@ -430,9 +419,14 @@ scripts:
         assert_eq!(first.name, "CivSwitchFS");
         assert!(matches!(&first.source, Source::Repo { reference, .. } if reference == "main"));
         assert_eq!(first.deps.node, Some(20));
-        assert_eq!(first.pre, ["npm install"]);
-        assert_eq!(first.exec, ["npm run send -- {IP}"]);
-        assert!(first.post.is_empty());
+        let first_command = &first.commands[0];
+        assert!(first_command.name.is_none());
+        assert_eq!(first_command.pre, [CmdSpec::Line("npm install".into())]);
+        assert_eq!(
+            first_command.exec,
+            [CmdSpec::Line("npm run send -- {IP}".into())]
+        );
+        assert!(first_command.post.is_empty());
         assert!(first.visible);
         assert!(!scripts[1].visible);
         assert_eq!(visible(&scripts).count(), 1);
@@ -495,8 +489,15 @@ scripts:
     fn steps_may_be_lists() {
         let s = one("    repo: https://x\n    pre-exec: [a, b]\n    exec:\n      - c\n      - d\n")
             .unwrap();
-        assert_eq!(s.pre, ["a", "b"]);
-        assert_eq!(s.exec, ["c", "d"]);
+        let command = &s.commands[0];
+        assert_eq!(
+            command.pre,
+            [CmdSpec::Line("a".into()), CmdSpec::Line("b".into())]
+        );
+        assert_eq!(
+            command.exec,
+            [CmdSpec::Line("c".into()), CmdSpec::Line("d".into())]
+        );
     }
 
     #[test]
@@ -568,8 +569,8 @@ scripts:
         assert_eq!(second.name.as_deref(), Some("Temporary"));
         assert!(second.dir.is_none());
         assert_eq!(second.exec, [CmdSpec::Line("node clean.js".into())]);
-        // A nested script has no flat phases, and the label names the command.
-        assert!(s.pre.is_empty() && s.exec.is_empty() && s.post.is_empty());
+        // A nested script has no implicit command, and the label names the
+        // command.
         assert_eq!(script_label(&s, first), "T - Permanent");
         assert_eq!(script_label(&s, second), "T - Temporary");
     }
