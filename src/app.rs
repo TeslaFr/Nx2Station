@@ -4180,6 +4180,7 @@ mod tests {
             pre: Vec::new(),
             exec: vec!["true".into()],
             post: Vec::new(),
+            commands: Vec::new(),
             visible,
         }
     }

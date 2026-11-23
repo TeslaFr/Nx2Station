@@ -990,6 +990,7 @@ mod tests {
             pre: pre.iter().map(|s| s.to_string()).collect(),
             exec: exec.iter().map(|s| s.to_string()).collect(),
             post: post.iter().map(|s| s.to_string()).collect(),
+            commands: Vec::new(),
             visible: true,
         }
     }
@@ -1300,6 +1301,7 @@ mod tests {
             pre: vec![],
             exec: vec!["cat README".to_string()],
             post: vec![],
+            commands: Vec::new(),
             visible: true,
         };
         runner

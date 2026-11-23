@@ -634,6 +634,26 @@ const ERROR_TEXT: &[(&str, &str)] = &[
     ),
     ("Lecture de scripts.yaml", "Could not read scripts.yaml"),
     ("scripts.yaml illisible", "Invalid scripts.yaml"),
+    // The named-command validation errors: composed with the script's
+    // name mid-sentence, so the fixed pieces around the names are the
+    // pairs, and together they rebuild the whole sentence.
+    (
+        " : définir soit 'commands', soit les phases à plat, pas les deux.",
+        ": define either 'commands' or the flat phases, not both.",
+    ),
+    ("' : commande dupliquée '", "': duplicate command '"),
+    (" : nom de commande vide.", ": empty command name."),
+    ("' : la commande '", "': command '"),
+    ("' doit définir 'exec'.", "' must define 'exec'."),
+    ("' : dossier '", "': invalid dir '"),
+    ("' invalide pour '", "' for '"),
+    (" (relatif, sans '..').", " (relative, no '..')."),
+    (
+        " : 'commands' ne peut pas être vide.",
+        ": 'commands' cannot be empty.",
+    ),
+    ("' : commande vide dans '", "': blank command in '"),
+    ("' de '", "' of '"),
     (
         "Adresse IPv4 de l'équipement invalide.",
         "Invalid device IPv4 address.",
@@ -1072,6 +1092,44 @@ mod tests {
             (
                 "Adresse DNS amont invalide.",
                 "Invalid upstream DNS address.",
+            ),
+        ] {
+            assert_eq!(Language::En.message(french), english, "{french}");
+            assert_eq!(Language::Fr.message(french), french);
+        }
+    }
+    #[test]
+    fn script_command_errors_translate() {
+        // The seven validation errors of scripts.yaml's commands, as
+        // composed for a script 'T' with the command 'build'.
+        for (french, english) in [
+            (
+                "Script 'T' : définir soit 'commands', soit les phases à plat, pas les deux.",
+                "Script 'T': define either 'commands' or the flat phases, not both.",
+            ),
+            (
+                "Script 'T' : commande dupliquée 'build'.",
+                "Script 'T': duplicate command 'build'.",
+            ),
+            (
+                "Script 'T' : nom de commande vide.",
+                "Script 'T': empty command name.",
+            ),
+            (
+                "Script 'T' : la commande 'build' doit définir 'exec'.",
+                "Script 'T': command 'build' must define 'exec'.",
+            ),
+            (
+                "Script 'T' : dossier 'a//b' invalide pour 'build' (relatif, sans '..').",
+                "Script 'T': invalid dir 'a//b' for 'build' (relative, no '..').",
+            ),
+            (
+                "Script 'T' : 'commands' ne peut pas être vide.",
+                "Script 'T': 'commands' cannot be empty.",
+            ),
+            (
+                "Script 'T' : commande vide dans 'pre-exec' de 'build'.",
+                "Script 'T': blank command in 'pre-exec' of 'build'.",
             ),
         ] {
             assert_eq!(Language::En.message(french), english, "{french}");
