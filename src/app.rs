@@ -168,9 +168,11 @@ pub struct App {
     runner: Arc<dyn ScriptRunner>,
     /// Private directory where runtimes and project trees are cached.
     data_dir: Option<PathBuf>,
-    /// A run waiting on the confirmation dialog for its not-yet-trusted source;
-    /// the bool is the update-first flag chosen in the Scripts menu.
-    pending_run: Option<(Script, Ipv4Addr, bool)>,
+    /// A run waiting on the confirmation dialog for its not-yet-trusted
+    /// source; the Option is the chosen command's name (None for the
+    /// implicit command of a flat script), the bool the update-first
+    /// flag chosen in the Scripts menu.
+    pending_run: Option<(Script, Option<String>, Ipv4Addr, bool)>,
     /// The setup assistant is still to be done; persisted, so leaving
     /// the app halfway brings it back at the next launch.
     setup_pending: bool,
@@ -254,12 +256,15 @@ struct AllowState {
 /// The slice of the script runner the UI needs, behind a trait so tests can
 /// inject a fake that neither touches the network nor spawns processes.
 trait ScriptRunner {
-    /// Start `script` against `ip`, caching downloads under `data_dir`. Fails
-    /// when a run is already in progress. With `update` true an installed
+    /// Start one `command` of `script` against `ip`, caching downloads
+    /// under `data_dir`: `None` names the implicit command a flat script
+    /// carries, `Some` one of a `commands:` script's names. Fails when a
+    /// run is already in progress. With `update` true an installed
     /// project is refreshed (ETag) before it runs.
     fn launch(
         &self,
         script: Script,
+        command: Option<String>,
         ip: Ipv4Addr,
         data_dir: PathBuf,
         update: bool,
@@ -275,6 +280,7 @@ impl ScriptRunner for Runner {
     fn launch(
         &self,
         script: Script,
+        command: Option<String>,
         ip: Ipv4Addr,
         data_dir: PathBuf,
         update: bool,
@@ -283,9 +289,7 @@ impl ScriptRunner for Runner {
         Runner::launch(
             self,
             script,
-            // The desktop menu does not name commands yet; None selects the
-            // implicit command (or the first of a `commands:` script).
-            None,
+            command,
             ip,
             data_dir,
             update,
@@ -323,8 +327,10 @@ enum RowAction {
     Traffic(Source),
     Name(Ipv4Addr),
     Remove(Ipv4Addr),
-    /// Run the script against the device; the bool is the update-first flag.
-    Run(Script, Ipv4Addr, bool),
+    /// Run the script's command (by name; None for the implicit command
+    /// of a flat script) against the device; the bool is the
+    /// update-first flag.
+    Run(Script, Option<String>, Ipv4Addr, bool),
     /// Copy the device address to the clipboard.
     CopyIp(Ipv4Addr),
     /// Copy the device's hardware address to the clipboard.
@@ -1129,9 +1135,13 @@ impl App {
             self.rules_error = None;
         }
     }
-    /// The per-row Scripts menu, listing only the visible scripts. Disabled
-    /// while a run is active. Each script offers a plain Run and an
-    /// "Update and run" (refresh the project first). Returns the chosen run.
+    /// The per-row Scripts menu, listing one entry per visible command of
+    /// every visible script, each labelled by `script_label`: a flat
+    /// script's implicit command shows the plain name alone, a
+    /// `commands:` script shows "Script - Command" per command. Each
+    /// entry offers a plain Run and an "Update and run" (refresh the
+    /// project first). Disabled while a run is active. Returns the
+    /// chosen run.
     fn scripts_menu(&self, ui: &mut egui::Ui, ip: Ipv4Addr) -> Option<RowAction> {
         let language = self.language;
         let mut action = None;
@@ -1139,18 +1149,31 @@ impl App {
             ui.menu_button(language.text("Scripts"), |ui| {
                 let mut any = false;
                 for script in runner::config::visible(&self.scripts) {
-                    any = true;
-                    ui.horizontal(|ui| {
-                        if ui.button(script.name.as_str()).clicked() {
-                            action = Some(RowAction::Run(script.clone(), ip, false));
-                            ui.close();
-                        }
-                        let update = language.text("Update and run");
-                        if ui.button(update).clicked() {
-                            action = Some(RowAction::Run(script.clone(), ip, true));
-                            ui.close();
-                        }
-                    });
+                    for command in &script.commands {
+                        any = true;
+                        let label = runner::config::script_label(script, command);
+                        ui.horizontal(|ui| {
+                            if ui.button(label).clicked() {
+                                action = Some(RowAction::Run(
+                                    script.clone(),
+                                    command.name.clone(),
+                                    ip,
+                                    false,
+                                ));
+                                ui.close();
+                            }
+                            let update = language.text("Update and run");
+                            if ui.button(update).clicked() {
+                                action = Some(RowAction::Run(
+                                    script.clone(),
+                                    command.name.clone(),
+                                    ip,
+                                    true,
+                                ));
+                                ui.close();
+                            }
+                        });
+                    }
                 }
                 if !any {
                     ui.label(language.text("No scripts"));
@@ -1160,17 +1183,17 @@ impl App {
         action
     }
     /// Begin a run: launch at once if the source is already trusted, otherwise
-    /// ask for confirmation first.
-    fn request_run(&mut self, script: Script, ip: Ipv4Addr, update: bool) {
+    /// ask for confirmation first. `command` names the command to run.
+    fn request_run(&mut self, script: Script, command: Option<String>, ip: Ipv4Addr, update: bool) {
         let url = source_url(&script.source).to_owned();
         if self.confirmed_sources.contains(&url) {
-            self.start_run(script, ip, update);
+            self.start_run(script, command, ip, update);
         } else {
-            self.pending_run = Some((script, ip, update));
+            self.pending_run = Some((script, command, ip, update));
         }
     }
     /// Hand the run to the runner; a refusal means a run is already active.
-    fn start_run(&mut self, script: Script, ip: Ipv4Addr, update: bool) {
+    fn start_run(&mut self, script: Script, command: Option<String>, ip: Ipv4Addr, update: bool) {
         self.console_hidden = false;
         // Without a data directory there is nowhere to cache runtimes and
         // projects; refuse rather than scatter them into the current directory.
@@ -1180,7 +1203,7 @@ impl App {
         };
         if self
             .runner
-            .launch(script, ip, data_dir, update, self.force_standalone)
+            .launch(script, command, ip, data_dir, update, self.force_standalone)
             .is_err()
         {
             self.error = Some("Un script est déjà en cours.".into());
@@ -1190,17 +1213,28 @@ impl App {
     /// download and run third-party code with the user's privileges.
     fn run_dialog(&mut self, ctx: &egui::Context) {
         let language = self.language;
-        let Some((script, ip, update)) = &self.pending_run else {
+        let Some((script, command, ip, update)) = &self.pending_run else {
             return;
         };
-        let (script, ip, update) = (script.clone(), *ip, *update);
+        let (script, command, ip, update) = (script.clone(), command.clone(), *ip, *update);
         let url = source_url(&script.source).to_owned();
+        // The chosen command's label, composed the same way as in the
+        // Scripts menu; the implicit command of a flat script has none,
+        // so it resolves to the script's name.
+        let label = script
+            .commands
+            .iter()
+            .find(|c| c.name == command)
+            .map(|c| runner::config::script_label(&script, c));
         let (mut run, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("run_confirm")).show(ctx, |ui| {
             ui.set_max_width(460.0);
 crate::ui::directed(ui, language.rtl(), |ui| {
             ui.heading(RichText::new(language.text("Run third-party code?")).strong());
             ui.add_space(4.0);
+            if let Some(label) = &label {
+                ui.label(RichText::new(label).strong());
+            }
             ui.label(language.text(
                 "This script will download and run third-party code on this computer, with your privileges. Source:",
             ));
@@ -1220,7 +1254,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
                 self.confirmed_sources.push(url);
                 self.error = self.persist().err();
             }
-            self.start_run(script, ip, update);
+            self.start_run(script, command, ip, update);
         } else if cancel || modal.should_close() {
             self.pending_run = None;
         }
@@ -1771,7 +1805,9 @@ crate::ui::directed(ui, language.rtl(), |ui| {
                 self.naming = Some((ip, name.unwrap_or_default()));
             }
             RowAction::Remove(ip) => self.remove_device(ip),
-            RowAction::Run(script, ip, update) => self.request_run(script, ip, update),
+            RowAction::Run(script, command, ip, update) => {
+                self.request_run(script, command, ip, update)
+            }
             RowAction::CopyIp(ip) => {
                 ctx.copy_text(ip.to_string());
                 self.toast = Some(crate::ui::Toast::new(
@@ -4107,10 +4143,15 @@ mod tests {
 
     /// Records launches and serves a scripted status and console, so the UI can
     /// be driven without touching the network or spawning any process.
+    ///
+    /// One recorded launch: the script, the chosen command's name (None
+    /// for the implicit command of a flat script), the target, the
+    /// update-first flag and the forced-standalone flag.
+    type Launch = (Script, Option<String>, Ipv4Addr, bool, bool);
     #[derive(Default)]
     struct FakeRunner {
-        // (script, ip, update, force_standalone) for each launch.
-        launches: std::sync::Mutex<Vec<(Script, Ipv4Addr, bool, bool)>>,
+        // One `Launch` per launch.
+        launches: std::sync::Mutex<Vec<Launch>>,
         stops: std::sync::Mutex<usize>,
         status: std::sync::Mutex<Option<Status>>,
         console: std::sync::Mutex<Vec<Line>>,
@@ -4123,7 +4164,7 @@ mod tests {
         fn set_console(&self, lines: Vec<Line>) {
             *self.console.lock().unwrap() = lines;
         }
-        fn launched(&self) -> Vec<(Script, Ipv4Addr, bool, bool)> {
+        fn launched(&self) -> Vec<Launch> {
             self.launches.lock().unwrap().clone()
         }
         fn stop_count(&self) -> usize {
@@ -4137,6 +4178,7 @@ mod tests {
         fn launch(
             &self,
             script: Script,
+            command: Option<String>,
             ip: Ipv4Addr,
             _data_dir: PathBuf,
             update: bool,
@@ -4145,7 +4187,7 @@ mod tests {
             self.launches
                 .lock()
                 .unwrap()
-                .push((script, ip, update, force_standalone));
+                .push((script, command, ip, update, force_standalone));
             if *self.refuse.lock().unwrap() {
                 Err("busy".into())
             } else {
@@ -4189,6 +4231,19 @@ mod tests {
             }],
             visible,
         }
+    }
+    /// A script of two named commands, as a `commands:` script reads.
+    fn mk_commands_script(name: &str, url: &str) -> Script {
+        let named = |command: &str| runner::config::ScriptCommand {
+            name: Some(command.into()),
+            dir: None,
+            pre: Vec::new(),
+            exec: vec![runner::config::CmdSpec::Line("true".into())],
+            post: Vec::new(),
+        };
+        let mut script = mk_script(name, url, true);
+        script.commands = vec![named("Permanant"), named("Temporaire")];
+        script
     }
     fn fake_app(runner: Arc<FakeRunner>) -> (App, mpsc::Sender<Action>) {
         let (tx, actions) = mpsc::channel();
@@ -6835,6 +6890,42 @@ mod tests {
         assert!(find(&out, "HiddenScript").is_none());
     }
     #[test]
+    fn scripts_menu_lists_one_entry_per_command() {
+        let (mut app, _) = fake_app(Arc::new(FakeRunner::default()));
+        app.scripts = vec![
+            mk_commands_script("Sauvegarde", "https://x/save"),
+            mk_script("VisibleScript", "https://x/visible", true),
+        ];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let out = open_scripts_menu(&mut app, &ctx);
+        // Every visible command is one entry, labelled by script_label:
+        // "Script - Command" for a named one, the plain name for a flat
+        // script, exactly as before.
+        assert!(find(&out, "Sauvegarde - Permanant").is_some());
+        assert!(find(&out, "Sauvegarde - Temporaire").is_some());
+        assert!(find(&out, "VisibleScript").is_some());
+        assert!(
+            find(&out, "Sauvegarde").is_none(),
+            "the bare script name no longer has an entry of its own"
+        );
+        // One "Update and run" per command, on that command's own row.
+        let mut updates = find_all(&out, "Mettre à jour et lancer");
+        updates.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        assert_eq!(updates.len(), 3, "one Update and run per command");
+        for (label, update) in [
+            ("Sauvegarde - Permanant", &updates[0]),
+            ("Sauvegarde - Temporaire", &updates[1]),
+            ("VisibleScript", &updates[2]),
+        ] {
+            let row = find(&out, label).unwrap();
+            assert!(
+                (row.center().y - update.center().y).abs() < 1.0,
+                "{label} must share its row with its Update and run"
+            );
+        }
+    }
+    #[test]
     fn selecting_a_script_confirms_then_launches_and_remembers_the_source() {
         let fake = Arc::new(FakeRunner::default());
         let (mut app, _) = fake_app(fake.clone());
@@ -6850,8 +6941,10 @@ mod tests {
             find(&out, "VisibleScript").unwrap().center(),
         );
         let out = pointer_frame(&mut app, &ctx, vec![]);
-        // The confirmation names the source and warns about third-party code.
+        // The confirmation names the script by its label - the plain
+        // name for a flat script - and warns about third-party code.
         assert!(find(&out, "Exécuter du code tiers ?").is_some());
+        assert!(find(&out, "VisibleScript").is_some());
         assert!(find(&out, "https://x/visible").is_some());
         assert!(app.pending_run.is_some());
         assert!(fake.launched().is_empty(), "nothing launches before Run");
@@ -6859,13 +6952,92 @@ mod tests {
         let launched = fake.launched();
         assert_eq!(launched.len(), 1);
         assert_eq!(launched[0].0.name, "VisibleScript");
-        assert_eq!(launched[0].1, D42);
-        assert!(!launched[0].2, "plain Run must not request an update");
+        assert_eq!(
+            launched[0].1, None,
+            "a flat script launches its implicit command"
+        );
+        assert_eq!(launched[0].2, D42);
+        assert!(!launched[0].3, "plain Run must not request an update");
         assert!(app.pending_run.is_none());
         let saved: Settings =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.confirmed_sources, ["https://x/visible"]);
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn clicking_a_named_command_launches_that_command() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        app.scripts = vec![mk_commands_script("Sauvegarde", "https://x/save")];
+        // Trusted source, so the launch needs no confirmation dialog.
+        app.confirmed_sources = vec!["https://x/save".into()];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let out = open_scripts_menu(&mut app, &ctx);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Sauvegarde - Permanant").unwrap().center(),
+        );
+        pointer_frame(&mut app, &ctx, vec![]);
+        let launched = fake.launched();
+        assert_eq!(launched.len(), 1);
+        assert_eq!(launched[0].0.name, "Sauvegarde");
+        assert_eq!(launched[0].1.as_deref(), Some("Permanant"));
+        assert_eq!(launched[0].2, D42);
+        assert!(!launched[0].3, "plain Run must not request an update");
+    }
+    #[test]
+    fn the_update_action_of_a_named_command_launches_that_command() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        app.scripts = vec![mk_commands_script("Sauvegarde", "https://x/save")];
+        // Trusted source, so the launch needs no confirmation dialog.
+        app.confirmed_sources = vec!["https://x/save".into()];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let out = open_scripts_menu(&mut app, &ctx);
+        // The first "Update and run" belongs to Permanant, the first row.
+        let mut updates = find_all(&out, "Mettre à jour et lancer");
+        updates.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        click(&mut app, &ctx, updates[0].center());
+        pointer_frame(&mut app, &ctx, vec![]);
+        let launched = fake.launched();
+        assert_eq!(launched.len(), 1);
+        assert_eq!(launched[0].1.as_deref(), Some("Permanant"));
+        assert!(launched[0].3, "Update and run must request an update");
+    }
+    #[test]
+    fn confirming_a_named_command_shows_its_label_and_launches_it() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        app.scripts = vec![mk_commands_script("Sauvegarde", "https://x/save")];
+        push(&app, 42, 1000, Category::Http, "x", "y");
+        let ctx = egui::Context::default();
+        let out = open_scripts_menu(&mut app, &ctx);
+        click(
+            &mut app,
+            &ctx,
+            find(&out, "Sauvegarde - Temporaire").unwrap().center(),
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        // The confirmation names the chosen command by its label, above
+        // the same warning sentence and source as before.
+        assert!(find(&out, "Sauvegarde - Temporaire").is_some());
+        assert!(find(&out, "Exécuter du code tiers ?").is_some());
+        assert!(find(
+            &out,
+            "Ce script va télécharger et exécuter du code tiers sur cet ordinateur, avec vos droits. Source :"
+        )
+        .is_some());
+        assert!(find(&out, "https://x/save").is_some());
+        assert!(fake.launched().is_empty(), "nothing launches before Run");
+        click(&mut app, &ctx, find(&out, "Lancer").unwrap().center());
+        let launched = fake.launched();
+        assert_eq!(launched.len(), 1);
+        assert_eq!(launched[0].1.as_deref(), Some("Temporaire"));
+        assert_eq!(launched[0].2, D42);
+        assert!(app.pending_run.is_none());
     }
     #[test]
     fn an_already_confirmed_source_launches_without_the_dialog() {
@@ -6888,9 +7060,9 @@ mod tests {
         );
         assert!(app.pending_run.is_none());
         assert_eq!(fake.launched().len(), 1);
-        assert_eq!(fake.launched()[0].1, D42);
+        assert_eq!(fake.launched()[0].2, D42);
         assert!(
-            !fake.launched()[0].2,
+            !fake.launched()[0].3,
             "plain Run must not request an update"
         );
     }
@@ -6913,7 +7085,7 @@ mod tests {
         let launched = fake.launched();
         assert_eq!(launched.len(), 1);
         assert_eq!(launched[0].0.name, "VisibleScript");
-        assert!(launched[0].2, "Update and run must request an update");
+        assert!(launched[0].3, "Update and run must request an update");
     }
     #[test]
     fn toggling_the_private_runtime_checkbox_persists_and_reaches_launch() {
@@ -6957,7 +7129,7 @@ mod tests {
         pointer_frame(&mut app, &ctx, vec![]);
         let launched = fake.launched();
         assert_eq!(launched.len(), 1);
-        assert!(launched[0].3, "launch must receive force_standalone = true");
+        assert!(launched[0].4, "launch must receive force_standalone = true");
         std::fs::remove_file(path).unwrap();
     }
     #[test]
