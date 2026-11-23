@@ -8,8 +8,8 @@ use crate::locals;
 use crate::neighbors::Neighbors;
 use crate::runner::{
     self, Runner, Status,
-    config::{Script, Source as ScriptSource},
-    exec::Stream,
+    config::{Script, ScriptCommand, Source as ScriptSource},
+    exec::{Console, Stream},
 };
 use crate::theme_choice::ThemeChoice;
 use crate::upstream::{self, HostUpstream};
@@ -52,7 +52,7 @@ pub struct Core {
     /// is then expected to belong to no interface the program sees.
     pinned: bool,
     neighbors: Neighbors,
-    runner: Runner,
+    runner: Arc<dyn ScriptRunner>,
     scripts: Vec<Script>,
     data_dir: Option<PathBuf>,
 }
@@ -63,6 +63,67 @@ pub struct BanUpdate {
     pub file: PathBuf,
     pub live: Arc<RwLock<Vec<DnsRule>>>,
     pub etag: String,
+}
+
+/// The slice of the script runner the page drives, behind a trait so
+/// its tests can inject a fake that neither touches the network nor
+/// spawns processes, exactly like the desktop window's. The core is
+/// shared behind a lock across the page's threads, so a runner must
+/// be sendable and shareable.
+pub trait ScriptRunner: Send + Sync {
+    /// Start one `command` of `script` against `ip`, caching downloads
+    /// under `data_dir`: `None` names the implicit command a flat
+    /// script carries, `Some` one of a `commands:` script's names.
+    /// Fails when a run is already in progress. With `update` true an
+    /// installed project is refreshed (ETag) before it runs.
+    fn launch(
+        &self,
+        script: Script,
+        command: Option<String>,
+        ip: Ipv4Addr,
+        data_dir: PathBuf,
+        update: bool,
+        force_standalone: bool,
+    ) -> Result<(), String>;
+    fn stop(&self);
+    fn active(&self) -> bool;
+    fn status(&self) -> Status;
+    fn console(&self) -> Console;
+}
+impl ScriptRunner for Runner {
+    fn launch(
+        &self,
+        script: Script,
+        command: Option<String>,
+        ip: Ipv4Addr,
+        data_dir: PathBuf,
+        update: bool,
+        force_standalone: bool,
+    ) -> Result<(), String> {
+        Runner::launch(
+            self,
+            script,
+            command,
+            ip,
+            data_dir,
+            update,
+            force_standalone,
+            // The page always runs against the real network.
+            runner::fetch::HttpClient::new(),
+        )
+    }
+    fn stop(&self) {
+        Runner::stop(self)
+    }
+    fn active(&self) -> bool {
+        Runner::active(self)
+    }
+    fn status(&self) -> Status {
+        Runner::status(self)
+    }
+    fn console(&self) -> Console {
+        Runner::console(self)
+    }
 }
 
 fn rule_of(saved: &SavedRule) -> DnsRule {
@@ -120,6 +181,23 @@ fn unicast(text: &str) -> Option<Ipv4Addr> {
         .parse::<Ipv4Addr>()
         .ok()
         .filter(|ip| !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast()))
+}
+/// The command a run request names: the one it names, or - when it
+/// names none - the implicit command of a flat script, the only one
+/// that runs without a name. A `commands:` script whose name is
+/// missing or unknown gives `None`: it is refused, never run by
+/// default.
+fn named_command<'a>(script: &'a Script, wanted: Option<&str>) -> Option<&'a ScriptCommand> {
+    match wanted {
+        Some(name) => script
+            .commands
+            .iter()
+            .find(|command| command.name.as_deref() == Some(name)),
+        None => script
+            .commands
+            .first()
+            .filter(|command| command.name.is_none()),
+    }
 }
 fn text_of<'a>(body: &'a Value, field: &str) -> &'a str {
     body.get(field).and_then(Value::as_str).unwrap_or_default()
@@ -213,7 +291,7 @@ impl Core {
             failed: false,
             pinned,
             neighbors: Neighbors::default(),
-            runner: Runner::new(),
+            runner: Arc::new(Runner::new()),
             scripts,
             data_dir: i18n::data_dir(),
             saved,
@@ -478,6 +556,12 @@ impl Core {
                     .find(|script| script.id == text_of(body, "id"))
                     .cloned()
                     .ok_or("Script introuvable.")?;
+                // Refused before anything runs: a command the script
+                // does not define never falls back to a default one.
+                let command = named_command(&script, body.get("command").and_then(Value::as_str))
+                    .ok_or("Commande introuvable.")?
+                    .name
+                    .clone();
                 // The page asks before the first run of a source and
                 // says so here; an unconfirmed source never runs.
                 let url = source_url(&script.source).to_owned();
@@ -495,15 +579,11 @@ impl Core {
                 self.runner
                     .launch(
                         script,
-                        // The web menu does not name commands yet; None
-                        // selects the implicit command (or the first of a
-                        // `commands:` script).
-                        None,
+                        command,
                         ip,
                         data_dir,
                         flag_of(body, "update"),
                         self.saved.force_standalone,
-                        runner::fetch::HttpClient::new(),
                     )
                     .map_err(|_| "Un script est déjà en cours.".to_owned())
             }
@@ -623,6 +703,18 @@ impl Core {
                         .confirmed_sources
                         .iter()
                         .any(|url| url == source_url(&script.source)),
+                    // Every command the menu lists, each with the label
+                    // every surface shows: the script's name alone for
+                    // the implicit command of a flat script, "Script -
+                    // Command" for a named one.
+                    "commands": script
+                        .commands
+                        .iter()
+                        .map(|command| json!({
+                            "name": command.name,
+                            "label": runner::config::script_label(script, command),
+                        }))
+                        .collect::<Vec<_>>(),
                 }))
                 .collect::<Vec<_>>(),
             "run": {"status": run, "detail": run_detail, "active": self.runner.active()},
@@ -685,6 +777,17 @@ impl Core {
             .filter(|pattern| needle.is_empty() || pattern.contains(&needle))
             .take(200)
             .collect()
+    }
+    /// Test-only: the script list as a `scripts.yaml` would have
+    /// given it, without reading the real user's file.
+    #[cfg(test)]
+    pub fn set_scripts(&mut self, scripts: Vec<Script>) {
+        self.scripts = scripts;
+    }
+    /// Test-only: the runner the actions drive - a fake in the tests.
+    #[cfg(test)]
+    pub fn set_runner(&mut self, runner: Arc<dyn ScriptRunner>) {
+        self.runner = runner;
     }
     /// The internal diagnostic, as the page's language says it.
     pub fn say(language: Language, error: &str) -> String {

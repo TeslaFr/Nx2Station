@@ -3,10 +3,16 @@
 
 use crate::http::{Request, authorized, query_value, read_request, respond, same_origin};
 use crate::i18n::{Language, Settings};
-use crate::state::Core;
+use crate::runner::{
+    Status,
+    config::{Deps, Script, ScriptCommand, Source as ScriptSource},
+    exec::Console,
+};
+use crate::state::{Core, ScriptRunner};
 use serde_json::{Value, json};
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nx2-web-{tag}-{}", std::process::id()));
@@ -347,4 +353,302 @@ fn an_unconfirmed_script_source_never_runs() {
         answer(&core, "GET", "/api/state", "")["run"]["status"],
         "idle"
     );
+}
+
+/// A flat script: one implicit command, as the flat YAML form reads.
+fn flat_script(id: &str, name: &str, url: &str) -> Script {
+    Script {
+        id: id.into(),
+        name: name.into(),
+        source: ScriptSource::Repo {
+            url: url.into(),
+            reference: "main".into(),
+        },
+        deps: Deps::default(),
+        commands: vec![ScriptCommand {
+            name: None,
+            dir: None,
+            pre: Vec::new(),
+            exec: Vec::new(),
+            post: Vec::new(),
+        }],
+        visible: true,
+    }
+}
+
+/// A script of named commands, as a `commands:` block reads.
+fn command_script(id: &str, name: &str, url: &str, commands: &[&str]) -> Script {
+    let named = |command: &str| ScriptCommand {
+        name: Some(command.into()),
+        dir: None,
+        pre: Vec::new(),
+        exec: Vec::new(),
+        post: Vec::new(),
+    };
+    let mut script = flat_script(id, name, url);
+    script.commands = commands.iter().map(|command| named(command)).collect();
+    script
+}
+
+/// One launch the fake recorded: what the action decided.
+#[derive(Debug, PartialEq, Eq)]
+struct Launch {
+    script: String,
+    command: Option<String>,
+    ip: Ipv4Addr,
+    update: bool,
+}
+
+/// A runner that records the launches the actions make and runs
+/// nothing: these tests check what the page decides, not what a real
+/// run would do.
+struct FakeRunner {
+    launches: Mutex<Vec<Launch>>,
+    status: Mutex<Status>,
+    console: Console,
+}
+impl Default for FakeRunner {
+    fn default() -> Self {
+        FakeRunner {
+            launches: Mutex::new(Vec::new()),
+            status: Mutex::new(Status::Idle),
+            console: Console::default(),
+        }
+    }
+}
+impl ScriptRunner for FakeRunner {
+    fn launch(
+        &self,
+        script: Script,
+        command: Option<String>,
+        ip: Ipv4Addr,
+        _data_dir: PathBuf,
+        update: bool,
+        _force_standalone: bool,
+    ) -> Result<(), String> {
+        self.launches.lock().unwrap().push(Launch {
+            script: script.id,
+            command,
+            ip,
+            update,
+        });
+        Ok(())
+    }
+    fn stop(&self) {}
+    fn active(&self) -> bool {
+        matches!(self.status(), Status::Running { .. })
+    }
+    fn status(&self) -> Status {
+        self.status.lock().unwrap().clone()
+    }
+    fn console(&self) -> Console {
+        self.console.clone()
+    }
+}
+
+#[test]
+fn the_scripts_payload_lists_each_command_with_its_label() {
+    let core = Mutex::new(core("scripts-payload"));
+    let mut hidden = flat_script("hidden", "Hidden", "https://example.com/hidden");
+    hidden.visible = false;
+    core.lock().unwrap().set_scripts(vec![
+        flat_script("flat", "Flat", "https://example.com/flat"),
+        command_script(
+            "multi",
+            "Multi",
+            "https://example.com/multi",
+            &["Permanant", "Temporaire"],
+        ),
+        hidden,
+    ]);
+    let scripts = answer(&core, "GET", "/api/state", "")["scripts"].clone();
+    // Only the visible scripts are served.
+    assert_eq!(scripts.as_array().unwrap().len(), 2);
+    assert_eq!(scripts[0]["id"], "flat");
+    assert_eq!(scripts[0]["name"], "Flat");
+    assert_eq!(scripts[0]["url"], "https://example.com/flat");
+    assert_eq!(scripts[0]["confirmed"], false);
+    // A flat script's single implicit command: no name, the script's
+    // name alone as its label.
+    assert_eq!(
+        scripts[0]["commands"],
+        json!([{ "name": null, "label": "Flat" }])
+    );
+    // A `commands:` script: one entry per command, each with the
+    // composite label.
+    assert_eq!(
+        scripts[1]["commands"],
+        json!([
+            { "name": "Permanant", "label": "Multi - Permanant" },
+            { "name": "Temporaire", "label": "Multi - Temporaire" },
+        ])
+    );
+}
+
+#[test]
+fn a_command_script_runs_the_command_the_page_names() {
+    let core = Mutex::new(core("scripts-named"));
+    let fake = Arc::new(FakeRunner::default());
+    core.lock().unwrap().set_runner(fake.clone());
+    core.lock().unwrap().set_scripts(vec![command_script(
+        "multi",
+        "Multi",
+        "https://example.com/multi",
+        &["Permanant", "Temporaire"],
+    )]);
+    // Run, then Update and run: both carry the command's name.
+    assert_eq!(
+        answer(
+            &core,
+            "POST",
+            "/api/run_script?lang=en",
+            r#"{"id":"multi","ip":"192.168.1.60","command":"Temporaire","confirmed":true}"#,
+        ),
+        json!({"ok": true})
+    );
+    assert_eq!(
+        answer(
+            &core,
+            "POST",
+            "/api/run_script?lang=en",
+            r#"{"id":"multi","ip":"192.168.1.60","command":"Permanant","update":true,"confirmed":true}"#,
+        ),
+        json!({"ok": true})
+    );
+    let ip: Ipv4Addr = "192.168.1.60".parse().unwrap();
+    assert_eq!(
+        *fake.launches.lock().unwrap(),
+        vec![
+            Launch {
+                script: "multi".into(),
+                command: Some("Temporaire".into()),
+                ip,
+                update: false,
+            },
+            Launch {
+                script: "multi".into(),
+                command: Some("Permanant".into()),
+                ip,
+                update: true,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_flat_script_runs_its_implicit_command_without_a_name() {
+    let core = Mutex::new(core("scripts-flat"));
+    let fake = Arc::new(FakeRunner::default());
+    core.lock().unwrap().set_runner(fake.clone());
+    core.lock().unwrap().set_scripts(vec![flat_script(
+        "flat",
+        "Flat",
+        "https://example.com/flat",
+    )]);
+    // The menu sends the command it chose; for a flat script that is
+    // the implicit one, whose name is null.
+    assert_eq!(
+        answer(
+            &core,
+            "POST",
+            "/api/run_script?lang=en",
+            r#"{"id":"flat","ip":"192.168.1.60","command":null,"confirmed":true}"#,
+        ),
+        json!({"ok": true})
+    );
+    // A request that names no command at all runs the same implicit
+    // one, exactly as before commands were named.
+    assert_eq!(
+        answer(
+            &core,
+            "POST",
+            "/api/run_script?lang=en",
+            r#"{"id":"flat","ip":"192.168.1.60","confirmed":true}"#,
+        ),
+        json!({"ok": true})
+    );
+    let ip: Ipv4Addr = "192.168.1.60".parse().unwrap();
+    assert_eq!(
+        *fake.launches.lock().unwrap(),
+        vec![
+            Launch {
+                script: "flat".into(),
+                command: None,
+                ip,
+                update: false,
+            },
+            Launch {
+                script: "flat".into(),
+                command: None,
+                ip,
+                update: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_command_script_without_a_valid_command_is_refused() {
+    let core = Mutex::new(core("scripts-refused"));
+    let fake = Arc::new(FakeRunner::default());
+    core.lock().unwrap().set_runner(fake.clone());
+    core.lock().unwrap().set_scripts(vec![command_script(
+        "multi",
+        "Multi",
+        "https://example.com/multi",
+        &["Permanant", "Temporaire"],
+    )]);
+    // Refused before the source confirmation is even asked: a missing
+    // or unknown command never falls back to a default run.
+    assert_eq!(
+        answer(
+            &core,
+            "POST",
+            "/api/run_script?lang=en",
+            r#"{"id":"multi","ip":"192.168.1.60","confirmed":true}"#,
+        )["error"],
+        "Commande introuvable."
+    );
+    assert_eq!(
+        answer(
+            &core,
+            "POST",
+            "/api/run_script?lang=en",
+            r#"{"id":"multi","ip":"192.168.1.60","command":"Nope","confirmed":true}"#,
+        )["error"],
+        "Commande introuvable."
+    );
+    // Nothing was launched and the run slot is untouched.
+    assert!(fake.launches.lock().unwrap().is_empty());
+    assert_eq!(
+        answer(&core, "GET", "/api/state", "")["run"]["status"],
+        "idle"
+    );
+    // The refusals confirmed nothing: the source is still unconfirmed.
+    assert_eq!(
+        answer(
+            &core,
+            "POST",
+            "/api/run_script?lang=en",
+            r#"{"id":"multi","ip":"192.168.1.60","command":"Permanant"}"#,
+        )["error"],
+        "Source non confirmée."
+    );
+}
+
+#[test]
+fn the_running_status_shows_the_composite_label() {
+    let core = Mutex::new(core("scripts-running"));
+    let fake = Arc::new(FakeRunner::default());
+    // The runner already composes the label the payload serves; the
+    // page must show it as the run's line, not the plain script name.
+    *fake.status.lock().unwrap() = Status::Running {
+        script: "Multi - Temporaire".into(),
+        ip: "192.168.1.60".parse().unwrap(),
+    };
+    core.lock().unwrap().set_runner(fake);
+    let run = answer(&core, "GET", "/api/state", "")["run"].clone();
+    assert_eq!(run["status"], "running");
+    assert_eq!(run["detail"], "Multi - Temporaire (192.168.1.60)");
+    assert_eq!(run["active"], true);
 }

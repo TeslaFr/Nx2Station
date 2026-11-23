@@ -441,11 +441,11 @@ function renderDevices() {
             num(d.refused, t("Refused"), true), num(d.success, t("Success")), num(d.http, "HTTP"), num(d.other, t("Others")),
             h("div", { class: "actions" },
               h("button", { onclick: () => openTraffic(d) }, t("Traffic")),
-              d.ip && S.scripts.length ? menu("scripts-" + d.id, t("Scripts"), S.scripts.flatMap(s => [
-                h("div", { class: "title" }, s.name),
-                h("button", { role: "menuitem", disabled: S.run.active, onclick: () => { ui.menu = null; runScript(s, d.ip, false); } }, t("Run")),
-                h("button", { role: "menuitem", disabled: S.run.active, onclick: () => { ui.menu = null; runScript(s, d.ip, true); } }, t("Update and run")),
-              ])) : null,
+              d.ip && S.scripts.length ? menu("scripts-" + d.id, t("Scripts"), S.scripts.flatMap(s => s.commands.flatMap(c => [
+                h("div", { class: "title" }, c.label),
+                h("button", { role: "menuitem", disabled: S.run.active, onclick: () => { ui.menu = null; runScript(s, c, d.ip, false); } }, t("Run")),
+                h("button", { role: "menuitem", disabled: S.run.active, onclick: () => { ui.menu = null; runScript(s, c, d.ip, true); } }, t("Update and run")),
+              ]))) : null,
               d.ip ? menu("row-" + d.id, icon("dots"), [
                 item(t("Rename"), () => openDialog("rename", d)),
                 item(t("Copy IP"), () => copy(d.ip, t("IP address copied."))),
@@ -457,9 +457,10 @@ function renderDevices() {
     ],
   ]);
 }
-function runScript(script, ip, update) {
-  if (script.confirmed) { ui.consoleClosed = false; act("run_script", { id: script.id, ip, update }); rerender(); }
-  else openDialog("runConfirm", { script, ip, update });
+function runScript(script, command, ip, update) {
+  const body = { id: script.id, command: command.name, ip, update };
+  if (script.confirmed) { ui.consoleClosed = false; act("run_script", body); rerender(); }
+  else openDialog("runConfirm", { script, command, ip, update });
 }
 function renderConsole() {
   const el = document.getElementById("console");
@@ -509,9 +510,10 @@ const DIALOGS = {
     buttons(cancel(), h("button", { class: "danger", onclick: () => submit("reset_counters", {}, t("Counters reset.")) }, t("Reset")))),
   runConfirm: c => h("div", { class: "body" },
     h("h2", {}, t("Run third-party code?")),
+    h("div", { class: "strong" }, c.command.label),
     h("div", {}, t("This script will download and run third-party code on this computer, with your privileges. Source:")),
     h("div", { class: "mono", style: "overflow-wrap:anywhere" }, c.script.url),
-    failure(), buttons(cancel(), h("button", { class: "accent", onclick: () => { ui.consoleClosed = false; submit("run_script", { id: c.script.id, ip: c.ip, update: c.update, confirmed: true }); } }, t("Run")))),
+    failure(), buttons(cancel(), h("button", { class: "accent", onclick: () => { ui.consoleClosed = false; submit("run_script", { id: c.script.id, ip: c.ip, update: c.update, confirmed: true, command: c.command.name }); } }, t("Run")))),
   allow: domain => h("form", { onsubmit: e => { e.preventDefault(); submit("add_rule", { pattern: e.target.pattern.value, subdomains: e.target.subdomains.checked }, t("Rule added.")); } },
     h("h2", {}, t("Allow a domain")),
     h("input", { type: "text", name: "pattern", class: "mono", value: domain, autofocus: true, style: "width:100%", "aria-label": t("Allow a domain") }),
