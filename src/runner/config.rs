@@ -664,6 +664,39 @@ scripts:
         let scripts = load_scripts(yaml).unwrap();
         assert_eq!(scripts.len(), 2);
         assert_eq!(visible(&scripts).count(), 1);
+
+        let kaihen = &scripts[1];
+        assert_eq!(kaihen.name, "kaiHEN");
+        assert!(!kaihen.visible);
+        assert_eq!(kaihen.commands.len(), 3);
+        assert_eq!(
+            kaihen
+                .commands
+                .iter()
+                .map(|c| c.name.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["Persist chain", "Send payload", "Boot kaiHEN manually"]
+        );
+        for cmd in &kaihen.commands {
+            assert!(
+                matches!(&cmd.exec[0], CmdSpec::Line(line) if line.starts_with("npm ")),
+                "{cmd:?}"
+            );
+        }
+
+        let boot = &kaihen.commands[2];
+        assert_eq!(boot.exec.len(), 3);
+        assert_eq!(boot.exec[0], CmdSpec::Line("npm run send -- {IP}".into()));
+        let gate = match &boot.exec[1] {
+            CmdSpec::Gate(gate) => gate,
+            other => panic!("expected gate, got {other:?}"),
+        };
+        assert!(gate.confirm.as_deref().unwrap().starts_with("Wait for"));
+        assert_eq!(gate.expect.as_deref(), Some("You just Civ Sevened"));
+        assert_eq!(
+            boot.exec[2],
+            CmdSpec::Line("node tools/kaihen.mjs {IP} --dir ../kaiHEN-20261117.1".into())
+        );
     }
 
     #[test]

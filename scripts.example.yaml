@@ -36,17 +36,37 @@ scripts:
     pre-exec: npm install       # runs before exec; a list is allowed too
     exec: npm run send -- {IP}  # {IP} becomes the device's IPv4 address
 
-  # A hidden variant: parsed but kept out of the Scripts menu (visible: false).
-  # Shows post-exec and a multi-step chain.
+  # The kaiHEN fork as three named commands, straight from its README:
+  # persisting the whole chain (upstream's recommended path), sending
+  # the FS payload alone, and the manual boot. "Boot kaiHEN manually"
+  # carries a wait gate between the exploit and the launcher: with
+  # "expect", the chain continues on its own once the success line
+  # appears in the exploit's output, and "confirm" is the prompt shown
+  # when it does not (Continue runs the launcher anyway, Stop aborts).
+  # Hidden variant (visible: false): parsed but kept out of the Scripts
+  # menu - flip the flag to use it. kaihen.mjs looks for the unpacked
+  # kaiHEN release at ../kaiHEN-20261117.1 from the project root, its
+  # default; add --dir if yours lives elsewhere. The console and SD card
+  # prerequisites are the README's, not the script's.
   - name: kaiHEN
     repo: https://github.com/s8n/CivSwitchFS-kaiHEN
     ref: slop
     node: 20
-    pre-exec:
-      - npm install
-    exec: npm run send -- {IP}
-    post-exec: node tools/kaihen.mjs {IP}   # runs after exec
     visible: false
+    commands:
+      - name: Persist chain
+        pre-exec: npm install
+        exec: npm run persist:chain -- {IP}
+      - name: Send payload
+        pre-exec: npm install
+        exec: npm run send -- {IP}
+      - name: Boot kaiHEN manually
+        pre-exec: npm install
+        exec:
+          - npm run send -- {IP}
+          - confirm: 'Wait for "You just Civ Sevened"'
+            expect: "You just Civ Sevened"
+          - node tools/kaihen.mjs {IP} --dir ../kaiHEN-20261117.1
 
   # A source given as a direct .zip URL instead of a repo. Use repo OR zip.
   # - name: Example Zip
