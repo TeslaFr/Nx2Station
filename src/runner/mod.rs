@@ -10,7 +10,7 @@ pub mod venv;
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
@@ -31,6 +31,7 @@ pub enum Status {
     /// A gate is waiting for the user to confirm that the run may continue.
     Waiting {
         message: String,
+        token: u64,
     },
     Done {
         code: i32,
@@ -43,13 +44,20 @@ pub enum Status {
     },
 }
 
+#[derive(Default)]
+struct ConfirmState {
+    expected: Option<u64>,
+    confirmed: Option<u64>,
+}
+
 /// Drives one script run at a time on a background thread, exposing its live
 /// console and status. The background holds no state the UI cannot re-read.
 pub struct Runner {
     console: Console,
     stop: Arc<AtomicBool>,
     status: Arc<Mutex<Status>>,
-    confirm: Arc<(Mutex<bool>, Condvar)>,
+    confirm: Arc<(Mutex<ConfirmState>, Condvar)>,
+    next_gate_token: Arc<AtomicU64>,
     active: Arc<AtomicBool>,
 }
 
@@ -59,7 +67,8 @@ impl Default for Runner {
             console: Console::default(),
             stop: Arc::new(AtomicBool::new(false)),
             status: Arc::new(Mutex::new(Status::Idle)),
-            confirm: Arc::new((Mutex::new(false), Condvar::new())),
+            confirm: Arc::new((Mutex::new(ConfirmState::default()), Condvar::new())),
+            next_gate_token: Arc::new(AtomicU64::new(0)),
             active: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -93,11 +102,19 @@ impl Runner {
         self.confirm.1.notify_all();
     }
 
-    /// Confirm the gate currently waiting, if any. A gate clears this flag on
-    /// entry so an early confirm cannot release a later gate.
-    pub fn confirm(&self) {
-        *self.confirm.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
-        self.confirm.1.notify_all();
+    /// Confirm only the gate whose published token is waiting now. A stale or
+    /// unmatched token neither records a confirmation nor wakes the gate.
+    pub fn confirm(&self, token: u64) {
+        let (state, wake) = &*self.confirm;
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        let waiting = matches!(
+            &*self.status.lock().unwrap_or_else(|e| e.into_inner()),
+            Status::Waiting { token: current, .. } if *current == token
+        );
+        if waiting && state.expected == Some(token) {
+            state.confirmed = Some(token);
+            wake.notify_all();
+        }
     }
 
     /// True while a run is in progress; a fresh launch would be refused.
@@ -159,6 +176,7 @@ impl Runner {
         let stop = Arc::clone(&self.stop);
         let status = Arc::clone(&self.status);
         let confirm = Arc::clone(&self.confirm);
+        let next_gate_token = Arc::clone(&self.next_gate_token);
         let active = Arc::clone(&self.active);
         thread::spawn(move || {
             // The guard makes the lifecycle panic-safe: if `run_chain` (or
@@ -181,6 +199,7 @@ impl Runner {
                 &console,
                 &status,
                 &confirm,
+                &next_gate_token,
                 update,
                 force_standalone,
             );
@@ -650,7 +669,8 @@ fn run_chain(
     stop: &Arc<AtomicBool>,
     console: &Console,
     status: &Arc<Mutex<Status>>,
-    confirm: &Arc<(Mutex<bool>, Condvar)>,
+    confirm: &Arc<(Mutex<ConfirmState>, Condvar)>,
+    next_gate_token: &AtomicU64,
     update: bool,
     force_standalone: bool,
 ) -> Result<i32, String> {
@@ -666,6 +686,7 @@ fn run_chain(
             console,
             status,
             confirm,
+            next_gate_token,
             update,
             force_standalone,
             &HostPython,
@@ -683,6 +704,7 @@ fn run_chain(
             console,
             status,
             confirm,
+            next_gate_token,
             update,
             force_standalone,
         );
@@ -705,7 +727,8 @@ fn run_chain_supported(
     stop: &Arc<AtomicBool>,
     console: &Console,
     status: &Arc<Mutex<Status>>,
-    confirm: &Arc<(Mutex<bool>, Condvar)>,
+    confirm: &Arc<(Mutex<ConfirmState>, Condvar)>,
+    next_gate_token: &AtomicU64,
     update: bool,
     force_standalone: bool,
     system_python: &dyn SystemPython,
@@ -857,9 +880,11 @@ fn run_chain_supported(
                         continue;
                     }
                     if let Some(message) = confirm_text {
-                        let (flag, wake) = &**confirm;
-                        let mut flag = flag.lock().unwrap_or_else(|e| e.into_inner());
-                        *flag = false;
+                        let token = next_gate_token.fetch_add(1, Ordering::SeqCst) + 1;
+                        let (confirmation, wake) = &**confirm;
+                        let mut confirmation =
+                            confirmation.lock().unwrap_or_else(|e| e.into_inner());
+                        confirmation.expected = Some(token);
                         if expected.is_some() {
                             console.push(
                                 Stream::Status,
@@ -868,20 +893,24 @@ fn run_chain_supported(
                         }
                         console.push(Stream::Status, message.clone());
                         *status.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Status::Waiting { message };
+                            Status::Waiting { message, token };
                         loop {
                             if stopped(stop) {
+                                confirmation.expected = None;
+                                confirmation.confirmed = None;
                                 return Err("stopped".to_string());
                             }
-                            if std::mem::take(&mut *flag) {
+                            if confirmation.confirmed == Some(token) {
+                                confirmation.expected = None;
+                                confirmation.confirmed = None;
                                 break;
                             }
                             let (next, _) = wake
-                                .wait_timeout(flag, POLL)
+                                .wait_timeout(confirmation, POLL)
                                 .unwrap_or_else(|e| e.into_inner());
-                            flag = next;
+                            confirmation = next;
                         }
-                        drop(flag);
+                        drop(confirmation);
                         if stopped(stop) {
                             return Err("stopped".to_string());
                         }
@@ -1444,15 +1473,16 @@ mod tests {
             },
             Duration::from_secs(10),
         );
-        assert_eq!(
-            waiting,
-            Status::Waiting {
-                message: "Wait for it".to_string()
+        let token = match waiting {
+            Status::Waiting { message, token } => {
+                assert_eq!(message, "Wait for it");
+                token
             }
-        );
+            other => panic!("the gate must wait for confirmation: {other:?}"),
+        };
         assert!(runner.active(), "a waiting gate keeps the run active");
 
-        runner.confirm();
+        runner.confirm(token);
         let running = wait_until(
             &runner,
             |status| {
@@ -1519,11 +1549,9 @@ mod tests {
             |status| matches!(status, Status::Waiting { .. } | Status::Failed { .. }),
             Duration::from_secs(10),
         );
-        assert_eq!(
-            waiting,
-            Status::Waiting {
-                message: "Wait for it".to_string()
-            }
+        assert!(
+            matches!(&waiting, Status::Waiting { message, token: _ } if message == "Wait for it"),
+            "the gate must wait before Stop: {waiting:?}"
         );
 
         runner.stop();
@@ -1564,6 +1592,83 @@ mod tests {
     }
 
     #[test]
+    fn a_delayed_duplicate_confirm_cannot_release_the_next_gate() {
+        let data = scratch("gate-delayed-duplicate");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/echo before-gates".into()),
+                wait_gate(Some("Gate one"), None, None),
+                CmdSpec::Line("/bin/echo between-gates".into()),
+                wait_gate(Some("Gate two"), None, None),
+                CmdSpec::Line("/bin/echo final-command-output".into()),
+            ],
+        );
+
+        let first = wait_until(
+            &runner,
+            |status| matches!(status, Status::Waiting { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        let first_token = match first {
+            Status::Waiting { message, token } => {
+                assert_eq!(message, "Gate one");
+                token
+            }
+            other => panic!("the first gate must wait: {other:?}"),
+        };
+        runner.confirm(first_token);
+        let second = wait_until(
+            &runner,
+            |status| {
+                matches!(status, Status::Waiting { message, .. } if message == "Gate two")
+                    || matches!(status, Status::Failed { .. })
+            },
+            Duration::from_secs(10),
+        );
+        let second_token = match second {
+            Status::Waiting { message, token } => {
+                assert_eq!(message, "Gate two");
+                token
+            }
+            other => panic!("the second gate must wait: {other:?}"),
+        };
+        assert_ne!(second_token, first_token, "each gate needs a new token");
+
+        // A delayed duplicate of the first click arrives after gate two opened.
+        runner.confirm(first_token);
+        for _ in 0..20 {
+            let status = runner.status();
+            assert!(
+                matches!(&status, Status::Waiting { message, token } if message == "Gate two" && *token == second_token),
+                "the stale duplicate released gate two: {status:?}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        runner.confirm(second_token);
+        let status = wait_until(
+            &runner,
+            |status| {
+                matches!(status, Status::Done { .. } | Status::Failed { .. }) && !runner.active()
+            },
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        assert!(
+            runner
+                .console()
+                .snapshot()
+                .iter()
+                .any(|line| line.stream == Stream::Out && line.text == "final-command-output"),
+            "the real second confirmation must run the final command"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn a_stray_confirm_never_passes_a_later_gate() {
         let data = scratch("gate-stray-confirm");
         let runner = Runner::new();
@@ -1576,7 +1681,7 @@ mod tests {
                 CmdSpec::Line("/bin/echo done".into()),
             ],
         );
-        runner.confirm();
+        runner.confirm(1);
 
         let waiting = wait_until(
             &runner,
@@ -1588,15 +1693,15 @@ mod tests {
             },
             Duration::from_secs(10),
         );
-        assert_eq!(
-            waiting,
-            Status::Waiting {
-                message: "Wait for it".to_string()
-            },
-            "the gate must clear a confirm sent before it was reached"
-        );
+        let token = match waiting {
+            Status::Waiting { message, token } => {
+                assert_eq!(message, "Wait for it");
+                token
+            }
+            other => panic!("a pre-entry stray confirm must be a no-op: {other:?}"),
+        };
 
-        runner.confirm();
+        runner.confirm(token);
         let status = wait_until(
             &runner,
             |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
@@ -2649,7 +2754,8 @@ mod tests {
             &no_stop(),
             &console,
             &Arc::new(Mutex::new(Status::Idle)),
-            &Arc::new((Mutex::new(false), Condvar::new())),
+            &Arc::new((Mutex::new(ConfirmState::default()), Condvar::new())),
+            &AtomicU64::new(0),
             false,
             false,
             &system,
@@ -2706,7 +2812,8 @@ mod tests {
             &no_stop(),
             &console,
             &Arc::new(Mutex::new(Status::Idle)),
-            &Arc::new((Mutex::new(false), Condvar::new())),
+            &Arc::new((Mutex::new(ConfirmState::default()), Condvar::new())),
+            &AtomicU64::new(0),
             false,
             false,
             &system,
@@ -2763,7 +2870,8 @@ mod tests {
             &no_stop(),
             &console,
             &Arc::new(Mutex::new(Status::Idle)),
-            &Arc::new((Mutex::new(false), Condvar::new())),
+            &Arc::new((Mutex::new(ConfirmState::default()), Condvar::new())),
+            &AtomicU64::new(0),
             false,
             false,
             &system,
@@ -2809,7 +2917,8 @@ mod tests {
             &no_stop(),
             &console,
             &Arc::new(Mutex::new(Status::Idle)),
-            &Arc::new((Mutex::new(false), Condvar::new())),
+            &Arc::new((Mutex::new(ConfirmState::default()), Condvar::new())),
+            &AtomicU64::new(0),
             false,
             true,
             &system,

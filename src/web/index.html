@@ -260,7 +260,7 @@ let S = null;                 // the state the server last sent
 let dict = {}, english = {};  // the page's language, and the fallback
 let code = "en";              // the language in use
 let offline = false;
-const ui = { advanced: false, otherIp: false, menu: null, dialog: null, traffic: null, consoleClosed: false, errors: {} };
+const ui = { advanced: false, otherIp: false, menu: null, dialog: null, traffic: null, consoleClosed: false, gateConfirmed: null, errors: {} };
 
 const t = key => dict[key] || english[key] || key.split("|").pop();
 const browserLanguage = () => {
@@ -476,7 +476,12 @@ function renderConsole() {
       h("button", { disabled: !S.run.active, onclick: () => act("stop_script") }, t("Stop"))),
     S.run.status === "waiting" ? h("div", { class: "row" },
       h("span", { class: "grow" }, S.run.detail),
-      h("button", { onclick: () => act("confirm_script") }, t("Continue"))) : null,
+      h("button", { disabled: ui.gateConfirmed === S.run.waiting_token, onclick: () => {
+        const token = S.run.waiting_token;
+        ui.gateConfirmed = token;
+        act("confirm_script", { token });
+        rerender();
+      } }, t("Continue"))) : null,
     h("pre", { class: "mono" }, S.console.map(line => h("div", { class: line.stream === "err" ? "err" : line.stream === "status" ? "muted" : "" }, line.text)))));
   const after = el.querySelector("pre");
   if (after && pinned) after.scrollTop = after.scrollHeight;

@@ -86,7 +86,7 @@ pub trait ScriptRunner: Send + Sync {
         force_standalone: bool,
     ) -> Result<(), String>;
     fn stop(&self);
-    fn confirm(&self);
+    fn confirm(&self, token: u64);
     fn active(&self) -> bool;
     fn status(&self) -> Status;
     fn console(&self) -> Console;
@@ -116,8 +116,8 @@ impl ScriptRunner for Runner {
     fn stop(&self) {
         Runner::stop(self)
     }
-    fn confirm(&self) {
-        Runner::confirm(self)
+    fn confirm(&self, token: u64) {
+        Runner::confirm(self, token)
     }
     fn active(&self) -> bool {
         Runner::active(self)
@@ -592,7 +592,9 @@ impl Core {
                     .map_err(|_| "Un script est déjà en cours.".to_owned())
             }
             "confirm_script" => {
-                self.runner.confirm();
+                if let Some(token) = body.get("token").and_then(Value::as_u64) {
+                    self.runner.confirm(token);
+                }
                 Ok(())
             }
             "stop_script" => {
@@ -649,13 +651,13 @@ impl Core {
             .collect();
         let rule_json =
             |rule: &DnsRule| json!({"pattern": rule.pattern, "subdomains": rule.subdomains});
-        let (run, run_detail) = match self.runner.status() {
-            Status::Idle => ("idle", String::new()),
-            Status::Running { script, ip } => ("running", format!("{script} ({ip})")),
-            Status::Waiting { message } => ("waiting", message.clone()),
-            Status::Done { code } => ("done", code.to_string()),
-            Status::Stopped => ("stopped", String::new()),
-            Status::Failed { message } => ("failed", language.message(&message)),
+        let (run, run_detail, waiting_token) = match self.runner.status() {
+            Status::Idle => ("idle", String::new(), None),
+            Status::Running { script, ip } => ("running", format!("{script} ({ip})"), None),
+            Status::Waiting { message, token } => ("waiting", message.clone(), Some(token)),
+            Status::Done { code } => ("done", code.to_string(), None),
+            Status::Stopped => ("stopped", String::new(), None),
+            Status::Failed { message } => ("failed", language.message(&message), None),
         };
         let console: Vec<Value> = self
             .runner
@@ -726,7 +728,7 @@ impl Core {
                         .collect::<Vec<_>>(),
                 }))
                 .collect::<Vec<_>>(),
-            "run": {"status": run, "detail": run_detail, "active": self.runner.active()},
+            "run": {"status": run, "detail": run_detail, "active": self.runner.active(), "waiting_token": waiting_token},
             "console": console,
             "language": self.saved.language.map(Language::code),
             "theme": self.saved.theme,

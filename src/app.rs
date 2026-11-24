@@ -271,7 +271,7 @@ trait ScriptRunner {
         force_standalone: bool,
     ) -> Result<(), String>;
     fn stop(&self);
-    fn confirm(&self);
+    fn confirm(&self, token: u64);
     fn status(&self) -> Status;
     fn console_lines(&self) -> Vec<Line>;
     fn clear_console(&self);
@@ -301,8 +301,8 @@ impl ScriptRunner for Runner {
     fn stop(&self) {
         Runner::stop(self);
     }
-    fn confirm(&self) {
-        Runner::confirm(self);
+    fn confirm(&self, token: u64) {
+        Runner::confirm(self, token);
     }
     fn status(&self) -> Status {
         Runner::status(self)
@@ -1267,7 +1267,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
     /// from the script and is shown verbatim; only the actions are translated.
     fn gate_dialog(&mut self, ctx: &egui::Context) {
         let language = self.language;
-        let Status::Waiting { message } = self.runner.status() else {
+        let Status::Waiting { message, token } = self.runner.status() else {
             return;
         };
         let (mut confirm, mut stop) = (false, false);
@@ -1286,7 +1286,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
             });
         });
         if confirm {
-            self.runner.confirm();
+            self.runner.confirm(token);
         } else if stop {
             self.runner.stop();
         }
@@ -1302,7 +1302,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
             ui.heading(RichText::new(language.text("Console")).strong());
             let detail = match &status {
                 Status::Running { script, ip } => format!("{script} ({ip})"),
-                Status::Waiting { message } => message.clone(),
+                Status::Waiting { message, .. } => message.clone(),
                 Status::Done { code } => {
                     format!("{} {code}", language.text("Finished, exit"))
                 }
@@ -4187,7 +4187,7 @@ mod tests {
         // One `Launch` per launch.
         launches: std::sync::Mutex<Vec<Launch>>,
         stops: std::sync::Mutex<usize>,
-        confirms: std::sync::Mutex<usize>,
+        confirms: std::sync::Mutex<Vec<u64>>,
         status: std::sync::Mutex<Option<Status>>,
         console: std::sync::Mutex<Vec<Line>>,
         refuse: std::sync::Mutex<bool>,
@@ -4206,7 +4206,10 @@ mod tests {
             *self.stops.lock().unwrap()
         }
         fn confirm_count(&self) -> usize {
-            *self.confirms.lock().unwrap()
+            self.confirms.lock().unwrap().len()
+        }
+        fn confirm_tokens(&self) -> Vec<u64> {
+            self.confirms.lock().unwrap().clone()
         }
         fn current(&self) -> Status {
             self.status.lock().unwrap().clone().unwrap_or(Status::Idle)
@@ -4238,8 +4241,8 @@ mod tests {
             // false and the bounded wait in `quit()` returns at once.
             *self.status.lock().unwrap() = Some(Status::Stopped);
         }
-        fn confirm(&self) {
-            *self.confirms.lock().unwrap() += 1;
+        fn confirm(&self, token: u64) {
+            self.confirms.lock().unwrap().push(token);
         }
         fn status(&self) -> Status {
             self.current()
@@ -7359,6 +7362,7 @@ mod tests {
         let (mut app, _) = fake_app(fake.clone());
         fake.set_status(Status::Waiting {
             message: "Wait for \"You just Civ Sevened\"".into(),
+            token: 41,
         });
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
@@ -7368,6 +7372,7 @@ mod tests {
         assert!(app.runner.active());
         click(&mut app, &ctx, find(&out, "Continuer").unwrap().center());
         assert_eq!(fake.confirm_count(), 1);
+        assert_eq!(fake.confirm_tokens(), vec![41]);
     }
     #[test]
     fn stopping_from_the_waiting_modal_stops_the_run() {
@@ -7375,6 +7380,7 @@ mod tests {
         let (mut app, _) = fake_app(fake.clone());
         fake.set_status(Status::Waiting {
             message: "Wait for \"You just Civ Sevened\"".into(),
+            token: 41,
         });
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);

@@ -404,7 +404,7 @@ struct Launch {
 /// run would do.
 struct FakeRunner {
     launches: Mutex<Vec<Launch>>,
-    confirms: Mutex<usize>,
+    confirms: Mutex<Vec<u64>>,
     status: Mutex<Status>,
     console: Console,
 }
@@ -412,7 +412,7 @@ impl Default for FakeRunner {
     fn default() -> Self {
         FakeRunner {
             launches: Mutex::new(Vec::new()),
-            confirms: Mutex::new(0),
+            confirms: Mutex::new(Vec::new()),
             status: Mutex::new(Status::Idle),
             console: Console::default(),
         }
@@ -437,8 +437,8 @@ impl ScriptRunner for FakeRunner {
         Ok(())
     }
     fn stop(&self) {}
-    fn confirm(&self) {
-        *self.confirms.lock().unwrap() += 1;
+    fn confirm(&self, token: u64) {
+        self.confirms.lock().unwrap().push(token);
     }
     fn active(&self) -> bool {
         matches!(
@@ -667,12 +667,14 @@ fn the_waiting_status_carries_the_prompt() {
     let fake = Arc::new(FakeRunner::default());
     *fake.status.lock().unwrap() = Status::Waiting {
         message: "Wait for it".into(),
+        token: 41,
     };
     core.lock().unwrap().set_runner(fake);
     let run = answer(&core, "GET", "/api/state", "")["run"].clone();
     assert_eq!(run["status"], "waiting");
     assert_eq!(run["detail"], "Wait for it");
     assert_eq!(run["active"], true);
+    assert_eq!(run["waiting_token"], 41);
 }
 
 #[test]
@@ -681,11 +683,12 @@ fn confirm_script_reaches_the_runner() {
     let fake = Arc::new(FakeRunner::default());
     *fake.status.lock().unwrap() = Status::Waiting {
         message: "Wait for it".into(),
+        token: 41,
     };
     core.lock().unwrap().set_runner(fake.clone());
     assert_eq!(
-        answer(&core, "POST", "/api/confirm_script", "{}"),
+        answer(&core, "POST", "/api/confirm_script", r#"{"token":41}"#),
         json!({"ok": true})
     );
-    assert_eq!(*fake.confirms.lock().unwrap(), 1);
+    assert_eq!(*fake.confirms.lock().unwrap(), vec![41]);
 }
