@@ -841,8 +841,11 @@ fn run_chain_supported(
                         .as_ref()
                         .map(|text| text.replace("{IP}", &ip_text));
                     let lines = console.snapshot();
+                    // A mid-run console clear invalidates the span; its output
+                    // is now absent, so the gate takes its normal miss path.
+                    let previous_lines = lines.get(previous_command.clone()).unwrap_or(&[]);
                     let expected_seen = expected.as_ref().is_some_and(|expected| {
-                        lines[previous_command.clone()].iter().any(|line| {
+                        previous_lines.iter().any(|line| {
                             matches!(line.stream, Stream::Out | Stream::Err)
                                 && line.text.contains(expected)
                         })
@@ -1359,6 +1362,53 @@ mod tests {
             Status::Failed {
                 message: "boom".to_string()
             }
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn clearing_the_console_mid_command_makes_a_gate_miss() {
+        let data = scratch("gate-console-clear");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/sh -c 'echo MARK; sleep 0.5'".into()),
+                wait_gate(None, Some("MARK"), Some("boom")),
+                CmdSpec::Line("/bin/echo never".into()),
+            ],
+        );
+        wait_until(
+            &runner,
+            |_| {
+                runner
+                    .console()
+                    .snapshot()
+                    .iter()
+                    .any(|line| line.stream == Stream::Out && line.text == "MARK")
+            },
+            Duration::from_secs(10),
+        );
+
+        // The shell is still sleeping, so this clear shrinks the console before
+        // the command's ending span index is captured.
+        runner.console().clear();
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            status,
+            Status::Failed {
+                message: "boom".to_string()
+            }
+        );
+        let lines = runner.console().snapshot();
+        assert!(
+            !lines.iter().any(|line| line.text.contains("never")),
+            "a cleared console must take the normal gate miss path: {lines:?}"
         );
         let _ = std::fs::remove_dir_all(&data);
     }
