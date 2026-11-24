@@ -120,7 +120,7 @@ Settings are stored in `settings.json` under the user directory supplied by `dir
 
 Optional per-device scripts let you run a small third-party tool against a device straight from its row. They are declared in a `scripts.yaml` file, looked up in two places: first next to the executable (`<dir of the binary>/scripts.yaml`, which lets a portable install ship its own), then in the configuration directory next to `settings.json` (for example `~/.config/nx2station/scripts.yaml` on Linux). A file next to the executable takes precedence. The file is read at startup; if it is missing in both places, no scripts are offered, and a parse error in the chosen file is shown in the application rather than stopping it.
 
-Each device row gains a **Scripts** button, before the **...** menu, listing the visible scripts, one entry per command (see [`scripts.yaml` format](#scriptsyaml-format)): a script with several commands shows each as `Script name - Command name`, a flat script shows its name alone. Each entry offers **Run** and **Update and run** (the latter refreshes the downloaded project via its stored ETag before running). The chosen command runs against that row's IPv4 address. The first time you run a script from a given **source**, a confirmation names the source and warns that it will **download and run third-party code on this computer with your privileges**; choose **Run** to proceed or **Cancel** to abort. A source you confirm is remembered in `settings.json` (`confirmed_sources`) and is not asked again. A resizable **Console** panel appears under the device table while a script runs: it shows the run's label, its live output, and a **Stop** button that terminates the whole process tree (a stopped run ends in a neutral **Stopped** state, not a failure). Quitting the application also stops an active run. Only one script runs at a time; the **Scripts** buttons are disabled while a run is active. Scripts run on **Linux, macOS and Windows**; on other platforms a run is refused. On **Windows the application runs elevated (Administrator)**, so a script's third-party code runs with Administrator privileges.
+Each device row gains a **Scripts** button, before the **...** menu, listing the visible scripts, one entry per command (see [`scripts.yaml` format](#scriptsyaml-format)): a script with several commands shows each as `Script name - Command name`, a flat script shows its name alone. Each entry offers **Run** and **Update and run** (the latter refreshes the downloaded project via its stored ETag before running). The chosen command runs against that row's IPv4 address. The first time you run a script from a given **source**, a confirmation names the source and warns that it will **download and run third-party code on this computer with your privileges**; choose **Run** to proceed or **Cancel** to abort. A source you confirm is remembered in `settings.json` (`confirmed_sources`) and is not asked again. A resizable **Console** panel appears under the device table while a script runs: it shows the run's label, its live output, and a **Stop** button that terminates the whole process tree (a stopped run ends in a neutral **Stopped** state, not a failure). Quitting the application also stops an active run. Only one script runs at a time; the **Scripts** buttons are disabled while a run is active. A chain may pause on a wait gate: the console keeps streaming and a prompt offers **Continue** or **Stop**, and when the gate names an `expect`, the chain continues on its own as soon as the expected text appears in the previous command's output. Scripts run on **Linux, macOS and Windows**; on other platforms a run is refused. On **Windows the application runs elevated (Administrator)**, so a script's third-party code runs with Administrator privileges.
 
 Runtimes (Node.js and Python) can be **reused from the system** or kept **private to the application**. By default, when a script declares a minimum Node version, a **compatible system Node is reused** if one is present (its major version is high enough and `npm` is available), and when it declares a minimum Python version, a **compatible system Python is reused** if one is present (its version is high enough and `pip` works), so nothing is downloaded. Otherwise a **private** runtime is downloaded on first use into the application's private data directory and never installed system-wide. The private Python is currently CPython 3.12.16 from Astral's `python-build-standalone` builds, pinned at build time with a SHA-256 checksum that CI verifies against the upstream release. The **Settings** window has a **Always download dedicated runtimes (ignore installed Node.js / Python)** checkbox that forces the private runtimes even when compatible system ones exist; it is persisted in `settings.json` (`force_standalone`) and takes effect at the next script launch. The Console logs which runtime was chosen. Runtime provisioning runs on **Linux, macOS and Windows**.
 
@@ -139,6 +139,7 @@ A script needs a `name`, exactly one source (`repo` with an optional `ref`, or `
 - `python` - minimum Python version the script needs, as a quoted `"major.minor"` string (e.g. `"3.11"`); the bundled runtime must satisfy it. An unquoted `3.10` is rejected: YAML would read it as the number 3.1.
 - `pre-exec`, `exec`, `post-exec` - one command, or a list of commands run in order. A non-zero exit stops the chain. Written directly on the entry (the flat form), they make one implicit command the menu shows under the script's name alone.
 - `commands` - alternative to the flat phases: a list of named commands, so one repository can offer several actions. Each command has a `name` (unique in the script, not blank), an optional `dir` working directory, and its own `pre-exec`, `exec` (required) and `post-exec`. The Scripts menu of the desktop window and of the web page lists one entry per visible command, labelled `Script name - Command name`, and a repository's commands share one project tree, one ETag update and one confirmation. An entry defining both `commands` and the flat phases is rejected, and so is an empty `commands`.
+- `confirm`, `expect`, `error` - a wait gate written as a mapping `{ confirm: <text>, expect: <text>, error: <text> }` instead of a command line. At least one of `confirm` or `expect` is required; `expect` without `confirm` requires `error`. A gate must directly follow a command line (the first step of a chain or another gate is a load error; phase boundaries do not reset this). `{IP}` is substituted into all three texts. `expect` is searched as a plain case-sensitive substring in the previous command's stdout and stderr; when it is found the chain continues automatically, otherwise the run fails with `error` when there is no `confirm`, or prompts with `confirm` offering **Continue** (run the next command anyway) and **Stop**.
 - `visible` - set to `false` to keep a script out of the menu (default `true`); it covers all the script's commands.
 
 Inside `commands`, a phase is one line, a list of lines, or a list of mappings that each name a line's working directory: `{ cmd: npm run build, dir: sub }`. A `dir` is relative to the project root and must stay inside it: `..` components, absolute paths, Windows drive prefixes and empty components are rejected at load, with an error naming the script and the command. The command's `dir` applies to all its lines, and a line's own `dir` overrides it. The flat form takes plain lines only: the `dir` fields belong to `commands`.
@@ -155,15 +156,37 @@ scripts:
     pre-exec: npm install       # runs before exec; a list is allowed too
     exec: npm run send -- {IP}  # {IP} becomes the device's IPv4 address
 
-  # A hidden variant: kept out of the Scripts menu (visible: false).
+  # The kaiHEN fork as three named commands, straight from its README:
+  # persisting the whole chain (upstream's recommended path), sending
+  # the FS payload alone, and the manual boot. "Boot kaiHEN manually"
+  # carries a wait gate between the exploit and the launcher: with
+  # "expect", the chain continues on its own once the success line
+  # appears in the exploit's output, and "confirm" is the prompt shown
+  # when it does not (Continue runs the launcher anyway, Stop aborts).
+  # Hidden variant (visible: false): parsed but kept out of the Scripts
+  # menu - flip the flag to use it. kaihen.mjs looks for the unpacked
+  # kaiHEN release at ../kaiHEN-20261117.1 from the project root, its
+  # default; add --dir if yours lives elsewhere. The console and SD card
+  # prerequisites are the README's, not the script's.
   - name: kaiHEN
     repo: https://github.com/s8n/CivSwitchFS-kaiHEN
     ref: slop
     node: 20
-    pre-exec: npm install
-    exec: npm run send -- {IP}
-    post-exec: node tools/kaihen.mjs {IP}   # runs after exec
     visible: false
+    commands:
+      - name: Persist chain
+        pre-exec: npm install
+        exec: npm run persist:chain -- {IP}
+      - name: Send payload
+        pre-exec: npm install
+        exec: npm run send -- {IP}
+      - name: Boot kaiHEN manually
+        pre-exec: npm install
+        exec:
+          - npm run send -- {IP}
+          - confirm: 'Wait for "You just Civ Sevened"'
+            expect: "You just Civ Sevened"
+          - node tools/kaihen.mjs {IP} --dir ../kaiHEN-20261117.1
 ```
 
 ## Protocol behavior

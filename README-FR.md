@@ -120,7 +120,7 @@ Les paramètres sont enregistrés dans `settings.json`, sous le répertoire util
 
 Des scripts facultatifs, propres à chaque équipement, permettent de lancer un petit outil tiers contre un équipement directement depuis sa ligne. Ils sont déclarés dans un fichier `scripts.yaml` placé à côté de `settings.json`, dans le répertoire de configuration (par exemple `~/.config/nx2station/scripts.yaml` sous Linux). Le fichier est lu au démarrage ; s'il est absent, aucun script n'est proposé, et une erreur d'analyse est affichée dans l'application au lieu de l'interrompre.
 
-Chaque ligne d'équipement reçoit un bouton **Scripts**, avant le menu **...**, qui liste les scripts visibles, une entrée par commande (voir [Format de `scripts.yaml`](#format-de-scriptsyaml)) : un script à plusieurs commandes affiche chacune en `Nom du script - Nom de la commande`, un script écrit à plat affiche son nom seul. En sélectionner une lance la commande correspondante contre l'adresse IPv4 de cette ligne. Au premier lancement d'un script issu d'une **source** donnée, une confirmation nomme la source et avertit qu'il va **télécharger et exécuter du code tiers sur cet ordinateur, avec vos droits** ; choisissez **Lancer** pour continuer ou **Annuler** pour abandonner. Une source confirmée est mémorisée dans `settings.json` (`confirmed_sources`) et n'est plus redemandée. Un panneau **Console** apparaît sous le tableau des équipements pendant l'exécution : il affiche le libellé de l'exécution, sa sortie en direct et un bouton **Arrêter** qui termine tout l'arbre de processus. Un seul script s'exécute à la fois ; les boutons **Scripts** sont désactivés tant qu'une exécution est en cours. Les scripts fonctionnent sous **Linux, macOS et Windows** ; sur les autres plateformes une exécution est refusée. Sous **Windows, l'application s'exécute avec les droits administrateur**, donc le code tiers d'un script s'exécute avec ces privilèges.
+Chaque ligne d'équipement reçoit un bouton **Scripts**, avant le menu **...**, qui liste les scripts visibles, une entrée par commande (voir [Format de `scripts.yaml`](#format-de-scriptsyaml)) : un script à plusieurs commandes affiche chacune en `Nom du script - Nom de la commande`, un script écrit à plat affiche son nom seul. En sélectionner une lance la commande correspondante contre l'adresse IPv4 de cette ligne. Au premier lancement d'un script issu d'une **source** donnée, une confirmation nomme la source et avertit qu'il va **télécharger et exécuter du code tiers sur cet ordinateur, avec vos droits** ; choisissez **Lancer** pour continuer ou **Annuler** pour abandonner. Une source confirmée est mémorisée dans `settings.json` (`confirmed_sources`) et n'est plus redemandée. Un panneau **Console** apparaît sous le tableau des équipements pendant l'exécution : il affiche le libellé de l'exécution, sa sortie en direct et un bouton **Arrêter** qui termine tout l'arbre de processus. Un seul script s'exécute à la fois ; les boutons **Scripts** sont désactivés tant qu'une exécution est en cours. Une chaîne peut s'interrompre sur une étape d'attente : la console continue de défiler et une boîte de dialogue propose **Continuer** ou **Arrêter**, et quand l'étape nomme un `expect`, la chaîne continue d'elle-même dès que le texte attendu apparaît dans la sortie de la commande précédente. Les scripts fonctionnent sous **Linux, macOS et Windows** ; sur les autres plateformes une exécution est refusée. Sous **Windows, l'application s'exécute avec les droits administrateur**, donc le code tiers d'un script s'exécute avec ces privilèges.
 
 Les environnements d'exécution (Node.js et Python) peuvent être **réutilisés depuis le système** ou rester **privés à l'application**. Par défaut, lorsqu'un script déclare une version minimale de Node, un **Node système compatible est réutilisé** s'il est présent (sa version majeure est suffisante et `npm` est disponible), et lorsqu'il déclare une version minimale de Python, un **Python système compatible est réutilisé** s'il est présent (sa version est suffisante et `pip` fonctionne), sans rien télécharger. Sinon, un environnement **privé** est téléchargé à la première utilisation dans le répertoire de données privé de l'application et n'est jamais installé au niveau du système. Le Python privé est actuellement CPython 3.12.16, issu des builds `python-build-standalone` d'Astral, figé à la compilation avec une empreinte SHA-256 que la CI vérifie auprès de la release amont. La fenêtre **Paramètres** propose une case **Toujours télécharger des runtimes dédiés (ignorer Node.js / Python installés)** qui force les environnements privés même lorsque des environnements système compatibles existent ; elle est enregistrée dans `settings.json` (`force_standalone`) et prend effet au prochain lancement de script. La console indique l'environnement choisi. Le provisionnement des environnements fonctionne sous **Linux, macOS et Windows**.
 
@@ -139,6 +139,7 @@ Un script nécessite un `name`, exactement une source (`repo` avec un `ref` facu
 - `python` - version minimale de Python requise, sous forme de chaîne entre guillemets `"majeur.mineur"` (par ex. `"3.11"`) ; l'environnement embarqué doit la satisfaire. Un `3.10` sans guillemets est refusé : YAML le lirait comme le nombre 3.1.
 - `pre-exec`, `exec`, `post-exec` - une commande, ou une liste de commandes exécutées dans l'ordre. Un code de sortie non nul interrompt la chaîne. Écrites directement dans l'entrée (la forme à plat), elles forment une commande implicite que le menu affiche sous le seul nom du script.
 - `commands` - alternative aux phases à plat : une liste de commandes nommées, pour qu'un même dépôt propose plusieurs actions. Chaque commande a un `name` (unique dans le script, non vide), un `dir` facultatif de répertoire de travail, et ses propres `pre-exec`, `exec` (obligatoire) et `post-exec`. Le menu Scripts de la fenêtre comme celui de la page web liste une entrée par commande visible, libellée `Nom du script - Nom de la commande`, et les commandes d'un dépôt partagent une seule arborescence de projet, une seule mise à jour ETag et une seule confirmation. Définir `commands` et les phases à plat sur une même entrée est refusé, tout comme un `commands` vide.
+- `confirm`, `expect`, `error` - une étape d'attente écrite sous forme de mapping `{ confirm: <texte>, expect: <texte>, error: <texte> }` à la place d'une ligne de commande. Au moins l'un de `confirm` ou `expect` est requis ; `expect` sans `confirm` exige `error`. Une étape d'attente doit suivre directement une ligne de commande (la première étape d'une chaîne ou une autre étape d'attente provoquent une erreur de chargement ; les limites de phase ne réinitialisent pas cette règle). `{IP}` est substitué dans les trois textes. `expect` est recherché comme sous-chaîne sensible à la casse dans la sortie standard et l'erreur standard de la commande précédente ; s'il est trouvé, la chaîne continue automatiquement, sinon l'exécution échoue avec `error` en l'absence de `confirm`, ou affiche la confirmation `confirm` avec les boutons **Continuer** (poursuivre quand même la commande suivante) et **Arrêter**.
 - `visible` - mettre `false` pour garder un script hors du menu (par défaut `true`) ; cela couvre toutes les commandes du script.
 
 Dans `commands`, une phase est une ligne, une liste de lignes, ou une liste de mappings qui nomment chacun le répertoire de travail d'une ligne : `{ cmd: npm run build, dir: sub }`. Un `dir` est relatif à la racine du projet et doit y rester : composants `..`, chemins absolus, préfixes de lecteur Windows et composants vides sont refusés au chargement, par une erreur qui nomme le script et la commande. Le `dir` de la commande s'applique à toutes ses lignes, et le `dir` propre d'une ligne le remplace. La forme à plat n'accepte que des lignes simples : les `dir` appartiennent à `commands`.
@@ -155,15 +156,39 @@ scripts:
     pre-exec: npm install       # avant exec ; une liste est aussi acceptee
     exec: npm run send -- {IP}  # {IP} devient l'adresse IPv4 de l'equipement
 
-  # Variante masquee : gardee hors du menu Scripts (visible: false).
+  # Le fork kaiHEN en trois commandes nommees, tel que son README :
+  # persister toute la chaine (chemin recommande par l'amont), envoyer
+  # seul le payload FS, et le demarrage manuel. "Boot kaiHEN manually"
+  # porte une etape d'attente entre l'exploit et le lanceur : avec
+  # "expect", la chaine continue d'elle-meme des que la ligne de
+  # succes apparait dans la sortie de l'exploit, et "confirm" est la
+  # confirmation affichee quand ce n'est pas le cas (Continuer lance
+  # quand meme le lanceur, Arreter abandonne).
+  # Variante masquee (visible: false) : analysee mais gardee hors du
+  # menu Scripts - basculez le drapeau pour l'utiliser. kaihen.mjs
+  # cherche la release kaiHEN decompressee a ../kaiHEN-20261117.1 depuis
+  # la racine du projet, sa valeur par defaut ; ajoutez --dir si la
+  # votre est ailleurs. Les prerequis console et carte SD sont ceux du
+  # README, pas du script.
   - name: kaiHEN
     repo: https://github.com/s8n/CivSwitchFS-kaiHEN
     ref: slop
     node: 20
-    pre-exec: npm install
-    exec: npm run send -- {IP}
-    post-exec: node tools/kaihen.mjs {IP}   # apres exec
     visible: false
+    commands:
+      - name: Persist chain
+        pre-exec: npm install
+        exec: npm run persist:chain -- {IP}
+      - name: Send payload
+        pre-exec: npm install
+        exec: npm run send -- {IP}
+      - name: Boot kaiHEN manually
+        pre-exec: npm install
+        exec:
+          - npm run send -- {IP}
+          - confirm: 'Wait for "You just Civ Sevened"'
+            expect: "You just Civ Sevened"
+          - node tools/kaihen.mjs {IP} --dir ../kaiHEN-20261117.1
 ```
 
 ## Comportement des protocoles
