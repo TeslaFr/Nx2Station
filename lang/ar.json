@@ -28,6 +28,7 @@
  "Run third-party code?": "تشغيل كود من طرف خارجي؟",
  "This script will download and run third-party code on this computer, with your privileges. Source:": "سينزل هذا السكربت كودا من طرف خارجي ويشغله على هذا الحاسوب بصلاحياتك. المصدر:",
  "Run": "تشغيل",
+ "Continue": "متابعة",
  "Console": "الطرفية",
  "Finished, exit": "انتهى، رمز الخروج:",
  "Stopped": "متوقف",

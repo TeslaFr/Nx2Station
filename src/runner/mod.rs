@@ -95,7 +95,6 @@ impl Runner {
 
     /// Confirm the gate currently waiting, if any. A gate clears this flag on
     /// entry so an early confirm cannot release a later gate.
-    #[allow(dead_code)] // The interactive confirm controls are later tasks.
     pub fn confirm(&self) {
         *self.confirm.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
         self.confirm.1.notify_all();

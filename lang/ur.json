@@ -28,6 +28,7 @@
  "Run third-party code?": "فریق ثالث کا کوڈ چلائیں؟",
  "This script will download and run third-party code on this computer, with your privileges. Source:": "یہ اسکرپٹ فریق ثالث کا کوڈ ڈاؤن لوڈ کر کے اس کمپیوٹر پر آپ کے اختیارات کے ساتھ چلائے گا۔ ماخذ:",
  "Run": "چلائیں",
+ "Continue": "جاری رکھیں",
  "Console": "کنسول",
  "Finished, exit": "مکمل، ایگزٹ کوڈ:",
  "Stopped": "بند",

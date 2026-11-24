@@ -28,6 +28,7 @@
  "Run third-party code?": "Exécuter du code tiers ?",
  "This script will download and run third-party code on this computer, with your privileges. Source:": "Ce script va télécharger et exécuter du code tiers sur cet ordinateur, avec vos droits. Source :",
  "Run": "Lancer",
+ "Continue": "Continuer",
  "Console": "Console",
  "Finished, exit": "Terminé, code",
  "Stopped": "Arrêtés",

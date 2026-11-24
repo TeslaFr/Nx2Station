@@ -28,6 +28,7 @@
  "Run third-party code?": "Run third-party code?",
  "This script will download and run third-party code on this computer, with your privileges. Source:": "This script will download and run third-party code on this computer, with your privileges. Source:",
  "Run": "Run",
+ "Continue": "Continue",
  "Console": "Console",
  "Finished, exit": "Finished, exit",
  "Stopped": "Stopped",

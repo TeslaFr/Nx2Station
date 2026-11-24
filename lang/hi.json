@@ -28,6 +28,7 @@
  "Run third-party code?": "तृतीय-पक्ष कोड चलाएँ?",
  "This script will download and run third-party code on this computer, with your privileges. Source:": "यह स्क्रिप्ट इस कंप्यूटर पर आपके अधिकारों के साथ तृतीय-पक्ष कोड डाउनलोड करके चलाएगी। स्रोत:",
  "Run": "चलाएँ",
+ "Continue": "जारी रखें",
  "Console": "कंसोल",
  "Finished, exit": "समाप्त, एग्ज़िट कोड",
  "Stopped": "बंद",

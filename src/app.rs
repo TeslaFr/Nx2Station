@@ -271,6 +271,7 @@ trait ScriptRunner {
         force_standalone: bool,
     ) -> Result<(), String>;
     fn stop(&self);
+    fn confirm(&self);
     fn status(&self) -> Status;
     fn console_lines(&self) -> Vec<Line>;
     fn clear_console(&self);
@@ -299,6 +300,9 @@ impl ScriptRunner for Runner {
     }
     fn stop(&self) {
         Runner::stop(self);
+    }
+    fn confirm(&self) {
+        Runner::confirm(self);
     }
     fn status(&self) -> Status {
         Runner::status(self)
@@ -1257,6 +1261,34 @@ crate::ui::directed(ui, language.rtl(), |ui| {
             self.start_run(script, command, ip, update);
         } else if cancel || modal.should_close() {
             self.pending_run = None;
+        }
+    }
+    /// Prompt for the gate that is holding the current run. Its text comes
+    /// from the script and is shown verbatim; only the actions are translated.
+    fn gate_dialog(&mut self, ctx: &egui::Context) {
+        let language = self.language;
+        let Status::Waiting { message } = self.runner.status() else {
+            return;
+        };
+        let (mut confirm, mut stop) = (false, false);
+        egui::Modal::new(egui::Id::unique("gate_wait")).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            crate::ui::directed(ui, language.rtl(), |ui| {
+                ui.label(&message);
+                ui.add_space(8.0);
+                ui.with_layout(crate::ui::trailing(ui), |ui| {
+                    let colors = crate::ui::palette(ui);
+                    confirm |=
+                        crate::ui::accent_button(ui, language.text("Continue"), colors.success)
+                            .clicked();
+                    stop |= ui.button(language.text("Stop")).clicked();
+                });
+            });
+        });
+        if confirm {
+            self.runner.confirm();
+        } else if stop {
+            self.runner.stop();
         }
     }
     /// Console panel under the device table: the running script, its live
@@ -3111,6 +3143,7 @@ impl eframe::App for App {
         if cards {
             self.name_dialog(&ctx);
             self.run_dialog(&ctx);
+            self.gate_dialog(&ctx);
         }
         // Shown last so that a Hide or Clear handled above already applies.
         self.traffic_windows(&ctx);
@@ -4154,6 +4187,7 @@ mod tests {
         // One `Launch` per launch.
         launches: std::sync::Mutex<Vec<Launch>>,
         stops: std::sync::Mutex<usize>,
+        confirms: std::sync::Mutex<usize>,
         status: std::sync::Mutex<Option<Status>>,
         console: std::sync::Mutex<Vec<Line>>,
         refuse: std::sync::Mutex<bool>,
@@ -4170,6 +4204,9 @@ mod tests {
         }
         fn stop_count(&self) -> usize {
             *self.stops.lock().unwrap()
+        }
+        fn confirm_count(&self) -> usize {
+            *self.confirms.lock().unwrap()
         }
         fn current(&self) -> Status {
             self.status.lock().unwrap().clone().unwrap_or(Status::Idle)
@@ -4201,6 +4238,9 @@ mod tests {
             // false and the bounded wait in `quit()` returns at once.
             *self.status.lock().unwrap() = Some(Status::Stopped);
         }
+        fn confirm(&self) {
+            *self.confirms.lock().unwrap() += 1;
+        }
         fn status(&self) -> Status {
             self.current()
         }
@@ -4211,7 +4251,10 @@ mod tests {
             self.console.lock().unwrap().clear();
         }
         fn active(&self) -> bool {
-            matches!(self.current(), Status::Running { .. })
+            matches!(
+                self.current(),
+                Status::Running { .. } | Status::Waiting { .. }
+            )
         }
     }
     fn mk_script(name: &str, url: &str, visible: bool) -> Script {
@@ -7308,6 +7351,37 @@ mod tests {
             "a disabled Scripts menu must not open while a run is active"
         );
         click(&mut app, &ctx, find(&out, "Arrêter").unwrap().center());
+        assert_eq!(fake.stop_count(), 1);
+    }
+    #[test]
+    fn a_waiting_gate_prompts_and_continue_confirms() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        fake.set_status(Status::Waiting {
+            message: "Wait for \"You just Civ Sevened\"".into(),
+        });
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        assert!(find(&out, "Wait for \"You just Civ Sevened\"").is_some());
+        assert!(find(&out, "Continuer").is_some());
+        assert!(app.runner.active());
+        click(&mut app, &ctx, find(&out, "Continuer").unwrap().center());
+        assert_eq!(fake.confirm_count(), 1);
+    }
+    #[test]
+    fn stopping_from_the_waiting_modal_stops_the_run() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        fake.set_status(Status::Waiting {
+            message: "Wait for \"You just Civ Sevened\"".into(),
+        });
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let stops = find_all(&out, "Arrêter");
+        assert_eq!(stops.len(), 2);
+        click(&mut app, &ctx, stops.last().unwrap().center());
         assert_eq!(fake.stop_count(), 1);
     }
 }

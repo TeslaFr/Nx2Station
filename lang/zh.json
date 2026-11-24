@@ -28,6 +28,7 @@
  "Run third-party code?": "运行第三方代码？",
  "This script will download and run third-party code on this computer, with your privileges. Source:": "此脚本将以您的权限在这台电脑上下载并运行第三方代码。来源：",
  "Run": "运行",
+ "Continue": "继续",
  "Console": "控制台",
  "Finished, exit": "已结束，退出码",
  "Stopped": "已停止",

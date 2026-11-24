@@ -28,6 +28,7 @@
  "Run third-party code?": "Jalankan kode pihak ketiga?",
  "This script will download and run third-party code on this computer, with your privileges. Source:": "Skrip ini akan mengunduh dan menjalankan kode pihak ketiga di komputer ini, dengan hak akses Anda. Sumber:",
  "Run": "Jalankan",
+ "Continue": "Lanjutkan",
  "Console": "Konsol",
  "Finished, exit": "Selesai, kode keluar",
  "Stopped": "Berhenti",
