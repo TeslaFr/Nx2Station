@@ -1270,6 +1270,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
             ui.heading(RichText::new(language.text("Console")).strong());
             let detail = match &status {
                 Status::Running { script, ip } => format!("{script} ({ip})"),
+                Status::Waiting { message } => message.clone(),
                 Status::Done { code } => {
                     format!("{} {code}", language.text("Finished, exit"))
                 }

@@ -644,6 +644,7 @@ impl Core {
         let (run, run_detail) = match self.runner.status() {
             Status::Idle => ("idle", String::new()),
             Status::Running { script, ip } => ("running", format!("{script} ({ip})")),
+            Status::Waiting { message } => ("waiting", message.clone()),
             Status::Done { code } => ("done", code.to_string()),
             Status::Stopped => ("stopped", String::new()),
             Status::Failed { message } => ("failed", language.message(&message)),

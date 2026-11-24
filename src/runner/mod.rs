@@ -11,10 +11,10 @@ pub mod venv;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
-use config::{Script, ScriptCommand, script_label};
+use config::{CmdSpec, Script, ScriptCommand, script_label};
 use exec::{Console, Stream};
 use fetch::Fetch;
 
@@ -27,6 +27,10 @@ pub enum Status {
     Running {
         script: String,
         ip: Ipv4Addr,
+    },
+    /// A gate is waiting for the user to confirm that the run may continue.
+    Waiting {
+        message: String,
     },
     Done {
         code: i32,
@@ -45,6 +49,7 @@ pub struct Runner {
     console: Console,
     stop: Arc<AtomicBool>,
     status: Arc<Mutex<Status>>,
+    confirm: Arc<(Mutex<bool>, Condvar)>,
     active: Arc<AtomicBool>,
 }
 
@@ -54,6 +59,7 @@ impl Default for Runner {
             console: Console::default(),
             stop: Arc::new(AtomicBool::new(false)),
             status: Arc::new(Mutex::new(Status::Idle)),
+            confirm: Arc::new((Mutex::new(false), Condvar::new())),
             active: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -84,6 +90,15 @@ impl Runner {
             self.console.push(Stream::Status, "stopping...");
         }
         self.stop.store(true, Ordering::SeqCst);
+        self.confirm.1.notify_all();
+    }
+
+    /// Confirm the gate currently waiting, if any. A gate clears this flag on
+    /// entry so an early confirm cannot release a later gate.
+    #[allow(dead_code)] // The interactive confirm controls are later tasks.
+    pub fn confirm(&self) {
+        *self.confirm.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.confirm.1.notify_all();
     }
 
     /// True while a run is in progress; a fresh launch would be refused.
@@ -144,6 +159,7 @@ impl Runner {
         let console = self.console.clone();
         let stop = Arc::clone(&self.stop);
         let status = Arc::clone(&self.status);
+        let confirm = Arc::clone(&self.confirm);
         let active = Arc::clone(&self.active);
         thread::spawn(move || {
             // The guard makes the lifecycle panic-safe: if `run_chain` (or
@@ -152,7 +168,7 @@ impl Runner {
             // `active` so `status()` never stays `Running` and later launches
             // are not refused forever.
             let mut guard = FinishGuard {
-                status,
+                status: Arc::clone(&status),
                 active,
                 finished: false,
             };
@@ -164,6 +180,8 @@ impl Runner {
                 &fetch,
                 &stop,
                 &console,
+                &status,
+                &confirm,
                 update,
                 force_standalone,
             );
@@ -632,6 +650,8 @@ fn run_chain(
     fetch: &dyn Fetch,
     stop: &Arc<AtomicBool>,
     console: &Console,
+    status: &Arc<Mutex<Status>>,
+    confirm: &Arc<(Mutex<bool>, Condvar)>,
     update: bool,
     force_standalone: bool,
 ) -> Result<i32, String> {
@@ -645,6 +665,8 @@ fn run_chain(
             fetch,
             stop,
             console,
+            status,
+            confirm,
             update,
             force_standalone,
             &HostPython,
@@ -660,6 +682,8 @@ fn run_chain(
             fetch,
             stop,
             console,
+            status,
+            confirm,
             update,
             force_standalone,
         );
@@ -681,6 +705,8 @@ fn run_chain_supported(
     fetch: &dyn Fetch,
     stop: &Arc<AtomicBool>,
     console: &Console,
+    status: &Arc<Mutex<Status>>,
+    confirm: &Arc<(Mutex<bool>, Condvar)>,
     update: bool,
     force_standalone: bool,
     system_python: &dyn SystemPython,
@@ -786,6 +812,8 @@ fn run_chain_supported(
         .chain(node_bin)
         .collect();
     let mut last = 0;
+    let mut previous_command = 0..0;
+    const POLL: std::time::Duration = std::time::Duration::from_millis(50);
     for (label, steps) in [
         ("pre", &command.pre),
         ("exec", &command.exec),
@@ -795,8 +823,77 @@ fn run_chain_supported(
             if stopped(stop) {
                 return Err("stopped".to_string());
             }
-            let (command_line, line_dir) = spec.parts();
+            let (command_line, line_dir) = match spec {
+                CmdSpec::Line(command_line) => (command_line.as_str(), None),
+                CmdSpec::WithDir { cmd, dir } => (cmd.as_str(), dir.as_deref()),
+                CmdSpec::Gate(gate) => {
+                    let ip_text = ip.to_string();
+                    let confirm_text = gate
+                        .confirm
+                        .as_ref()
+                        .map(|text| text.replace("{IP}", &ip_text));
+                    let expected = gate
+                        .expect
+                        .as_ref()
+                        .map(|text| text.replace("{IP}", &ip_text));
+                    let error = gate
+                        .error
+                        .as_ref()
+                        .map(|text| text.replace("{IP}", &ip_text));
+                    let lines = console.snapshot();
+                    let expected_seen = expected.as_ref().is_some_and(|expected| {
+                        lines[previous_command.clone()].iter().any(|line| {
+                            matches!(line.stream, Stream::Out | Stream::Err)
+                                && line.text.contains(expected)
+                        })
+                    });
+                    if expected_seen {
+                        console.push(
+                            Stream::Status,
+                            "attendu vu, suite / expected output seen, continuing",
+                        );
+                        continue;
+                    }
+                    if let Some(message) = confirm_text {
+                        let (flag, wake) = &**confirm;
+                        let mut flag = flag.lock().unwrap_or_else(|e| e.into_inner());
+                        *flag = false;
+                        if expected.is_some() {
+                            console.push(
+                                Stream::Status,
+                                "attendu non vu, confirmation requise / expected output not seen, confirmation required",
+                            );
+                        }
+                        console.push(Stream::Status, message.clone());
+                        *status.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Status::Waiting { message };
+                        loop {
+                            if stopped(stop) {
+                                return Err("stopped".to_string());
+                            }
+                            if std::mem::take(&mut *flag) {
+                                break;
+                            }
+                            let (next, _) = wake
+                                .wait_timeout(flag, POLL)
+                                .unwrap_or_else(|e| e.into_inner());
+                            flag = next;
+                        }
+                        drop(flag);
+                        if stopped(stop) {
+                            return Err("stopped".to_string());
+                        }
+                        *status.lock().unwrap_or_else(|e| e.into_inner()) = Status::Running {
+                            script: script_label(script, command),
+                            ip,
+                        };
+                        continue;
+                    }
+                    return Err(error.expect("gate validation requires an error"));
+                }
+            };
             let argv = command::render(command_line, ip)?;
+            let command_start = console.snapshot().len();
             console.push(Stream::Status, format!("$ {command_line}"));
             // A line's own dir wins over the command's; neither means the
             // project root. Load-time validation keeps the join inside the
@@ -804,6 +901,7 @@ fn run_chain_supported(
             let cwd = project_dir.join(line_dir.or(command.dir.as_deref()).unwrap_or_default());
             let phase = exec::Phase { argv };
             let code = exec::run_phase(&phase, &cwd, &extra_paths, stop, console)?;
+            let command_end = console.snapshot().len();
             // A user Stop mid-phase kills the child (looks like exit 143): treat
             // it as a stop, not a command failure.
             if stopped(stop) {
@@ -814,6 +912,7 @@ fn run_chain_supported(
                     "{label} command failed (exit {code}): {command_line}"
                 ));
             }
+            previous_command = command_start..command_end;
             last = code;
         }
     }
@@ -957,11 +1056,11 @@ mod python_choice_tests {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
-    use config::{CmdSpec, Deps, ScriptCommand, Source};
+    use config::{CmdSpec, Deps, Gate, ScriptCommand, Source};
     use fetch::Fetched;
     use std::collections::HashMap;
     use std::io::Write;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
     use std::time::{Duration, Instant};
 
     #[derive(Clone)]
@@ -1062,6 +1161,30 @@ mod tests {
         }
     }
 
+    fn command(exec: Vec<CmdSpec>) -> ScriptCommand {
+        ScriptCommand {
+            name: None,
+            dir: None,
+            pre: vec![],
+            exec,
+            post: vec![],
+        }
+    }
+
+    fn gate_script(steps: Vec<CmdSpec>) -> Script {
+        let mut script = script(&[], &[], &[]);
+        script.commands = vec![command(steps)];
+        script
+    }
+
+    fn wait_gate(confirm: Option<&str>, expect: Option<&str>, error: Option<&str>) -> CmdSpec {
+        CmdSpec::Gate(Gate {
+            confirm: confirm.map(str::to_string),
+            expect: expect.map(str::to_string),
+            error: error.map(str::to_string),
+        })
+    }
+
     /// One named command echoing `<marker>-PRE/EXEC/POST`, so the console
     /// proves exactly which command's phases ran.
     fn named(name: &str, marker: &str) -> ScriptCommand {
@@ -1093,6 +1216,20 @@ mod tests {
         FakeFetch::new(routes)
     }
 
+    fn launch_steps(runner: &Runner, data: &Path, steps: Vec<CmdSpec>) {
+        runner
+            .launch(
+                gate_script(steps),
+                None,
+                Ipv4Addr::LOCALHOST,
+                data.to_path_buf(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+    }
+
     fn wait_until(runner: &Runner, pred: impl Fn(&Status) -> bool, timeout: Duration) -> Status {
         let deadline = Instant::now() + timeout;
         loop {
@@ -1105,6 +1242,376 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn a_gate_passes_when_the_previous_line_printed_the_expected_text() {
+        let data = scratch("gate-expected-stdout");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/echo You just Civ Sevened".into()),
+                wait_gate(None, Some("You just Civ Sevened"), Some("boom")),
+                CmdSpec::Line("/bin/echo done".into()),
+            ],
+        );
+
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        let lines = runner.console().snapshot();
+        assert!(
+            lines.iter().any(|line| line.stream == Stream::Status
+                && line.text == "attendu vu, suite / expected output seen, continuing"),
+            "the successful gate must be logged: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.stream == Stream::Out && line.text == "done"),
+            "the command after the gate must run: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_gate_finds_the_expected_text_on_stderr() {
+        let data = scratch("gate-expected-stderr");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/sh -c 'echo You just Civ Sevened 1>&2'".into()),
+                wait_gate(None, Some("You just Civ Sevened"), Some("boom")),
+            ],
+        );
+
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_gate_fails_with_the_defined_error_when_the_text_is_missing() {
+        let data = scratch("gate-missing-error");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/sh -c ':'".into()),
+                wait_gate(None, Some("You just Civ Sevened"), Some("boom")),
+                CmdSpec::Line("/bin/echo never".into()),
+            ],
+        );
+
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            status,
+            Status::Failed {
+                message: "boom".to_string()
+            }
+        );
+        let lines = runner.console().snapshot();
+        assert!(
+            !lines.iter().any(|line| line.text.contains("never")),
+            "a failed gate must skip the remaining commands: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_gate_scans_only_the_previous_line() {
+        let data = scratch("gate-previous-line");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/echo MARK".into()),
+                CmdSpec::Line("/bin/echo x".into()),
+                wait_gate(None, Some("MARK"), Some("boom")),
+                CmdSpec::Line("/bin/echo never".into()),
+            ],
+        );
+
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            status,
+            Status::Failed {
+                message: "boom".to_string()
+            }
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_hybrid_gate_prompts_when_the_text_is_missing_and_confirm_resumes() {
+        let data = scratch("gate-hybrid-confirm");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/sh -c ':'".into()),
+                wait_gate(
+                    Some("Wait for it"),
+                    Some("You just Civ Sevened"),
+                    Some("boom"),
+                ),
+                CmdSpec::Line("/bin/sh -c 'sleep 0.3'".into()),
+                CmdSpec::Line("/bin/echo done".into()),
+            ],
+        );
+
+        let waiting = wait_until(
+            &runner,
+            |status| {
+                matches!(
+                    status,
+                    Status::Waiting { .. }
+                        | Status::Done { .. }
+                        | Status::Stopped
+                        | Status::Failed { .. }
+                )
+            },
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            waiting,
+            Status::Waiting {
+                message: "Wait for it".to_string()
+            }
+        );
+        assert!(runner.active(), "a waiting gate keeps the run active");
+
+        runner.confirm();
+        let running = wait_until(
+            &runner,
+            |status| {
+                matches!(
+                    status,
+                    Status::Running { .. }
+                        | Status::Done { .. }
+                        | Status::Stopped
+                        | Status::Failed { .. }
+                )
+            },
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            running,
+            Status::Running {
+                script: "Runner Test".to_string(),
+                ip: Ipv4Addr::LOCALHOST,
+            }
+        );
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        let lines = runner.console().snapshot();
+        assert!(
+            lines.iter().any(|line| line.stream == Stream::Status
+                && line.text
+                    == "attendu non vu, confirmation requise / expected output not seen, confirmation required"),
+            "the missed expectation must be logged: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.stream == Stream::Status && line.text == "Wait for it"),
+            "the confirm text must be logged verbatim: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.stream == Stream::Out && line.text == "done"),
+            "confirming must resume the chain: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn stopping_while_a_gate_waits_ends_the_run_stopped() {
+        let data = scratch("gate-stop");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/sh -c ':'".into()),
+                wait_gate(Some("Wait for it"), None, None),
+                CmdSpec::Line("/bin/echo never".into()),
+            ],
+        );
+        let waiting = wait_until(
+            &runner,
+            |status| matches!(status, Status::Waiting { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            waiting,
+            Status::Waiting {
+                message: "Wait for it".to_string()
+            }
+        );
+
+        runner.stop();
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Stopped | Status::Failed { .. }) && !runner.active(),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Stopped);
+        assert!(!runner.active());
+        assert!(
+            !runner
+                .console()
+                .snapshot()
+                .iter()
+                .any(|line| line.text.contains("never")),
+            "stopping a gate must skip the remaining commands"
+        );
+
+        runner
+            .launch(
+                script(&[], &["/bin/echo restarted"], &[]),
+                None,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_stray_confirm_never_passes_a_later_gate() {
+        let data = scratch("gate-stray-confirm");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/sh -c 'sleep 0.5'".into()),
+                wait_gate(Some("Wait for it"), None, None),
+                CmdSpec::Line("/bin/echo done".into()),
+            ],
+        );
+        runner.confirm();
+
+        let waiting = wait_until(
+            &runner,
+            |status| {
+                matches!(
+                    status,
+                    Status::Waiting { .. } | Status::Done { .. } | Status::Failed { .. }
+                )
+            },
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            waiting,
+            Status::Waiting {
+                message: "Wait for it".to_string()
+            },
+            "the gate must clear a confirm sent before it was reached"
+        );
+
+        runner.confirm();
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        assert!(
+            runner
+                .console()
+                .snapshot()
+                .iter()
+                .any(|line| line.stream == Stream::Out && line.text == "done"),
+            "a real confirm must resume the chain"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn gate_texts_get_the_ip_substituted() {
+        let data = scratch("gate-render-ip");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/echo 127.0.0.1".into()),
+                wait_gate(None, Some("{IP}"), Some("boom")),
+            ],
+        );
+
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_gate_never_runs_after_a_failed_command() {
+        let data = scratch("gate-after-failure");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                CmdSpec::Line("/bin/sh -c 'exit 3'".into()),
+                wait_gate(None, Some("x"), Some("boom")),
+            ],
+        );
+
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            status,
+            Status::Failed {
+                message: "exec command failed (exit 3): /bin/sh -c 'exit 3'".to_string()
+            }
+        );
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
@@ -2092,6 +2599,8 @@ mod tests {
             &fetch(),
             &no_stop(),
             &console,
+            &Arc::new(Mutex::new(Status::Idle)),
+            &Arc::new((Mutex::new(false), Condvar::new())),
             false,
             false,
             &system,
@@ -2147,6 +2656,8 @@ mod tests {
             &fetch(),
             &no_stop(),
             &console,
+            &Arc::new(Mutex::new(Status::Idle)),
+            &Arc::new((Mutex::new(false), Condvar::new())),
             false,
             false,
             &system,
@@ -2202,6 +2713,8 @@ mod tests {
             &fetch,
             &no_stop(),
             &console,
+            &Arc::new(Mutex::new(Status::Idle)),
+            &Arc::new((Mutex::new(false), Condvar::new())),
             false,
             false,
             &system,
@@ -2246,6 +2759,8 @@ mod tests {
             &fetch(),
             &no_stop(),
             &console,
+            &Arc::new(Mutex::new(Status::Idle)),
+            &Arc::new((Mutex::new(false), Condvar::new())),
             false,
             true,
             &system,
