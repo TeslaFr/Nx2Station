@@ -404,6 +404,7 @@ struct Launch {
 /// run would do.
 struct FakeRunner {
     launches: Mutex<Vec<Launch>>,
+    confirms: Mutex<usize>,
     status: Mutex<Status>,
     console: Console,
 }
@@ -411,6 +412,7 @@ impl Default for FakeRunner {
     fn default() -> Self {
         FakeRunner {
             launches: Mutex::new(Vec::new()),
+            confirms: Mutex::new(0),
             status: Mutex::new(Status::Idle),
             console: Console::default(),
         }
@@ -435,8 +437,14 @@ impl ScriptRunner for FakeRunner {
         Ok(())
     }
     fn stop(&self) {}
+    fn confirm(&self) {
+        *self.confirms.lock().unwrap() += 1;
+    }
     fn active(&self) -> bool {
-        matches!(self.status(), Status::Running { .. })
+        matches!(
+            self.status(),
+            Status::Running { .. } | Status::Waiting { .. }
+        )
     }
     fn status(&self) -> Status {
         self.status.lock().unwrap().clone()
@@ -651,4 +659,33 @@ fn the_running_status_shows_the_composite_label() {
     assert_eq!(run["status"], "running");
     assert_eq!(run["detail"], "Multi - Temporaire (192.168.1.60)");
     assert_eq!(run["active"], true);
+}
+
+#[test]
+fn the_waiting_status_carries_the_prompt() {
+    let core = Mutex::new(core("scripts-waiting"));
+    let fake = Arc::new(FakeRunner::default());
+    *fake.status.lock().unwrap() = Status::Waiting {
+        message: "Wait for it".into(),
+    };
+    core.lock().unwrap().set_runner(fake);
+    let run = answer(&core, "GET", "/api/state", "")["run"].clone();
+    assert_eq!(run["status"], "waiting");
+    assert_eq!(run["detail"], "Wait for it");
+    assert_eq!(run["active"], true);
+}
+
+#[test]
+fn confirm_script_reaches_the_runner() {
+    let core = Mutex::new(core("scripts-confirm"));
+    let fake = Arc::new(FakeRunner::default());
+    *fake.status.lock().unwrap() = Status::Waiting {
+        message: "Wait for it".into(),
+    };
+    core.lock().unwrap().set_runner(fake.clone());
+    assert_eq!(
+        answer(&core, "POST", "/api/confirm_script", "{}"),
+        json!({"ok": true})
+    );
+    assert_eq!(*fake.confirms.lock().unwrap(), 1);
 }

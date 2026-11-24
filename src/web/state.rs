@@ -86,6 +86,7 @@ pub trait ScriptRunner: Send + Sync {
         force_standalone: bool,
     ) -> Result<(), String>;
     fn stop(&self);
+    fn confirm(&self);
     fn active(&self) -> bool;
     fn status(&self) -> Status;
     fn console(&self) -> Console;
@@ -114,6 +115,9 @@ impl ScriptRunner for Runner {
     }
     fn stop(&self) {
         Runner::stop(self)
+    }
+    fn confirm(&self) {
+        Runner::confirm(self)
     }
     fn active(&self) -> bool {
         Runner::active(self)
@@ -586,6 +590,10 @@ impl Core {
                         self.saved.force_standalone,
                     )
                     .map_err(|_| "Un script est déjà en cours.".to_owned())
+            }
+            "confirm_script" => {
+                self.runner.confirm();
+                Ok(())
             }
             "stop_script" => {
                 self.runner.stop();
