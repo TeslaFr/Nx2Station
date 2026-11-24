@@ -654,6 +654,25 @@ const ERROR_TEXT: &[(&str, &str)] = &[
     ),
     ("' : commande vide dans '", "': blank command in '"),
     ("' de '", "' of '"),
+    // Wait-gate validation errors, composed the same way as the named-command
+    // errors above.
+    (
+        " : l'étape d'attente doit suivre une commande dans '",
+        ": the wait step must follow a command in '",
+    ),
+    (" : l'étape d'attente de '", ": the wait step of '"),
+    (
+        "' doit définir 'confirm' ou 'expect'.",
+        "' must define 'confirm' or 'expect'.",
+    ),
+    (
+        " : 'expect' sans 'confirm' doit définir 'error' dans '",
+        ": 'expect' without 'confirm' must define 'error' in '",
+    ),
+    (
+        " : texte vide dans une étape d'attente de '",
+        ": blank text in a wait step of '",
+    ),
     (
         "Adresse IPv4 de l'équipement invalide.",
         "Invalid device IPv4 address.",

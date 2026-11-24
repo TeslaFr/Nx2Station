@@ -240,5 +240,10 @@
  "A Host header is required": "需要 Host 头",
  "Connection limit": "连接数上限",
  "System tray:": "系统托盘：",
- "Connection to NX2 Station lost. Retrying…": "与 NX2 Station 的连接已断开，正在重试…"
+ "Connection to NX2 Station lost. Retrying…": "与 NX2 Station 的连接已断开，正在重试…",
+ ": the wait step must follow a command in '": ": the wait step must follow a command in '",
+ ": the wait step of '": ": the wait step of '",
+ "' must define 'confirm' or 'expect'.": "' must define 'confirm' or 'expect'.",
+ ": 'expect' without 'confirm' must define 'error' in '": ": 'expect' without 'confirm' must define 'error' in '",
+ ": blank text in a wait step of '": ": blank text in a wait step of '"
 }

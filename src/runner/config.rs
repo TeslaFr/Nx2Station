@@ -42,13 +42,23 @@ pub struct ScriptCommand {
     pub post: Vec<CmdSpec>,
 }
 
-/// One line of a command's phase: a plain command, or a mapping naming
-/// its working directory. `parts()` gives the line to run and that
-/// directory.
+/// A pause between two command lines, checked against the previous
+/// command's output or confirmed by the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gate {
+    pub confirm: Option<String>,
+    pub expect: Option<String>,
+    pub error: Option<String>,
+}
+
+/// One line of a command's phase: a plain command, a mapping naming its
+/// working directory, or a wait gate. `parts()` is only meaningful for
+/// command lines; a gate is matched on the variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CmdSpec {
     Line(String),
     WithDir { cmd: String, dir: Option<String> },
+    Gate(Gate),
 }
 
 impl CmdSpec {
@@ -56,6 +66,7 @@ impl CmdSpec {
         match self {
             CmdSpec::Line(cmd) => (cmd, None),
             CmdSpec::WithDir { cmd, dir } => (cmd, dir.as_deref()),
+            CmdSpec::Gate(_) => panic!("parts() is only meaningful for command lines"),
         }
     }
 }
@@ -70,27 +81,65 @@ pub fn script_label(script: &Script, command: &ScriptCommand) -> String {
     }
 }
 
-/// One command or a list of commands, as written in the YAML.
+/// One phase of a flat script: a single step or a list, each step either
+/// a plain command string or a wait gate. A `{ cmd, dir }` mapping stays
+/// a generic deserialization error in this form.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Steps {
-    One(String),
-    Many(Vec<String>),
+enum RawSteps {
+    One(RawFlatStep),
+    Many(Vec<RawFlatStep>),
 }
 
-impl Steps {
-    fn into_vec(self) -> Vec<String> {
+impl RawSteps {
+    fn into_vec(self) -> Vec<CmdSpec> {
         match self {
-            Steps::One(step) => vec![step],
-            Steps::Many(steps) => steps,
+            RawSteps::One(step) => vec![step.into()],
+            RawSteps::Many(steps) => steps.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-/// One phase of a named command: a single line or a list, each line either
-/// a plain command or a `{ cmd, dir }` mapping. The list comes first: a
-/// sequence must never reach the mapping variant, which would read it
-/// positionally (`[a, b]` as `cmd: a, dir: b`).
+/// A single step of a flat phase, as written in the YAML.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawFlatStep {
+    Line(String),
+    Gate(RawGate),
+}
+
+impl From<RawFlatStep> for CmdSpec {
+    fn from(step: RawFlatStep) -> Self {
+        match step {
+            RawFlatStep::Line(line) => CmdSpec::Line(line),
+            RawFlatStep::Gate(gate) => CmdSpec::Gate(gate.into()),
+        }
+    }
+}
+
+/// A wait gate as written in the YAML.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGate {
+    confirm: Option<String>,
+    expect: Option<String>,
+    error: Option<String>,
+}
+
+impl From<RawGate> for Gate {
+    fn from(gate: RawGate) -> Self {
+        Self {
+            confirm: gate.confirm,
+            expect: gate.expect,
+            error: gate.error,
+        }
+    }
+}
+
+/// One phase of a named command: a single line or a list, each entry either
+/// a plain command, a `{ cmd, dir }` mapping, or a wait gate. The list comes
+/// first: a sequence must never reach the mapping variant, which would read
+/// it positionally (`[a, b]` as `cmd: a, dir: b`).
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RawCmdSteps {
@@ -100,24 +149,30 @@ enum RawCmdSteps {
 
 impl RawCmdSteps {
     fn into_vec(self) -> Vec<CmdSpec> {
-        let one = |spec: RawCmdSpec| match spec {
-            RawCmdSpec::Line(line) => CmdSpec::Line(line),
-            RawCmdSpec::Map(RawCmdDir { cmd, dir }) => CmdSpec::WithDir { cmd, dir },
-        };
         match self {
-            RawCmdSteps::One(spec) => vec![one(spec)],
-            RawCmdSteps::Many(specs) => specs.into_iter().map(one).collect(),
+            RawCmdSteps::One(spec) => vec![spec.into()],
+            RawCmdSteps::Many(specs) => specs.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-/// A command line, either written as the line itself or as a mapping that
-/// names its working directory.
+/// A command line or a wait gate, as written in a named command's phase.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RawCmdSpec {
     Line(String),
     Map(RawCmdDir),
+    Gate(RawGate),
+}
+
+impl From<RawCmdSpec> for CmdSpec {
+    fn from(spec: RawCmdSpec) -> Self {
+        match spec {
+            RawCmdSpec::Line(line) => CmdSpec::Line(line),
+            RawCmdSpec::Map(RawCmdDir { cmd, dir }) => CmdSpec::WithDir { cmd, dir },
+            RawCmdSpec::Gate(gate) => CmdSpec::Gate(gate.into()),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -158,10 +213,10 @@ struct RawScript {
     node: Option<u32>,
     python: Option<Version>,
     #[serde(rename = "pre-exec")]
-    pre: Option<Steps>,
-    exec: Option<Steps>,
+    pre: Option<RawSteps>,
+    exec: Option<RawSteps>,
     #[serde(rename = "post-exec")]
-    post: Option<Steps>,
+    post: Option<RawSteps>,
     commands: Option<Vec<RawCommand>>,
     visible: Option<bool>,
 }
@@ -217,23 +272,27 @@ fn convert(raw: RawScript) -> Result<Script, String> {
         None => {
             // Flat form: the same rules and messages as before, with the
             // phases carried by one implicit command.
-            let exec = raw.exec.map(Steps::into_vec).unwrap_or_default();
+            let exec = raw.exec.map(RawSteps::into_vec).unwrap_or_default();
             if exec.is_empty() {
                 return Err(format!("Script '{name}': missing 'exec'"));
             }
-            let pre = raw.pre.map(Steps::into_vec).unwrap_or_default();
-            let post = raw.post.map(Steps::into_vec).unwrap_or_default();
+            let pre = raw.pre.map(RawSteps::into_vec).unwrap_or_default();
+            let post = raw.post.map(RawSteps::into_vec).unwrap_or_default();
             for (phase, steps) in [("pre-exec", &pre), ("exec", &exec), ("post-exec", &post)] {
-                if steps.iter().any(|step| step.trim().is_empty()) {
+                if steps.iter().any(|spec| match spec {
+                    CmdSpec::Line(cmd) | CmdSpec::WithDir { cmd, .. } => cmd.trim().is_empty(),
+                    CmdSpec::Gate(_) => false,
+                }) {
                     return Err(format!("Script '{name}': blank command in '{phase}'"));
                 }
             }
+            check_gates(&name, None, &pre, &exec, &post)?;
             vec![ScriptCommand {
                 name: None,
                 dir: None,
-                pre: lines(&pre),
-                exec: lines(&exec),
-                post: lines(&post),
+                pre,
+                exec,
+                post,
             }]
         }
     };
@@ -284,17 +343,23 @@ fn convert_command(
         check_dir(script_name, &name, dir)?;
     }
     for spec in pre.iter().chain(&exec).chain(&post) {
-        if let Some(dir) = spec.parts().1 {
+        if let CmdSpec::Line(_) | CmdSpec::WithDir { .. } = spec
+            && let Some(dir) = spec.parts().1
+        {
             check_dir(script_name, &name, dir)?;
         }
     }
     for (phase, specs) in [("pre-exec", &pre), ("exec", &exec), ("post-exec", &post)] {
-        if specs.iter().any(|spec| spec.parts().0.trim().is_empty()) {
+        if specs.iter().any(|spec| match spec {
+            CmdSpec::Line(cmd) | CmdSpec::WithDir { cmd, .. } => cmd.trim().is_empty(),
+            CmdSpec::Gate(_) => false,
+        }) {
             return Err(format!(
                 "Script '{script_name}' : commande vide dans '{phase}' de '{name}'."
             ));
         }
     }
+    check_gates(script_name, Some(&name), &pre, &exec, &post)?;
     Ok(ScriptCommand {
         name: Some(name),
         dir: raw.dir,
@@ -330,12 +395,76 @@ fn check_dir(script_name: &str, command_name: &str, dir: &str) -> Result<(), Str
     }
 }
 
-/// The flat form's phases, as the implicit command's lines.
-fn lines(steps: &[String]) -> Vec<CmdSpec> {
-    steps
-        .iter()
-        .map(|step| CmdSpec::Line(step.clone()))
-        .collect()
+/// Walks the concatenated phase sequence of one command and enforces the
+/// gate placement rule and the per-gate content rules. Flat scripts report
+/// in English; named commands report in French so the interface can translate.
+fn check_gates(
+    script_name: &str,
+    command_name: Option<&str>,
+    pre: &[CmdSpec],
+    exec: &[CmdSpec],
+    post: &[CmdSpec],
+) -> Result<(), String> {
+    let mut previous_was_command = false;
+    for spec in pre.iter().chain(exec).chain(post) {
+        match spec {
+            CmdSpec::Gate(gate) => {
+                if !previous_was_command {
+                    return Err(match command_name {
+                        Some(command) => format!(
+                            "Script '{script_name}' : l'étape d'attente doit suivre une commande dans '{command}'."
+                        ),
+                        None => {
+                            format!("Script '{script_name}': the wait step must follow a command.")
+                        }
+                    });
+                }
+                let has_confirm = gate.confirm.is_some();
+                let has_expect = gate.expect.is_some();
+                if !has_confirm && !has_expect {
+                    return Err(match command_name {
+                        Some(command) => format!(
+                            "Script '{script_name}' : l'étape d'attente de '{command}' doit définir 'confirm' ou 'expect'."
+                        ),
+                        None => format!(
+                            "Script '{script_name}': the wait step must define 'confirm' or 'expect'."
+                        ),
+                    });
+                }
+                let confirm_blank = gate
+                    .confirm
+                    .as_ref()
+                    .is_some_and(|text| text.trim().is_empty());
+                let expect_blank = gate
+                    .expect
+                    .as_ref()
+                    .is_some_and(|text| text.trim().is_empty());
+                if confirm_blank || expect_blank {
+                    return Err(match command_name {
+                        Some(command) => format!(
+                            "Script '{script_name}' : texte vide dans une étape d'attente de '{command}'."
+                        ),
+                        None => {
+                            format!("Script '{script_name}': blank text in a wait step.")
+                        }
+                    });
+                }
+                if has_expect && gate.confirm.is_none() && gate.error.is_none() {
+                    return Err(match command_name {
+                        Some(command) => format!(
+                            "Script '{script_name}' : 'expect' sans 'confirm' doit définir 'error' dans '{command}'."
+                        ),
+                        None => format!(
+                            "Script '{script_name}': 'expect' without 'confirm' must define 'error'."
+                        ),
+                    });
+                }
+                previous_was_command = false;
+            }
+            _ => previous_was_command = true,
+        }
+    }
+    Ok(())
 }
 
 fn parse_python(name: &str, version: Version) -> Result<(u32, u32), String> {
@@ -747,11 +876,155 @@ scripts:
             "    repo: https://x\n    commands:\n      - nam: A\n        exec: x\n",
             "    repo: https://x\n    commands:\n      - name: A\n        exec: x\n        unknown: y\n",
             "    repo: https://x\n    commands:\n      - name: A\n        exec:\n          - cmd: x\n            dur: y\n",
+            "    repo: https://x\n    commands:\n      - name: A\n        exec:\n          - confirm: x\n            oops: y\n",
         ] {
             assert!(
                 one(body).unwrap_err().contains("Invalid scripts.yaml"),
                 "{body}"
             );
         }
+    }
+
+    #[test]
+    fn gates_parse_in_both_forms() {
+        let flat = one(
+            "    repo: https://x\n    exec:\n      - echo start\n      - confirm: Wait\n        expect: You just Civ Sevened\n        error: boom\n",
+        )
+        .unwrap();
+        let gate = match &flat.commands[0].exec[1] {
+            CmdSpec::Gate(gate) => gate,
+            other => panic!("expected gate, got {other:?}"),
+        };
+        assert_eq!(gate.confirm.as_deref(), Some("Wait"));
+        assert_eq!(gate.expect.as_deref(), Some("You just Civ Sevened"));
+        assert_eq!(gate.error.as_deref(), Some("boom"));
+
+        let named = one(
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - echo start\n          - confirm: Wait\n            expect: You just Civ Sevened\n            error: boom\n",
+        )
+        .unwrap();
+        let gate = match &named.commands[0].exec[1] {
+            CmdSpec::Gate(gate) => gate,
+            other => panic!("expected gate, got {other:?}"),
+        };
+        assert_eq!(gate.confirm.as_deref(), Some("Wait"));
+        assert_eq!(gate.expect.as_deref(), Some("You just Civ Sevened"));
+        assert_eq!(gate.error.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn a_gate_must_follow_a_command() {
+        // Flat form: gate as the first step of the chain.
+        let err = one("    repo: https://x\n    exec:\n      - confirm: Wait\n").unwrap_err();
+        assert_eq!(err, "Script 'T': the wait step must follow a command.");
+        // Flat form: gate directly after another gate.
+        let err = one(
+            "    repo: https://x\n    exec:\n      - echo a\n      - confirm: Wait\n      - confirm: Again\n",
+        )
+        .unwrap_err();
+        assert_eq!(err, "Script 'T': the wait step must follow a command.");
+        // Flat form: valid phase boundary (pre-exec carried command lines).
+        let ok =
+            one("    repo: https://x\n    pre-exec: echo pre\n    exec:\n      - confirm: Wait\n")
+                .unwrap();
+        assert!(matches!(ok.commands[0].exec[0], CmdSpec::Gate(_)));
+
+        // Commands form: gate as the first step of the chain.
+        let err = one(
+            "    repo: https://x\n    commands:\n      - name: build\n        pre-exec:\n          - confirm: Wait\n        exec: echo a\n",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "Script 'T' : l'étape d'attente doit suivre une commande dans 'build'."
+        );
+        // Commands form: gate directly after another gate.
+        let err = one(
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - echo a\n          - confirm: Wait\n          - confirm: Again\n",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "Script 'T' : l'étape d'attente doit suivre une commande dans 'build'."
+        );
+        // Commands form: valid phase boundary.
+        let ok = one(
+            "    repo: https://x\n    commands:\n      - name: build\n        pre-exec: echo pre\n        exec:\n          - confirm: Wait\n",
+        )
+        .unwrap();
+        assert!(matches!(ok.commands[0].exec[0], CmdSpec::Gate(_)));
+    }
+
+    #[test]
+    fn a_gate_needs_confirm_or_expect() {
+        for body in [
+            "    repo: https://x\n    exec:\n      - echo a\n      - confirm: ~\n",
+            "    repo: https://x\n    exec:\n      - echo a\n      - {}\n",
+        ] {
+            assert_eq!(
+                one(body).unwrap_err(),
+                "Script 'T': the wait step must define 'confirm' or 'expect'.",
+                "{body}"
+            );
+        }
+        for body in [
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - echo a\n          - confirm: ~\n",
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - echo a\n          - {}\n",
+        ] {
+            assert_eq!(
+                one(body).unwrap_err(),
+                "Script 'T' : l'étape d'attente de 'build' doit définir 'confirm' ou 'expect'.",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn expect_without_confirm_needs_error() {
+        let err = one("    repo: https://x\n    exec:\n      - echo a\n      - expect: found\n")
+            .unwrap_err();
+        assert_eq!(
+            err,
+            "Script 'T': 'expect' without 'confirm' must define 'error'."
+        );
+        let err = one(
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - echo a\n          - expect: found\n",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "Script 'T' : 'expect' sans 'confirm' doit définir 'error' dans 'build'."
+        );
+    }
+
+    #[test]
+    fn blank_gate_texts_are_rejected() {
+        for body in [
+            "    repo: https://x\n    exec:\n      - echo a\n      - confirm: \"\"\n",
+            "    repo: https://x\n    exec:\n      - echo a\n      - expect: \"  \"\n",
+        ] {
+            assert_eq!(
+                one(body).unwrap_err(),
+                "Script 'T': blank text in a wait step.",
+                "{body}"
+            );
+        }
+        for body in [
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - echo a\n          - confirm: \"\"\n",
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - echo a\n          - expect: \"  \"\n",
+        ] {
+            assert_eq!(
+                one(body).unwrap_err(),
+                "Script 'T' : texte vide dans une étape d'attente de 'build'.",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn flat_cmd_dir_mappings_stay_invalid() {
+        let err =
+            one("    repo: https://x\n    exec:\n      - cmd: x\n        dir: y\n").unwrap_err();
+        assert!(err.contains("Invalid scripts.yaml"), "{err}");
     }
 }

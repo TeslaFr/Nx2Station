@@ -240,5 +240,10 @@
  "A Host header is required": "Se requiere una cabecera Host",
  "Connection limit": "Límite de conexiones",
  "System tray:": "Área de notificación:",
- "Connection to NX2 Station lost. Retrying…": "Se perdió la conexión con NX2 Station. Reintentando…"
+ "Connection to NX2 Station lost. Retrying…": "Se perdió la conexión con NX2 Station. Reintentando…",
+ ": the wait step must follow a command in '": ": the wait step must follow a command in '",
+ ": the wait step of '": ": the wait step of '",
+ "' must define 'confirm' or 'expect'.": "' must define 'confirm' or 'expect'.",
+ ": 'expect' without 'confirm' must define 'error' in '": ": 'expect' without 'confirm' must define 'error' in '",
+ ": blank text in a wait step of '": ": blank text in a wait step of '"
 }

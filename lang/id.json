@@ -240,5 +240,10 @@
  "A Host header is required": "Header Host wajib ada",
  "Connection limit": "Batas koneksi",
  "System tray:": "Baki sistem:",
- "Connection to NX2 Station lost. Retrying…": "Koneksi ke NX2 Station terputus. Mencoba lagi…"
+ "Connection to NX2 Station lost. Retrying…": "Koneksi ke NX2 Station terputus. Mencoba lagi…",
+ ": the wait step must follow a command in '": ": the wait step must follow a command in '",
+ ": the wait step of '": ": the wait step of '",
+ "' must define 'confirm' or 'expect'.": "' must define 'confirm' or 'expect'.",
+ ": 'expect' without 'confirm' must define 'error' in '": ": 'expect' without 'confirm' must define 'error' in '",
+ ": blank text in a wait step of '": ": blank text in a wait step of '"
 }

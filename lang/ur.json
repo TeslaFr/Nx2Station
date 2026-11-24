@@ -240,5 +240,10 @@
  "A Host header is required": "Host ہیڈر لازمی ہے",
  "Connection limit": "کنکشن کی حد",
  "System tray:": "اطلاعاتی علاقہ:",
- "Connection to NX2 Station lost. Retrying…": "NX2 Station سے رابطہ ٹوٹ گیا۔ دوبارہ کوشش جاری ہے…"
+ "Connection to NX2 Station lost. Retrying…": "NX2 Station سے رابطہ ٹوٹ گیا۔ دوبارہ کوشش جاری ہے…",
+ ": the wait step must follow a command in '": ": the wait step must follow a command in '",
+ ": the wait step of '": ": the wait step of '",
+ "' must define 'confirm' or 'expect'.": "' must define 'confirm' or 'expect'.",
+ ": 'expect' without 'confirm' must define 'error' in '": ": 'expect' without 'confirm' must define 'error' in '",
+ ": blank text in a wait step of '": ": blank text in a wait step of '"
 }

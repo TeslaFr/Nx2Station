@@ -240,5 +240,10 @@
  "A Host header is required": "ترويسة Host مطلوبة",
  "Connection limit": "حد الاتصالات",
  "System tray:": "منطقة الإشعارات:",
- "Connection to NX2 Station lost. Retrying…": "انقطع الاتصال بـ NX2 Station. جارٍ إعادة المحاولة…"
+ "Connection to NX2 Station lost. Retrying…": "انقطع الاتصال بـ NX2 Station. جارٍ إعادة المحاولة…",
+ ": the wait step must follow a command in '": ": the wait step must follow a command in '",
+ ": the wait step of '": ": the wait step of '",
+ "' must define 'confirm' or 'expect'.": "' must define 'confirm' or 'expect'.",
+ ": 'expect' without 'confirm' must define 'error' in '": ": 'expect' without 'confirm' must define 'error' in '",
+ ": blank text in a wait step of '": ": blank text in a wait step of '"
 }
