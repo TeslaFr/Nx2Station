@@ -43,6 +43,8 @@ scripts:
   # "expect", the chain continues on its own once the success line
   # appears in the exploit's output, and "confirm" is the prompt shown
   # when it does not (Continue runs the launcher anyway, Stop aborts).
+  # Its exec starts with an instruction page that lists the SD card setup
+  # and the upstream brick-risk caution.
   # Hidden variant (visible: false): parsed but kept out of the Scripts
   # menu - flip the flag to use it. kaihen.mjs looks for the unpacked
   # kaiHEN release at ../kaiHEN-20261117.1 from the project root, its
@@ -63,6 +65,17 @@ scripts:
       - name: Boot kaiHEN manually
         pre-exec: npm install
         exec:
+          - page: |
+              ## SD card preparation
+              On top of the usual CivSwitch setup you need:
+              - the kaiHEN release unpacked on your computer, in the SD-shaped
+                layout (`/kaihen/bin/bootstrap.bin`, `/hbmenu.nro`, ...)
+              - a microSD card (fat32 or exfat) inserted in the console;
+                the first run copies hbmenu and the HEN programs to it
+              Beware that the fs vuln can be risky and may corrupt things
+              like your save file: read the upstream BRICK_RISKS doc before
+              continuing.
+              Details and updates: https://github.com/s8n/CivSwitchFS-kaiHEN
           - npm run send -- {IP}
           - confirm: 'Wait for "You just Civ Sevened"'
             expect: "You just Civ Sevened"

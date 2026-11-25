@@ -741,7 +741,7 @@ scripts:
                 .collect::<Vec<_>>(),
             ["Persist chain", "Send payload", "Boot kaiHEN manually"]
         );
-        for cmd in &kaihen.commands {
+        for cmd in kaihen.commands.iter().take(2) {
             assert!(
                 matches!(&cmd.exec[0], CmdSpec::Line(line) if line.starts_with("npm ")),
                 "{cmd:?}"
@@ -749,16 +749,25 @@ scripts:
         }
 
         let boot = &kaihen.commands[2];
-        assert_eq!(boot.exec.len(), 3);
-        assert_eq!(boot.exec[0], CmdSpec::Line("npm run send -- {IP}".into()));
-        let gate = match &boot.exec[1] {
+        assert_eq!(boot.exec.len(), 4);
+        let page = match &boot.exec[0] {
+            CmdSpec::Page(page) => page,
+            other => panic!("expected page, got {other:?}"),
+        };
+        assert!(page.text.contains("SD card preparation"));
+        assert!(
+            page.text
+                .contains("https://github.com/s8n/CivSwitchFS-kaiHEN")
+        );
+        assert_eq!(boot.exec[1], CmdSpec::Line("npm run send -- {IP}".into()));
+        let gate = match &boot.exec[2] {
             CmdSpec::Gate(gate) => gate,
             other => panic!("expected gate, got {other:?}"),
         };
         assert!(gate.confirm.as_deref().unwrap().starts_with("Wait for"));
         assert_eq!(gate.expect.as_deref(), Some("You just Civ Sevened"));
         assert_eq!(
-            boot.exec[2],
+            boot.exec[3],
             CmdSpec::Line("node tools/kaihen.mjs {IP} --dir ../kaiHEN-20261117.1".into())
         );
     }
