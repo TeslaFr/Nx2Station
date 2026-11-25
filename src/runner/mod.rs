@@ -4,6 +4,7 @@ pub mod config;
 pub mod exec;
 pub mod fetch;
 pub mod manifest;
+pub mod markdown;
 pub mod project;
 pub mod runtime;
 pub mod venv;
