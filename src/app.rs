@@ -1267,7 +1267,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
     /// from the script and is shown verbatim; only the actions are translated.
     fn gate_dialog(&mut self, ctx: &egui::Context) {
         let language = self.language;
-        let Status::Waiting { message, token } = self.runner.status() else {
+        let Status::Waiting { message, token, .. } = self.runner.status() else {
             return;
         };
         let (mut confirm, mut stop) = (false, false);
@@ -7363,6 +7363,7 @@ mod tests {
         fake.set_status(Status::Waiting {
             message: "Wait for \"You just Civ Sevened\"".into(),
             token: 41,
+            page: None,
         });
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
@@ -7381,6 +7382,7 @@ mod tests {
         fake.set_status(Status::Waiting {
             message: "Wait for \"You just Civ Sevened\"".into(),
             token: 41,
+            page: None,
         });
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);

@@ -1,7 +1,3 @@
-#![allow(dead_code)]
-// The parser is public for later script-page tasks; silence warnings until
-// the page step is wired into the runner.
-
 use serde::{Deserialize, Serialize};
 
 /// A parsed instruction-page document.
@@ -350,10 +346,6 @@ mod tests {
         Block::Code {
             text: text.to_string(),
         }
-    }
-
-    fn doc(blocks: Vec<Block>) -> Doc {
-        Doc::from_blocks(blocks)
     }
 
     #[test]

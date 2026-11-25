@@ -29,10 +29,12 @@ pub enum Status {
         script: String,
         ip: Ipv4Addr,
     },
-    /// A gate is waiting for the user to confirm that the run may continue.
+    /// A gate or instruction page is waiting for confirmation to continue.
     Waiting {
         message: String,
         token: u64,
+        /// The rendered markdown for a page; gates carry no page payload.
+        page: Option<String>,
     },
     Done {
         code: i32,
@@ -893,8 +895,11 @@ fn run_chain_supported(
                             );
                         }
                         console.push(Stream::Status, message.clone());
-                        *status.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Status::Waiting { message, token };
+                        *status.lock().unwrap_or_else(|e| e.into_inner()) = Status::Waiting {
+                            message,
+                            token,
+                            page: None,
+                        };
                         loop {
                             if stopped(stop) {
                                 confirmation.expected = None;
@@ -923,8 +928,47 @@ fn run_chain_supported(
                     }
                     return Err(error.expect("gate validation requires an error"));
                 }
-                CmdSpec::Page(_) => {
-                    // Runtime rendering of instruction pages is a later task.
+                CmdSpec::Page(page) => {
+                    let rendered = page.text.replace("{IP}", &ip.to_string());
+                    let document = markdown::parse(&rendered);
+                    let message = document
+                        .first_heading()
+                        .unwrap_or("page d'instructions / instruction page shown")
+                        .to_string();
+                    let token = next_gate_token.fetch_add(1, Ordering::SeqCst) + 1;
+                    let (confirmation, wake) = &**confirm;
+                    let mut confirmation = confirmation.lock().unwrap_or_else(|e| e.into_inner());
+                    confirmation.expected = Some(token);
+                    console.push(Stream::Status, message.clone());
+                    *status.lock().unwrap_or_else(|e| e.into_inner()) = Status::Waiting {
+                        message,
+                        token,
+                        page: Some(rendered),
+                    };
+                    loop {
+                        if stopped(stop) {
+                            confirmation.expected = None;
+                            confirmation.confirmed = None;
+                            return Err("stopped".to_string());
+                        }
+                        if confirmation.confirmed == Some(token) {
+                            confirmation.expected = None;
+                            confirmation.confirmed = None;
+                            break;
+                        }
+                        let (next, _) = wake
+                            .wait_timeout(confirmation, POLL)
+                            .unwrap_or_else(|e| e.into_inner());
+                        confirmation = next;
+                    }
+                    drop(confirmation);
+                    if stopped(stop) {
+                        return Err("stopped".to_string());
+                    }
+                    *status.lock().unwrap_or_else(|e| e.into_inner()) = Status::Running {
+                        script: script_label(script, command),
+                        ip,
+                    };
                     continue;
                 }
             };
@@ -1092,7 +1136,7 @@ mod python_choice_tests {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
-    use config::{CmdSpec, Deps, Gate, ScriptCommand, Source};
+    use config::{CmdSpec, Deps, Gate, Page, ScriptCommand, Source};
     use fetch::Fetched;
     use std::collections::HashMap;
     use std::io::Write;
@@ -1218,6 +1262,12 @@ mod tests {
             confirm: confirm.map(str::to_string),
             expect: expect.map(str::to_string),
             error: error.map(str::to_string),
+        })
+    }
+
+    fn page(text: &str) -> CmdSpec {
+        CmdSpec::Page(Page {
+            text: text.to_string(),
         })
     }
 
@@ -1479,7 +1529,7 @@ mod tests {
             Duration::from_secs(10),
         );
         let token = match waiting {
-            Status::Waiting { message, token } => {
+            Status::Waiting { message, token, .. } => {
                 assert_eq!(message, "Wait for it");
                 token
             }
@@ -1555,7 +1605,7 @@ mod tests {
             Duration::from_secs(10),
         );
         assert!(
-            matches!(&waiting, Status::Waiting { message, token: _ } if message == "Wait for it"),
+            matches!(&waiting, Status::Waiting { message, .. } if message == "Wait for it"),
             "the gate must wait before Stop: {waiting:?}"
         );
 
@@ -1618,7 +1668,7 @@ mod tests {
             Duration::from_secs(10),
         );
         let first_token = match first {
-            Status::Waiting { message, token } => {
+            Status::Waiting { message, token, .. } => {
                 assert_eq!(message, "Gate one");
                 token
             }
@@ -1634,7 +1684,7 @@ mod tests {
             Duration::from_secs(10),
         );
         let second_token = match second {
-            Status::Waiting { message, token } => {
+            Status::Waiting { message, token, .. } => {
                 assert_eq!(message, "Gate two");
                 token
             }
@@ -1647,7 +1697,7 @@ mod tests {
         for _ in 0..20 {
             let status = runner.status();
             assert!(
-                matches!(&status, Status::Waiting { message, token } if message == "Gate two" && *token == second_token),
+                matches!(&status, Status::Waiting { message, token, .. } if message == "Gate two" && *token == second_token),
                 "the stale duplicate released gate two: {status:?}"
             );
             thread::sleep(Duration::from_millis(10));
@@ -1699,7 +1749,7 @@ mod tests {
             Duration::from_secs(10),
         );
         let token = match waiting {
-            Status::Waiting { message, token } => {
+            Status::Waiting { message, token, .. } => {
                 assert_eq!(message, "Wait for it");
                 token
             }
@@ -1770,6 +1820,276 @@ mod tests {
                 message: "exec command failed (exit 3): /bin/sh -c 'exit 3'".to_string()
             }
         );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_page_holds_the_chain_for_a_confirmation() {
+        let data = scratch("page-confirm");
+        let runner = Runner::new();
+        let markdown = "# Read me\n\nFollow the steps.";
+        launch_steps(
+            &runner,
+            &data,
+            vec![page(markdown), CmdSpec::Line("/bin/echo done".into())],
+        );
+
+        let waiting = wait_until(
+            &runner,
+            |status| {
+                matches!(
+                    status,
+                    Status::Waiting { .. }
+                        | Status::Done { .. }
+                        | Status::Stopped
+                        | Status::Failed { .. }
+                )
+            },
+            Duration::from_secs(10),
+        );
+        let token = match waiting {
+            Status::Waiting {
+                message,
+                token,
+                page,
+            } => {
+                assert_eq!(message, "Read me");
+                assert_eq!(page.as_deref(), Some(markdown));
+                token
+            }
+            other => panic!("the page must wait for confirmation: {other:?}"),
+        };
+        assert!(runner.active(), "a waiting page keeps the run active");
+        thread::sleep(Duration::from_millis(100));
+        assert!(
+            matches!(runner.status(), Status::Waiting { token: current, .. } if current == token),
+            "a page must not auto-continue"
+        );
+        assert!(
+            !runner
+                .console()
+                .snapshot()
+                .iter()
+                .any(|line| line.stream == Stream::Out && line.text == "done"),
+            "the next command must wait for confirmation"
+        );
+
+        runner.confirm(token);
+        let status = wait_until(
+            &runner,
+            |status| {
+                matches!(status, Status::Done { .. } | Status::Failed { .. }) && !runner.active()
+            },
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        let lines = runner.console().snapshot();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.stream == Stream::Status && line.text == "Read me"),
+            "the page one-liner must be logged: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.stream == Stream::Out && line.text == "done"),
+            "confirming must resume the chain: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_page_without_a_heading_shows_the_generic_line() {
+        let data = scratch("page-without-heading");
+        let runner = Runner::new();
+        launch_steps(&runner, &data, vec![page("Just one paragraph.")]);
+
+        let waiting = wait_until(
+            &runner,
+            |status| {
+                matches!(
+                    status,
+                    Status::Waiting { .. } | Status::Done { .. } | Status::Failed { .. }
+                )
+            },
+            Duration::from_secs(10),
+        );
+        let token = match waiting {
+            Status::Waiting { message, token, .. } => {
+                assert_eq!(message, "page d'instructions / instruction page shown");
+                token
+            }
+            other => panic!("the page must wait for confirmation: {other:?}"),
+        };
+        runner.confirm(token);
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_page_as_the_first_step_runs_before_any_command() {
+        let data = scratch("page-first-step");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![
+                page("# First\n\nRead this."),
+                CmdSpec::Line("/bin/echo after-page".into()),
+            ],
+        );
+
+        let waiting = wait_until(
+            &runner,
+            |status| {
+                matches!(
+                    status,
+                    Status::Waiting { .. } | Status::Done { .. } | Status::Failed { .. }
+                )
+            },
+            Duration::from_secs(10),
+        );
+        let token = match waiting {
+            Status::Waiting { token, .. } => token,
+            other => panic!("the first step must be the waiting page: {other:?}"),
+        };
+        assert!(
+            !runner
+                .console()
+                .snapshot()
+                .iter()
+                .any(|line| line.stream == Stream::Out && line.text == "after-page"),
+            "the command must not run before the page is confirmed"
+        );
+
+        runner.confirm(token);
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        assert!(
+            runner
+                .console()
+                .snapshot()
+                .iter()
+                .any(|line| line.stream == Stream::Out && line.text == "after-page"),
+            "the command must run after the page is confirmed"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_page_gets_the_ip_substituted() {
+        let data = scratch("page-render-ip");
+        let runner = Runner::new();
+        launch_steps(&runner, &data, vec![page("## Node {IP}\n\nBody {IP}")]);
+
+        let waiting = wait_until(
+            &runner,
+            |status| {
+                matches!(
+                    status,
+                    Status::Waiting { .. } | Status::Done { .. } | Status::Failed { .. }
+                )
+            },
+            Duration::from_secs(10),
+        );
+        let token = match waiting {
+            Status::Waiting {
+                message,
+                token,
+                page,
+            } => {
+                assert_eq!(message, "Node 127.0.0.1");
+                assert_eq!(page.as_deref(), Some("## Node 127.0.0.1\n\nBody 127.0.0.1"));
+                token
+            }
+            other => panic!("the page must wait for confirmation: {other:?}"),
+        };
+        runner.confirm(token);
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn stopping_while_a_page_waits_ends_the_run_stopped() {
+        let data = scratch("page-stop");
+        let runner = Runner::new();
+        launch_steps(
+            &runner,
+            &data,
+            vec![page("# Wait"), CmdSpec::Line("/bin/echo never".into())],
+        );
+        let waiting = wait_until(
+            &runner,
+            |status| {
+                matches!(
+                    status,
+                    Status::Waiting { .. }
+                        | Status::Done { .. }
+                        | Status::Stopped
+                        | Status::Failed { .. }
+                )
+            },
+            Duration::from_secs(10),
+        );
+        assert!(
+            matches!(waiting, Status::Waiting { .. }),
+            "the page must wait before Stop: {waiting:?}"
+        );
+
+        runner.stop();
+        let status = wait_until(
+            &runner,
+            |status| {
+                matches!(
+                    status,
+                    Status::Done { .. } | Status::Stopped | Status::Failed { .. }
+                ) && !runner.active()
+            },
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Stopped);
+        assert!(!runner.active());
+        assert!(
+            !runner
+                .console()
+                .snapshot()
+                .iter()
+                .any(|line| line.text.contains("never")),
+            "stopping a page must skip the remaining commands"
+        );
+
+        runner
+            .launch(
+                script(&[], &["/bin/echo restarted"], &[]),
+                None,
+                Ipv4Addr::LOCALHOST,
+                data.clone(),
+                false,
+                false,
+                fetch(),
+            )
+            .unwrap();
+        let status = wait_until(
+            &runner,
+            |status| matches!(status, Status::Done { .. } | Status::Failed { .. }),
+            Duration::from_secs(10),
+        );
+        assert_eq!(status, Status::Done { code: 0 });
         let _ = std::fs::remove_dir_all(&data);
     }
 

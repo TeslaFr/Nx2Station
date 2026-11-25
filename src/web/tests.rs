@@ -668,6 +668,7 @@ fn the_waiting_status_carries_the_prompt() {
     *fake.status.lock().unwrap() = Status::Waiting {
         message: "Wait for it".into(),
         token: 41,
+        page: None,
     };
     core.lock().unwrap().set_runner(fake);
     let run = answer(&core, "GET", "/api/state", "")["run"].clone();
@@ -684,6 +685,7 @@ fn confirm_script_reaches_the_runner() {
     *fake.status.lock().unwrap() = Status::Waiting {
         message: "Wait for it".into(),
         token: 41,
+        page: None,
     };
     core.lock().unwrap().set_runner(fake.clone());
     assert_eq!(
