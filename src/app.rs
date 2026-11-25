@@ -1263,18 +1263,99 @@ crate::ui::directed(ui, language.rtl(), |ui| {
             self.pending_run = None;
         }
     }
-    /// Prompt for the gate that is holding the current run. Its text comes
-    /// from the script and is shown verbatim; only the actions are translated.
+    /// Prompt for the gate or render the instruction page holding the current
+    /// run. Gate text is shown verbatim; only the actions are translated.
     fn gate_dialog(&mut self, ctx: &egui::Context) {
         let language = self.language;
-        let Status::Waiting { message, token, .. } = self.runner.status() else {
+        let Status::Waiting {
+            message,
+            token,
+            page,
+        } = self.runner.status()
+        else {
             return;
         };
         let (mut confirm, mut stop) = (false, false);
         egui::Modal::new(egui::Id::unique("gate_wait")).show(ctx, |ui| {
             ui.set_max_width(460.0);
             crate::ui::directed(ui, language.rtl(), |ui| {
-                ui.label(&message);
+                match page {
+                    None => {
+                        ui.label(&message);
+                    }
+                    Some(raw) => {
+                        fn show_spans(
+                            ui: &mut egui::Ui,
+                            spans: Vec<runner::markdown::Span>,
+                            size: Option<f32>,
+                            strong: bool,
+                            bullet: bool,
+                        ) {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                if bullet {
+                                    ui.label("- ");
+                                }
+                                let styled = |text: &str| {
+                                    let mut text = RichText::new(text);
+                                    if let Some(size) = size {
+                                        text = text.size(size);
+                                    }
+                                    if strong {
+                                        text = text.strong();
+                                    }
+                                    text
+                                };
+                                for span in spans {
+                                    match span {
+                                        runner::markdown::Span::Text(text) => {
+                                            ui.label(styled(&text));
+                                        }
+                                        runner::markdown::Span::Bold(text) => {
+                                            ui.label(styled(&text).strong());
+                                        }
+                                        runner::markdown::Span::Code(text) => {
+                                            ui.label(styled(&text).monospace());
+                                        }
+                                        runner::markdown::Span::Link { text, url } => {
+                                            let link = ui.add(egui::Link::new(text));
+                                            if link.clicked() {
+                                                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                        }
+
+                        egui::ScrollArea::vertical()
+                            .max_height(400.0)
+                            .show(ui, |ui| {
+                                for block in runner::markdown::parse(&raw).blocks {
+                                    match block {
+                                        runner::markdown::Block::Heading { level, spans } => {
+                                            let size = match level {
+                                                1 => 24.0,
+                                                2 => 20.0,
+                                                _ => 18.0,
+                                            };
+                                            show_spans(ui, spans, Some(size), true, false);
+                                        }
+                                        runner::markdown::Block::Para { spans } => {
+                                            show_spans(ui, spans, None, false, false);
+                                        }
+                                        runner::markdown::Block::Bullet { spans } => {
+                                            show_spans(ui, spans, None, false, true);
+                                        }
+                                        runner::markdown::Block::Code { text } => {
+                                            ui.monospace(text);
+                                        }
+                                    }
+                                    ui.add_space(4.0);
+                                }
+                            });
+                    }
+                }
                 ui.add_space(8.0);
                 ui.with_layout(crate::ui::trailing(ui), |ui| {
                     let colors = crate::ui::palette(ui);
@@ -7371,6 +7452,32 @@ mod tests {
         assert!(find(&out, "Wait for \"You just Civ Sevened\"").is_some());
         assert!(find(&out, "Continuer").is_some());
         assert!(app.runner.active());
+        click(&mut app, &ctx, find(&out, "Continuer").unwrap().center());
+        assert_eq!(fake.confirm_count(), 1);
+        assert_eq!(fake.confirm_tokens(), vec![41]);
+    }
+    #[test]
+    fn a_waiting_page_renders_blocks_and_links_and_continue_confirms() {
+        let fake = Arc::new(FakeRunner::default());
+        let (mut app, _) = fake_app(fake.clone());
+        let page = "## Prepare the SD card\n\n- Insert the card\n\nRead [the preparation guide](https://example.com/prepare).";
+        fake.set_status(Status::Waiting {
+            message: "SD card preparation".into(),
+            token: 41,
+            page: Some(page.into()),
+        });
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        for text in [
+            "Prepare the SD card",
+            "Insert the card",
+            "the preparation guide",
+        ] {
+            assert!(find(&out, text).is_some(), "Missing: {text}");
+        }
+        assert!(find(&out, page).is_none(), "Raw markdown must not render");
+        assert!(find(&out, "[the preparation guide](https://example.com/prepare)").is_none());
         click(&mut app, &ctx, find(&out, "Continuer").unwrap().center());
         assert_eq!(fake.confirm_count(), 1);
         assert_eq!(fake.confirm_tokens(), vec![41]);
