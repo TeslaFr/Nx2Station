@@ -759,6 +759,10 @@ scripts:
             page.text
                 .contains("https://github.com/s8n/CivSwitchFS-kaiHEN")
         );
+        assert!(
+            page.text
+                .contains("[CivSwitchFS-kaiHEN](https://github.com/s8n/CivSwitchFS-kaiHEN)")
+        );
         assert_eq!(boot.exec[1], CmdSpec::Line("npm run send -- {IP}".into()));
         let gate = match &boot.exec[2] {
             CmdSpec::Gate(gate) => gate,

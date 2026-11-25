@@ -75,7 +75,7 @@ scripts:
               Beware that the fs vuln can be risky and may corrupt things
               like your save file: read the upstream BRICK_RISKS doc before
               continuing.
-              Details and updates: https://github.com/s8n/CivSwitchFS-kaiHEN
+              Details and updates: [CivSwitchFS-kaiHEN](https://github.com/s8n/CivSwitchFS-kaiHEN)
           - npm run send -- {IP}
           - confirm: 'Wait for "You just Civ Sevened"'
             expect: "You just Civ Sevened"
