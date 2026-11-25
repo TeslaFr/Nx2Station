@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A parsed instruction-page document.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Doc {
     pub blocks: Vec<Block>,
     #[serde(skip)]
@@ -13,6 +13,19 @@ pub struct Doc {
 }
 
 impl Doc {
+    fn from_blocks(blocks: Vec<Block>) -> Self {
+        let first_heading = blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Heading { spans, .. } => Some(concat_span_text(spans)),
+                _ => None,
+            })
+            .unwrap_or_default();
+        Doc {
+            blocks,
+            first_heading,
+        }
+    }
     /// Every link URL in document order, used for config validation.
     pub fn urls(&self) -> Vec<&str> {
         let mut out = Vec::new();
@@ -42,6 +55,20 @@ impl Doc {
     }
 }
 
+impl<'de> Deserialize<'de> for Doc {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            blocks: Vec<Block>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        Ok(Doc::from_blocks(wire.blocks))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Block {
     Heading { level: u8, spans: Vec<Span> },
@@ -62,17 +89,13 @@ pub enum Span {
 pub fn parse(text: &str) -> Doc {
     let text = text.trim();
     if text.is_empty() {
-        return Doc {
-            blocks: Vec::new(),
-            first_heading: String::new(),
-        };
+        return Doc::from_blocks(Vec::new());
     }
 
     let mut blocks: Vec<Block> = Vec::new();
     let mut para_text = String::new();
     let mut code_text = String::new();
     let mut in_code = false;
-    let mut first_heading: Option<String> = None;
     let mut first_para_line = true;
     let mut first_code_line = true;
 
@@ -111,9 +134,6 @@ pub fn parse(text: &str) -> Doc {
         if let Some((level, rest)) = parse_heading_prefix(line) {
             flush_para(&mut blocks, &mut para_text, &mut first_para_line);
             let spans = parse_inline(rest);
-            if first_heading.is_none() {
-                first_heading = Some(concat_span_text(&spans));
-            }
             blocks.push(Block::Heading { level, spans });
             continue;
         }
@@ -139,10 +159,7 @@ pub fn parse(text: &str) -> Doc {
         flush_para(&mut blocks, &mut para_text, &mut first_para_line);
     }
 
-    Doc {
-        blocks,
-        first_heading: first_heading.unwrap_or_default(),
-    }
+    Doc::from_blocks(blocks)
 }
 
 fn concat_span_text(spans: &[Span]) -> String {
@@ -336,17 +353,7 @@ mod tests {
     }
 
     fn doc(blocks: Vec<Block>) -> Doc {
-        let first_heading = blocks
-            .iter()
-            .find_map(|block| match block {
-                Block::Heading { spans, .. } => Some(concat_span_text(spans)),
-                _ => None,
-            })
-            .unwrap_or_default();
-        Doc {
-            blocks,
-            first_heading,
-        }
+        Doc::from_blocks(blocks)
     }
 
     #[test]
@@ -425,20 +432,8 @@ mod tests {
 
     #[test]
     fn empty_or_whitespace_input_yields_empty_doc() {
-        assert_eq!(
-            parse(""),
-            Doc {
-                blocks: Vec::new(),
-                first_heading: String::new(),
-            }
-        );
-        assert_eq!(
-            parse("   \n\t\n "),
-            Doc {
-                blocks: Vec::new(),
-                first_heading: String::new(),
-            }
-        );
+        assert_eq!(parse(""), Doc::from_blocks(Vec::new()));
+        assert_eq!(parse("   \n\t\n "), Doc::from_blocks(Vec::new()));
     }
 
     #[test]
@@ -507,5 +502,37 @@ mod tests {
         let input = "[a](http://a) [b](http://b)\n- [c](http://c)";
         let parsed = parse(input);
         assert_eq!(parsed.urls(), vec!["http://a", "http://b", "http://c"]);
+    }
+
+    #[test]
+    fn serde_round_trip_rebuilds_first_heading() {
+        let original = parse("# Title\nbody [link](http://x.y)");
+        let json = serde_json::to_string(&original).unwrap();
+        assert!(!json.contains("first_heading"));
+        let round_trip: Doc = serde_json::from_str(&json).unwrap();
+        assert_eq!(round_trip.first_heading(), Some("Title"));
+        assert_eq!(round_trip.urls(), vec!["http://x.y"]);
+        assert_eq!(original, round_trip);
+    }
+
+    #[test]
+    fn fence_with_info_string_closes_at_next_fence() {
+        let input = "```yaml\nkey: value\n```\nafter";
+        let parsed = parse(input);
+        assert_eq!(
+            parsed.blocks,
+            vec![code_block("key: value"), para(vec![text("after")]),]
+        );
+    }
+
+    #[test]
+    fn empty_heading_yields_no_first_heading() {
+        let input = "# \nparagraph";
+        let parsed = parse(input);
+        assert_eq!(
+            parsed.blocks,
+            vec![heading(1, vec![]), para(vec![text("paragraph")])]
+        );
+        assert_eq!(parsed.first_heading(), None);
     }
 }
