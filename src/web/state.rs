@@ -651,13 +651,23 @@ impl Core {
             .collect();
         let rule_json =
             |rule: &DnsRule| json!({"pattern": rule.pattern, "subdomains": rule.subdomains});
-        let (run, run_detail, waiting_token) = match self.runner.status() {
-            Status::Idle => ("idle", String::new(), None),
-            Status::Running { script, ip } => ("running", format!("{script} ({ip})"), None),
-            Status::Waiting { message, token, .. } => ("waiting", message.clone(), Some(token)),
-            Status::Done { code } => ("done", code.to_string(), None),
-            Status::Stopped => ("stopped", String::new(), None),
-            Status::Failed { message } => ("failed", language.message(&message), None),
+        let (run, run_detail, waiting_token, page) = match self.runner.status() {
+            Status::Idle => ("idle", String::new(), None, None),
+            Status::Running { script, ip } => ("running", format!("{script} ({ip})"), None, None),
+            Status::Waiting {
+                message,
+                token,
+                page,
+            } => (
+                "waiting",
+                message.clone(),
+                Some(token),
+                page.as_deref()
+                    .map(|text| serde_json::to_value(runner::markdown::parse(text)).unwrap()),
+            ),
+            Status::Done { code } => ("done", code.to_string(), None, None),
+            Status::Stopped => ("stopped", String::new(), None, None),
+            Status::Failed { message } => ("failed", language.message(&message), None, None),
         };
         let console: Vec<Value> = self
             .runner
@@ -728,7 +738,7 @@ impl Core {
                         .collect::<Vec<_>>(),
                 }))
                 .collect::<Vec<_>>(),
-            "run": {"status": run, "detail": run_detail, "active": self.runner.active(), "waiting_token": waiting_token},
+            "run": {"status": run, "detail": run_detail, "active": self.runner.active(), "waiting_token": waiting_token, "page": page},
             "console": console,
             "language": self.saved.language.map(Language::code),
             "theme": self.saved.theme,

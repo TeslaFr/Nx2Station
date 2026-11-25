@@ -694,3 +694,48 @@ fn confirm_script_reaches_the_runner() {
     );
     assert_eq!(*fake.confirms.lock().unwrap(), vec![41]);
 }
+
+#[test]
+fn a_waiting_page_serves_its_parsed_doc() {
+    let core = Mutex::new(core("scripts-waiting-page"));
+    let fake = Arc::new(FakeRunner::default());
+    *fake.status.lock().unwrap() = Status::Waiting {
+        message: "Preparation".into(),
+        token: 7,
+        page: Some("# Preparation\n\nRead [the guide](https://example.com/guide).".into()),
+    };
+    core.lock().unwrap().set_runner(fake);
+    let run = answer(&core, "GET", "/api/state", "")["run"].clone();
+    assert_eq!(run["status"], "waiting");
+    assert_eq!(run["detail"], "Preparation");
+    assert_eq!(run["waiting_token"], 7);
+    assert_eq!(
+        run["page"]["blocks"][0],
+        json!({"Heading": {"level": 1, "spans": [{"Text": "Preparation"}]}})
+    );
+    assert_eq!(
+        run["page"]["blocks"][1],
+        json!({"Para": {"spans": [
+            {"Text": "Read "},
+            {"Link": {"text": "the guide", "url": "https://example.com/guide"}},
+            {"Text": "."},
+        ]}})
+    );
+}
+
+#[test]
+fn confirm_script_is_unchanged_for_pages() {
+    let core = Mutex::new(core("scripts-confirm-page"));
+    let fake = Arc::new(FakeRunner::default());
+    *fake.status.lock().unwrap() = Status::Waiting {
+        message: "Preparation".into(),
+        token: 7,
+        page: Some("# Preparation\n\nRead [the guide](https://example.com/guide).".into()),
+    };
+    core.lock().unwrap().set_runner(fake.clone());
+    assert_eq!(
+        answer(&core, "POST", "/api/confirm_script", r#"{"token":7}"#),
+        json!({"ok": true})
+    );
+    assert_eq!(*fake.confirms.lock().unwrap(), vec![7]);
+}

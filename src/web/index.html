@@ -462,28 +462,58 @@ function runScript(script, command, ip, update) {
   if (script.confirmed) { ui.consoleClosed = false; act("run_script", body); rerender(); }
   else openDialog("runConfirm", { script, command, ip, update });
 }
+function renderPage(doc) {
+  const spans = items => items.map(span => {
+    if (span.Text !== undefined) return span.Text;
+    if (span.Bold !== undefined) return h("b", {}, span.Bold);
+    if (span.Code !== undefined) return h("code", {}, span.Code);
+    if (span.Link) return h("a", { href: span.Link.url, target: "_blank", rel: "noopener" }, span.Link.text);
+    return null;
+  });
+  const nodes = [];
+  let bullets = [];
+  const flushBullets = () => {
+    if (bullets.length) nodes.push(h("ul", {}, bullets));
+    bullets = [];
+  };
+  for (const block of doc.blocks) {
+    if (block.Bullet) {
+      bullets.push(h("li", {}, spans(block.Bullet.spans)));
+      continue;
+    }
+    flushBullets();
+    if (block.Heading) nodes.push(h("h3", {}, spans(block.Heading.spans)));
+    else if (block.Para) nodes.push(h("p", {}, spans(block.Para.spans)));
+    else if (block.Code) nodes.push(h("pre", {}, block.Code.text));
+  }
+  flushBullets();
+  return nodes;
+}
 function renderConsole() {
   const el = document.getElementById("console");
   const visible = (S.run.status !== "idle" || S.console.length) && !ui.consoleClosed;
   el.hidden = !visible;
   if (!visible) { shown.console = undefined; return; }
   const detail = { running: S.run.detail, waiting: S.run.detail, done: `${t("Finished, exit")} ${S.run.detail}`, stopped: t("Run stopped"), failed: S.run.detail, idle: "" }[S.run.status];
-  const before = el.querySelector("pre");
+  const before = el.querySelector("pre.mono");
   const pinned = !before || before.scrollTop + before.clientHeight >= before.scrollHeight - 8;
   region("console", [code, S.run, S.console.length], () => h("div", {},
     h("div", { class: "row" }, h("h2", {}, t("Console")), h("span", { class: "grow" }, detail),
       h("button", { onclick: () => { ui.consoleClosed = true; act("clear_console"); } }, t("Close")),
       h("button", { disabled: !S.run.active, onclick: () => act("stop_script") }, t("Stop"))),
-    S.run.status === "waiting" ? h("div", { class: "row" },
-      h("span", { class: "grow" }, S.run.detail),
-      h("button", { disabled: ui.gateConfirmed === S.run.waiting_token, onclick: () => {
-        const token = S.run.waiting_token;
-        ui.gateConfirmed = token;
-        act("confirm_script", { token });
-        rerender();
-      } }, t("Continue"))) : null,
+    S.run.status === "waiting" ? [
+      S.run.page ? h("div", { class: "stack" }, renderPage(S.run.page)) : null,
+      h("div", { class: "row" },
+        h("span", { class: "grow" }, S.run.page ? null : S.run.detail),
+        h("button", { disabled: ui.gateConfirmed === S.run.waiting_token, onclick: () => {
+          const token = S.run.waiting_token;
+          ui.gateConfirmed = token;
+          act("confirm_script", { token });
+          rerender();
+        } }, t("Continue"))),
+    ] : null,
     h("pre", { class: "mono" }, S.console.map(line => h("div", { class: line.stream === "err" ? "err" : line.stream === "status" ? "muted" : "" }, line.text)))));
-  const after = el.querySelector("pre");
+  const after = el.querySelector("pre.mono");
   if (after && pinned) after.scrollTop = after.scrollHeight;
 }
 
