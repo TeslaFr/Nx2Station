@@ -524,9 +524,11 @@ fn check_gates(
 }
 
 /// Whether a URL starts with http:// or https://, case-insensitively.
+/// Compared on bytes so multi-byte characters in the host cannot panic.
 fn is_http_url(url: &str) -> bool {
-    url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://")
-        || url.len() >= 7 && url[..7].eq_ignore_ascii_case("http://")
+    let bytes = url.as_bytes();
+    bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://")
+        || bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"http://")
 }
 
 fn parse_python(name: &str, version: Version) -> Result<(u32, u32), String> {
@@ -1185,6 +1187,10 @@ scripts:
                 "example.com",
                 "    repo: https://x\n    exec:\n      - page: \"[x](example.com)\"\n",
             ),
+            (
+                "ftp://☃",
+                "    repo: https://x\n    exec:\n      - page: \"[x](ftp://☃)\"\n",
+            ),
         ] {
             assert_eq!(
                 one(body).unwrap_err(),
@@ -1214,7 +1220,14 @@ scripts:
 
     #[test]
     fn http_links_pass() {
-        for url in ["http://ok", "https://ok", "HTTP://OK", "HTTPS://OK"] {
+        for url in [
+            "http://ok",
+            "https://ok",
+            "HTTP://OK",
+            "HTTPS://OK",
+            "http://中文.com",
+            "https://中文.com",
+        ] {
             let body = format!("    repo: https://x\n    exec:\n      - page: \"[x]({url})\"\n");
             assert!(one(&body).is_ok(), "{body}");
             let body = format!(
