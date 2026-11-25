@@ -673,6 +673,17 @@ const ERROR_TEXT: &[(&str, &str)] = &[
         " : texte vide dans une étape d'attente de '",
         ": blank text in a wait step of '",
     ),
+    // Instruction-page validation errors, composed the same way as the
+    // named-command and wait-gate errors above.
+    (
+        " : texte vide dans une page d'instructions de '",
+        ": blank text in an instruction page of '",
+    ),
+    (" : lien non-http '", ": non-http link '"),
+    (
+        "' dans une page d'instructions de '",
+        "' in an instruction page of '",
+    ),
     (
         "Adresse IPv4 de l'équipement invalide.",
         "Invalid device IPv4 address.",

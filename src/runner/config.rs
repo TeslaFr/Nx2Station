@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+use crate::runner::markdown;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
     pub id: String,
@@ -51,14 +53,22 @@ pub struct Gate {
     pub error: Option<String>,
 }
 
+/// An instruction page shown between command lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    pub text: String,
+}
+
 /// One line of a command's phase: a plain command, a mapping naming its
-/// working directory, or a wait gate. `parts()` is only meaningful for
-/// command lines; a gate is matched on the variant.
+/// working directory, a wait gate, or an instruction page. `parts()` is
+/// only meaningful for command lines; gates and pages are matched on the
+/// variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CmdSpec {
     Line(String),
     WithDir { cmd: String, dir: Option<String> },
     Gate(Gate),
+    Page(Page),
 }
 
 impl CmdSpec {
@@ -66,7 +76,9 @@ impl CmdSpec {
         match self {
             CmdSpec::Line(cmd) => (cmd, None),
             CmdSpec::WithDir { cmd, dir } => (cmd, dir.as_deref()),
-            CmdSpec::Gate(_) => panic!("parts() is only meaningful for command lines"),
+            CmdSpec::Gate(_) | CmdSpec::Page(_) => {
+                panic!("parts() is only meaningful for command lines")
+            }
         }
     }
 }
@@ -106,6 +118,7 @@ impl RawSteps {
 enum RawFlatStep {
     Line(String),
     Gate(RawGate),
+    Page(RawPage),
 }
 
 impl From<RawFlatStep> for CmdSpec {
@@ -113,6 +126,7 @@ impl From<RawFlatStep> for CmdSpec {
         match step {
             RawFlatStep::Line(line) => CmdSpec::Line(line),
             RawFlatStep::Gate(gate) => CmdSpec::Gate(gate.into()),
+            RawFlatStep::Page(page) => CmdSpec::Page(page.into()),
         }
     }
 }
@@ -136,6 +150,19 @@ impl From<RawGate> for Gate {
     }
 }
 
+/// An instruction page as written in the YAML.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPage {
+    page: String,
+}
+
+impl From<RawPage> for Page {
+    fn from(page: RawPage) -> Self {
+        Self { text: page.page }
+    }
+}
+
 /// One phase of a named command: a single line or a list, each entry either
 /// a plain command, a `{ cmd, dir }` mapping, or a wait gate. The list comes
 /// first: a sequence must never reach the mapping variant, which would read
@@ -156,13 +183,15 @@ impl RawCmdSteps {
     }
 }
 
-/// A command line or a wait gate, as written in a named command's phase.
+/// A command line, a wait gate, or an instruction page, as written in a
+/// named command's phase.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RawCmdSpec {
     Line(String),
     Map(RawCmdDir),
     Gate(RawGate),
+    Page(RawPage),
 }
 
 impl From<RawCmdSpec> for CmdSpec {
@@ -171,6 +200,7 @@ impl From<RawCmdSpec> for CmdSpec {
             RawCmdSpec::Line(line) => CmdSpec::Line(line),
             RawCmdSpec::Map(RawCmdDir { cmd, dir }) => CmdSpec::WithDir { cmd, dir },
             RawCmdSpec::Gate(gate) => CmdSpec::Gate(gate.into()),
+            RawCmdSpec::Page(page) => CmdSpec::Page(page.into()),
         }
     }
 }
@@ -281,7 +311,7 @@ fn convert(raw: RawScript) -> Result<Script, String> {
             for (phase, steps) in [("pre-exec", &pre), ("exec", &exec), ("post-exec", &post)] {
                 if steps.iter().any(|spec| match spec {
                     CmdSpec::Line(cmd) | CmdSpec::WithDir { cmd, .. } => cmd.trim().is_empty(),
-                    CmdSpec::Gate(_) => false,
+                    CmdSpec::Gate(_) | CmdSpec::Page(_) => false,
                 }) {
                     return Err(format!("Script '{name}': blank command in '{phase}'"));
                 }
@@ -352,7 +382,7 @@ fn convert_command(
     for (phase, specs) in [("pre-exec", &pre), ("exec", &exec), ("post-exec", &post)] {
         if specs.iter().any(|spec| match spec {
             CmdSpec::Line(cmd) | CmdSpec::WithDir { cmd, .. } => cmd.trim().is_empty(),
-            CmdSpec::Gate(_) => false,
+            CmdSpec::Gate(_) | CmdSpec::Page(_) => false,
         }) {
             return Err(format!(
                 "Script '{script_name}' : commande vide dans '{phase}' de '{name}'."
@@ -396,8 +426,9 @@ fn check_dir(script_name: &str, command_name: &str, dir: &str) -> Result<(), Str
 }
 
 /// Walks the concatenated phase sequence of one command and enforces the
-/// gate placement rule and the per-gate content rules. Flat scripts report
-/// in English; named commands report in French so the interface can translate.
+/// gate placement rule, the per-gate content rules, and the instruction-page
+/// rules. Flat scripts report in English; named commands report in French so
+/// the interface can translate.
 fn check_gates(
     script_name: &str,
     command_name: Option<&str>,
@@ -461,10 +492,41 @@ fn check_gates(
                 }
                 previous_was_command = false;
             }
+            CmdSpec::Page(page) => {
+                if page.text.trim().is_empty() {
+                    return Err(match command_name {
+                        Some(command) => format!(
+                            "Script '{script_name}' : texte vide dans une page d'instructions de '{command}'."
+                        ),
+                        None => {
+                            format!("Script '{script_name}': blank text in an instruction page.")
+                        }
+                    });
+                }
+                for url in markdown::parse(&page.text).urls() {
+                    if !is_http_url(url) {
+                        return Err(match command_name {
+                            Some(command) => format!(
+                                "Script '{script_name}' : lien non-http '{url}' dans une page d'instructions de '{command}'."
+                            ),
+                            None => format!(
+                                "Script '{script_name}': non-http link '{url}' in an instruction page."
+                            ),
+                        });
+                    }
+                }
+                previous_was_command = false;
+            }
             _ => previous_was_command = true,
         }
     }
     Ok(())
+}
+
+/// Whether a URL starts with http:// or https://, case-insensitively.
+fn is_http_url(url: &str) -> bool {
+    url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://")
+        || url.len() >= 7 && url[..7].eq_ignore_ascii_case("http://")
 }
 
 fn parse_python(name: &str, version: Version) -> Result<(u32, u32), String> {
@@ -1059,5 +1121,170 @@ scripts:
         let err =
             one("    repo: https://x\n    exec:\n      - cmd: x\n        dir: y\n").unwrap_err();
         assert!(err.contains("Invalid scripts.yaml"), "{err}");
+    }
+
+    #[test]
+    fn pages_parse_in_both_forms() {
+        let flat = one(
+            "    repo: https://x\n    exec:\n      - echo start\n      - page: \"# Title\\nbody\"\n",
+        )
+        .unwrap();
+        let page = match &flat.commands[0].exec[1] {
+            CmdSpec::Page(page) => page,
+            other => panic!("expected page, got {other:?}"),
+        };
+        assert_eq!(page.text, "# Title\nbody");
+
+        let named = one(
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - echo start\n          - page: \"# Title\\nbody\"\n",
+        )
+        .unwrap();
+        let page = match &named.commands[0].exec[1] {
+            CmdSpec::Page(page) => page,
+            other => panic!("expected page, got {other:?}"),
+        };
+        assert_eq!(page.text, "# Title\nbody");
+    }
+
+    #[test]
+    fn a_blank_page_is_rejected() {
+        for body in [
+            "    repo: https://x\n    exec:\n      - page: \"\"\n",
+            "    repo: https://x\n    exec:\n      - page: \"   \"\n",
+        ] {
+            assert_eq!(
+                one(body).unwrap_err(),
+                "Script 'T': blank text in an instruction page.",
+                "{body}"
+            );
+        }
+        for body in [
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - page: \"\"\n",
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - page: \"   \"\n",
+        ] {
+            assert_eq!(
+                one(body).unwrap_err(),
+                "Script 'T' : texte vide dans une page d'instructions de 'build'.",
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn non_http_links_are_rejected() {
+        for (url, body) in [
+            (
+                "ftp://bad",
+                "    repo: https://x\n    exec:\n      - page: \"[x](ftp://bad)\"\n",
+            ),
+            (
+                "javascript:alert",
+                "    repo: https://x\n    exec:\n      - page: \"[x](javascript:alert)\"\n",
+            ),
+            (
+                "example.com",
+                "    repo: https://x\n    exec:\n      - page: \"[x](example.com)\"\n",
+            ),
+        ] {
+            assert_eq!(
+                one(body).unwrap_err(),
+                format!("Script 'T': non-http link '{url}' in an instruction page."),
+                "{body}"
+            );
+        }
+        for (url, body) in [
+            (
+                "ftp://bad",
+                "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - page: \"[x](ftp://bad)\"\n",
+            ),
+            (
+                "file:///etc/passwd",
+                "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - page: \"[x](file:///etc/passwd)\"\n",
+            ),
+        ] {
+            assert_eq!(
+                one(body).unwrap_err(),
+                format!(
+                    "Script 'T' : lien non-http '{url}' dans une page d'instructions de 'build'."
+                ),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn http_links_pass() {
+        for url in ["http://ok", "https://ok", "HTTP://OK", "HTTPS://OK"] {
+            let body = format!("    repo: https://x\n    exec:\n      - page: \"[x]({url})\"\n");
+            assert!(one(&body).is_ok(), "{body}");
+            let body = format!(
+                "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - page: \"[x]({url})\"\n"
+            );
+            assert!(one(&body).is_ok(), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_gate_directly_after_a_page_is_rejected() {
+        // Flat form: gate directly after a page.
+        let err =
+            one("    repo: https://x\n    exec:\n      - page: \"x\"\n      - confirm: Wait\n")
+                .unwrap_err();
+        assert_eq!(err, "Script 'T': the wait step must follow a command.");
+        // Flat form: command, page, gate.
+        let err = one(
+            "    repo: https://x\n    exec:\n      - echo a\n      - page: \"x\"\n      - confirm: Wait\n",
+        )
+        .unwrap_err();
+        assert_eq!(err, "Script 'T': the wait step must follow a command.");
+
+        // Commands form: gate directly after a page.
+        let err = one(
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - page: \"x\"\n          - confirm: Wait\n",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "Script 'T' : l'étape d'attente doit suivre une commande dans 'build'."
+        );
+        // Commands form: command, page, gate.
+        let err = one(
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - echo a\n          - page: \"x\"\n          - confirm: Wait\n",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "Script 'T' : l'étape d'attente doit suivre une commande dans 'build'."
+        );
+    }
+
+    #[test]
+    fn consecutive_pages_and_pages_first_are_allowed() {
+        // First step is a page, followed by another page.
+        let ok = one(
+            "    repo: https://x\n    exec:\n      - page: \"a\"\n      - page: \"b\"\n      - echo c\n",
+        )
+        .unwrap();
+        assert!(matches!(ok.commands[0].exec[0], CmdSpec::Page(_)));
+        assert!(matches!(ok.commands[0].exec[1], CmdSpec::Page(_)));
+        // Page after a gate is allowed.
+        let ok = one(
+            "    repo: https://x\n    exec:\n      - echo a\n      - confirm: Wait\n      - page: \"x\"\n",
+        )
+        .unwrap();
+        assert!(matches!(ok.commands[0].exec[2], CmdSpec::Page(_)));
+    }
+
+    #[test]
+    fn unknown_keys_inside_pages_are_reported() {
+        for body in [
+            "    repo: https://x\n    exec:\n      - page: x\n        oops: y\n",
+            "    repo: https://x\n    commands:\n      - name: build\n        exec:\n          - page: x\n            oops: y\n",
+        ] {
+            assert!(
+                one(body).unwrap_err().contains("Invalid scripts.yaml"),
+                "{body}"
+            );
+        }
     }
 }

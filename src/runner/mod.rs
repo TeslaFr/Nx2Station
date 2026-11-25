@@ -923,6 +923,10 @@ fn run_chain_supported(
                     }
                     return Err(error.expect("gate validation requires an error"));
                 }
+                CmdSpec::Page(_) => {
+                    // Runtime rendering of instruction pages is a later task.
+                    continue;
+                }
             };
             let argv = command::render(command_line, ip)?;
             let command_start = console.snapshot().len();
