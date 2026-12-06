@@ -1233,7 +1233,9 @@ mod tests {
         );
         let mut pairs = Vec::new();
         for file in files {
-            let text = std::fs::read_to_string(&file).unwrap();
+            let text = std::fs::read_to_string(&file)
+                .unwrap()
+                .replace("\r\n", "\n");
             // Stop at the unit tests: they quote texts, they show none.
             let text = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
             let source: Vec<char> = text.chars().collect();

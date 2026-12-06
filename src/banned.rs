@@ -261,10 +261,9 @@ mod tests {
 
     #[test]
     fn the_committed_fallback_is_exactly_what_the_writer_produces() {
-        assert_eq!(
-            ban_file_text(&fallback()),
-            include_str!("../assets/banned-fallback.txt")
-        );
+        // Git may check out the asset with CRLF on Windows.
+        let committed = include_str!("../assets/banned-fallback.txt").replace("\r\n", "\n");
+        assert_eq!(ban_file_text(&fallback()), committed);
     }
 
     use crate::runner::fetch::{Fetch, Fetched, HttpClient};

@@ -3,7 +3,7 @@ use eframe::egui;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc::{Sender, channel},
+    mpsc::Sender,
 };
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
@@ -143,7 +143,7 @@ impl Tray {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let (status_tx, status_rx) = mpsc::sync_channel(1);
-        let (updates, update_rx) = channel();
+        let (updates, update_rx) = mpsc::channel();
         let task=thread::Builder::new().name("nx2station-tray".into()).spawn(move || {
             if let Err(e)=gtk::init(){let _=status_tx.send(Err(e.to_string()));return;}
             if !watcher_available(){let _=status_tx.send(Err("Zone de notification indisponible : activer AppIndicator/StatusNotifier sur le bureau et installer gdbus.".into()));return;}
