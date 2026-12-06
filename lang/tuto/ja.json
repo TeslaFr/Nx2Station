@@ -14,18 +14,8 @@
     "description": "ダミーのゲートウェイでインターネットへの接続を遮断します。ローカルネットワークにのみ接続できます。"
    }
   },
-  "summaryTitle": "設定する項目",
   "tipLabel": "ヒント：",
   "warningLabel": "注意："
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}：OFF",
-  "ipAuto": "{c:ipv4Settings}：{c:automatic}",
-  "ipStatic": "{c:ipv4Settings}：{c:manual}（アドレス {v:staticIp}、マスク {v:subnetMask}）",
-  "gateway": "{c:gatewayV4}：{v:gateway}（ルーターのアドレス）",
-  "gatewayOffline": "{c:gatewayV4}：{v:fakeGateway}（ダミーのアドレス、インターネット接続なし）",
-  "dns": "{c:dnsSettings}：{c:manual}（{c:dnsPrimaryV4} {v:dnsPrimary}）",
-  "autoConnect": "{c:autoConnect}：OFF"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "本体をLANケーブルで接続します（ドックまたはアダプター経由）。",
   "linkWiredWarning": "LANケーブルを接続する前に設定してください。ケーブルを接続すると、本体が初期設定のまま自動的に接続することがあります。",
   "modeTitle": "本体のIPアドレスをどのように設定しますか？",
-  "examplesNote": "固定アドレスは例です。お使いのネットワークに合わせて変更してください。",
   "endTitle": "本体の設定が完了しました。",
   "endText": "サービスを開始してから、本体で接続テストを行ってください。本体が一覧に表示されます。",
   "endTextRunning": "本体で接続テストを行ってください。本体が一覧に表示されます。",

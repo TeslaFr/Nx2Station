@@ -14,18 +14,8 @@
     "description": "Um gateway fictício corta a Internet. Só a rede local continua acessível."
    }
   },
-  "summaryTitle": "Definições a aplicar",
   "tipLabel": "Dica:",
   "warningLabel": "Importante:"
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}: desativada",
-  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
-  "ipStatic": "{c:ipv4Settings}: {c:manual} — endereço {v:staticIp}, máscara {v:subnetMask}",
-  "gateway": "{c:gatewayV4}: {v:gateway} (o endereço do teu router)",
-  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (endereço fictício, sem Internet)",
-  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
-  "autoConnect": "{c:autoConnect}: desativada"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "A consola vai ser ligada com um cabo de rede (base ou adaptador).",
   "linkWiredWarning": "Faz estas definições antes de ligar o cabo de rede: assim que o cabo estiver ligado, a consola pode ligar-se sozinha com as definições predefinidas.",
   "modeTitle": "Como queres configurar o endereço IP da consola?",
-  "examplesNote": "Os endereços fixos são exemplos: adapta-os à tua rede.",
   "endTitle": "A consola está configurada.",
   "endText": "Inicia os serviços e depois executa o teste de ligação na consola: ela aparecerá na lista.",
   "endTextRunning": "Executa o teste de ligação na consola: ela aparecerá na lista.",

@@ -609,13 +609,9 @@ mod tests {
             // The page scrolls above the bottom bar: 24 points of
             // margin and the bar at the bottom of the 650 high window.
             let page_bottom = 650.0 - 24.0 - BAR_HEIGHT;
-            for last in [
-                fr.get("page.modes.offline.description").unwrap(),
-                fr.get("wizard.examplesNote").unwrap(),
-            ] {
-                let rect = find(&out, last).unwrap_or_else(|| panic!("{last}"));
-                assert!(rect.bottom() <= page_bottom, "{link:?} {last}: {rect:?}");
-            }
+            let last = fr.get("page.modes.offline.description").unwrap();
+            let rect = find(&out, last).unwrap_or_else(|| panic!("{last}"));
+            assert!(rect.bottom() <= page_bottom, "{link:?} {last}: {rect:?}");
         }
     }
 
@@ -662,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mode_page_offers_three_modes_and_their_summary() {
+    fn the_mode_page_offers_choices_without_repeating_the_console_settings() {
         let window = Window::new();
         let mut w = wizard();
         w.page = 1;
@@ -672,20 +668,11 @@ mod tests {
             let label = fr.get(&format!("page.modes.{}.label", mode.key())).unwrap();
             assert!(find(&out, label).is_some(), "{label}");
         }
-        assert!(shows_containing(&out, "Automatique"));
-        assert!(!shows_containing(&out, "adresse bidon"));
-        assert!(!shows_containing(
-            &out,
-            "Les adresses fixes sont des exemples"
-        ));
+        assert!(find(&out, "Réglages à appliquer").is_none());
         window.click(&mut w, fr.get("page.modes.offline.label").unwrap());
         assert_eq!(w.mode, Mode::Offline);
         let out = window.show(&mut w, Language::Fr);
-        assert!(shows_containing(&out, "adresse bidon"));
-        assert!(shows_containing(
-            &out,
-            "Les adresses fixes sont des exemples"
-        ));
+        assert!(find(&out, "Réglages à appliquer").is_none());
         assert!(find(&out, "Étape 2 sur 19").is_some());
     }
 

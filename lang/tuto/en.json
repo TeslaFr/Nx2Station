@@ -14,18 +14,8 @@
     "description": "A dummy gateway cuts off Internet access. Only the local network remains reachable."
    }
   },
-  "summaryTitle": "Settings to apply",
   "tipLabel": "Tip:",
   "warningLabel": "Important:"
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}: off",
-  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
-  "ipStatic": "{c:ipv4Settings}: {c:manual} — address {v:staticIp}, mask {v:subnetMask}",
-  "gateway": "{c:gatewayV4}: {v:gateway} (your router's address)",
-  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (dummy address, no Internet access)",
-  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
-  "autoConnect": "{c:autoConnect}: off"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "The console will be connected with a network cable (dock or adapter).",
   "linkWiredWarning": "Make these settings before plugging in the network cable: once it is plugged in, the console may connect by itself with its default settings.",
   "modeTitle": "How do you want to set up the console's IP address?",
-  "examplesNote": "The static addresses are examples: adapt them to your network.",
   "endTitle": "The console is set up.",
   "endText": "Start the services, then run the connection test on the console: it will appear in the list.",
   "endTextRunning": "Run the connection test on the console: it will appear in the list.",

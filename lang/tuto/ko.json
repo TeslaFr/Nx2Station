@@ -14,18 +14,8 @@
     "description": "가짜 게이트웨이로 인터넷 접속을 차단합니다. 로컬 네트워크에만 접속할 수 있습니다."
    }
   },
-  "summaryTitle": "적용할 설정",
   "tipLabel": "팁:",
   "warningLabel": "주의:"
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}: OFF",
-  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
-  "ipStatic": "{c:ipv4Settings}: {c:manual} — 주소 {v:staticIp}, 마스크 {v:subnetMask}",
-  "gateway": "{c:gatewayV4}: {v:gateway}(공유기 주소)",
-  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway}(가짜 주소, 인터넷 접속 불가)",
-  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
-  "autoConnect": "{c:autoConnect}: OFF"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "본체를 LAN 케이블로 연결합니다(독 또는 어댑터 사용).",
   "linkWiredWarning": "LAN 케이블을 연결하기 전에 이 설정을 하십시오. 케이블을 연결하면 본체가 기본 설정으로 자동 접속할 수 있습니다.",
   "modeTitle": "본체의 IP 주소를 어떻게 설정하시겠습니까?",
-  "examplesNote": "고정 주소는 예시입니다. 사용 중인 네트워크에 맞게 변경하십시오.",
   "endTitle": "본체 설정이 완료되었습니다.",
   "endText": "서비스를 시작한 후 본체에서 접속 테스트를 실행하십시오. 본체가 목록에 표시됩니다.",
   "endTextRunning": "본체에서 접속 테스트를 실행하십시오. 본체가 목록에 표시됩니다.",

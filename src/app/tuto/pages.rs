@@ -13,9 +13,6 @@ use std::net::Ipv4Addr;
 const NARROW: f32 = 720.0;
 /// The text column beside the console screen.
 const TEXT_WIDTH: f32 = 290.0;
-/// The summary column of the mode page, and the gap before it.
-const SUMMARY_WIDTH: f32 = 280.0;
-const SUMMARY_GAP: f32 = 20.0;
 /// Between the options of the mode page, and between an option's label
 /// and its description.
 const OPTION_GAP: f32 = 12.0;
@@ -41,7 +38,7 @@ impl Wizard {
         let narrow = size.x < NARROW;
         match self.page {
             0 => self.connection(ui, texts, language, serving),
-            1 => self.mode_page(ui, texts, &values, narrow),
+            1 => self.mode_page(ui, texts, &values),
             page if page == self.pages() - 1 => {
                 title(ui, &text(texts, "wizard.endTitle"));
                 ui.add_space(10.0);
@@ -149,37 +146,18 @@ impl Wizard {
         });
     }
 
-    /// Two questions, each under its own heading: how the console is
-    /// linked, then how it gets its address; beside them, or under them
-    /// when narrow, what the choices set on the console. Kept tight: with
-    /// the cable's warning the page still fits a 960 × 620 window.
-    fn mode_page(&mut self, ui: &mut egui::Ui, texts: &Texts, values: &Values, narrow: bool) {
-        let choices = |wizard: &mut Self, ui: &mut egui::Ui| {
-            // Every gap of the column is spelled out below.
+    /// Choose the console's connection and address mode before the setup steps.
+    fn mode_page(&mut self, ui: &mut egui::Ui, texts: &Texts, values: &Values) {
+        ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             title(ui, &text(texts, "wizard.linkTitle"));
             ui.add_space(HEADING_GAP);
-            wizard.links(ui, texts, values);
+            self.links(ui, texts, values);
             ui.add_space(SECTION_GAP);
             title(ui, &text(texts, "wizard.modeTitle"));
             ui.add_space(HEADING_GAP);
-            wizard.modes(ui, texts);
-        };
-        if narrow {
-            ui.scope(|ui| choices(self, ui));
-            ui.add_space(16.0);
-            self.summary(ui, texts, values);
-        } else {
-            let left = ui.available_width() - SUMMARY_GAP - SUMMARY_WIDTH;
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui(egui::vec2(left, 0.0), |ui| {
-                    ui.set_width(left);
-                    crate::ui::column(ui, |ui| choices(self, ui));
-                });
-                ui.add_space(SUMMARY_GAP);
-                crate::ui::column(ui, |ui| self.summary(ui, texts, values));
-            });
-        }
+            self.modes(ui, texts);
+        });
     }
 
     /// Wi-Fi and cable side by side; under them, on the cable, its
@@ -235,47 +213,6 @@ impl Wizard {
                 self.set_mode(mode);
             }
         }
-    }
-
-    /// "Réglages à appliquer": the settings of the mode, in the order
-    /// the console shows them.
-    fn summary(&self, ui: &mut egui::Ui, texts: &Texts, values: &Values) {
-        const ALL: &[Mode] = &Mode::ALL;
-        const SUMMARY: [(&str, &[Mode]); 7] = [
-            ("ipv6", ALL),
-            ("ipAuto", &[Mode::Auto]),
-            ("ipStatic", &[Mode::Static, Mode::Offline]),
-            ("gateway", &[Mode::Static]),
-            ("gatewayOffline", &[Mode::Offline]),
-            ("dns", ALL),
-            ("autoConnect", ALL),
-        ];
-        let colors = crate::ui::palette(ui);
-        boxed(ui, |ui| {
-            ui.label(
-                egui::RichText::new(text(texts, "page.summaryTitle"))
-                    .font(semibold(15.0))
-                    .color(ui.visuals().strong_text_color()),
-            );
-            ui.add_space(8.0);
-            for (key, modes) in SUMMARY {
-                if modes.contains(&self.mode) {
-                    let line = text(texts, &format!("summary.{key}"));
-                    let mut spans = vec![Span::Plain("•  ".into())];
-                    spans.extend(texts::spans(&line, texts, values, self.mode));
-                    ui.label(texts::layout(ui, &spans));
-                    ui.add_space(2.0);
-                }
-            }
-            if self.mode != Mode::Auto {
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(text(texts, "wizard.examplesNote"))
-                        .small()
-                        .color(colors.muted),
-                );
-            }
-        });
     }
 
     /// One console step: its text and notes beside, or above, the
@@ -400,7 +337,7 @@ fn note_box(
     });
 }
 
-/// The quiet framed box of the tips and of the summary.
+/// The quiet framed box for tips and warnings.
 fn boxed(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)

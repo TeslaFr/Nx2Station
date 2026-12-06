@@ -14,18 +14,8 @@
     "description": "Un gateway fittizio blocca Internet. Resta raggiungibile solo la rete locale."
    }
   },
-  "summaryTitle": "Impostazioni da applicare",
   "tipLabel": "Suggerimento:",
   "warningLabel": "Importante:"
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}: disattivata",
-  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
-  "ipStatic": "{c:ipv4Settings}: {c:manual} — indirizzo {v:staticIp}, maschera {v:subnetMask}",
-  "gateway": "{c:gatewayV4}: {v:gateway} (l'indirizzo del tuo router)",
-  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (indirizzo fittizio, nessun accesso a Internet)",
-  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
-  "autoConnect": "{c:autoConnect}: disattivata"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "La console verrà collegata con un cavo di rete (base o adattatore).",
   "linkWiredWarning": "Esegui queste impostazioni prima di collegare il cavo di rete: una volta collegato il cavo, la console potrebbe connettersi da sola con le impostazioni predefinite.",
   "modeTitle": "Come vuoi configurare l'indirizzo IP della console?",
-  "examplesNote": "Gli indirizzi fissi sono esempi: adattali alla tua rete.",
   "endTitle": "La console è configurata.",
   "endText": "Avvia i servizi, poi esegui il test di connessione sulla console: comparirà nell'elenco.",
   "endTextRunning": "Esegui il test di connessione sulla console: comparirà nell'elenco.",

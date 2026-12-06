@@ -319,7 +319,7 @@ mod tests {
         for (name, _) in FILES {
             let t = Texts::file(name);
             let mut paths = Vec::new();
-            for root in ["summary", "page", "wizard"] {
+            for root in ["page", "wizard"] {
                 if let Some(node) = t.language.get(root) {
                     collect(node, root, &mut paths);
                 }

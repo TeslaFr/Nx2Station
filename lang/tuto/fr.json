@@ -14,18 +14,8 @@
     "description": "Une passerelle bidon coupe l'accès à Internet. Seul le réseau local reste joignable."
    }
   },
-  "summaryTitle": "Réglages à appliquer",
   "tipLabel": "Astuce :",
   "warningLabel": "Important :"
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection} : désactivée",
-  "ipAuto": "{c:ipv4Settings} : {c:automatic}",
-  "ipStatic": "{c:ipv4Settings} : {c:manual} — adresse {v:staticIp}, masque {v:subnetMask}",
-  "gateway": "{c:gatewayV4} : {v:gateway} (l'adresse de votre box)",
-  "gatewayOffline": "{c:gatewayV4} : {v:fakeGateway} (adresse bidon, pas d'accès à Internet)",
-  "dns": "{c:dnsSettings} : {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
-  "autoConnect": "{c:autoConnect} : désactivée"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "La console sera reliée par un câble réseau (station d'accueil ou adaptateur).",
   "linkWiredWarning": "Faites ces réglages avant de brancher le câble réseau : une fois le câble branché, la console peut se connecter toute seule avec ses réglages par défaut.",
   "modeTitle": "Comment voulez-vous configurer l'adresse IP de la console ?",
-  "examplesNote": "Les adresses fixes sont des exemples : adaptez-les à votre réseau.",
   "endTitle": "La console est réglée.",
   "endText": "Démarrez les services, puis lancez le test de connexion sur la console : elle apparaîtra dans la liste.",
   "endTextRunning": "Lancez le test de connexion sur la console : elle apparaîtra dans la liste.",

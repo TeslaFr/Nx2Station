@@ -14,18 +14,8 @@
     "description": "Ein Schein-Gateway sperrt das Internet. Nur das lokale Netz bleibt erreichbar."
    }
   },
-  "summaryTitle": "Vorzunehmende Einstellungen",
   "tipLabel": "Tipp:",
   "warningLabel": "Wichtig:"
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}: aus",
-  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
-  "ipStatic": "{c:ipv4Settings}: {c:manual} – Adresse {v:staticIp}, Maske {v:subnetMask}",
-  "gateway": "{c:gatewayV4}: {v:gateway} (Adresse deines Routers)",
-  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (Schein-Adresse, kein Internetzugang)",
-  "dns": "{c:dnsSettings}: {c:manual} – {c:dnsPrimaryV4} {v:dnsPrimary}",
-  "autoConnect": "{c:autoConnect}: aus"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "Über ein Netzwerkkabel (Dock oder Adapter).",
   "linkWiredWarning": "Nimm diese Einstellungen vor, bevor du das Netzwerkkabel einsteckst: Sobald das Kabel eingesteckt ist, kann sich die Konsole mit ihren Standardeinstellungen von selbst verbinden.",
   "modeTitle": "Wie möchtest du die IP-Adresse der Konsole einstellen?",
-  "examplesNote": "Die festen Adressen sind Beispiele: Passe sie an dein Netzwerk an.",
   "endTitle": "Die Konsole ist eingerichtet.",
   "endText": "Starte die Dienste und führe dann auf der Konsole den Verbindungstest durch: Sie erscheint anschließend in der Liste.",
   "endTextRunning": "Führe auf der Konsole den Verbindungstest durch: Sie erscheint anschließend in der Liste.",

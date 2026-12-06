@@ -14,18 +14,8 @@
     "description": "Una puerta de enlace falsa corta internet. Solo queda la red local."
    }
   },
-  "summaryTitle": "Ajustes que debes aplicar",
   "tipLabel": "Consejo:",
   "warningLabel": "Importante:"
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}: desactivada",
-  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
-  "ipStatic": "{c:ipv4Settings}: {c:manual} — {v:staticIp}, máscara {v:subnetMask}",
-  "gateway": "{c:gatewayV4}: {v:gateway} (la dirección de tu router)",
-  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (falsa, sin internet)",
-  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
-  "autoConnect": "{c:autoConnect}: desactivado"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "La consola se conectará con un cable de red (base o adaptador).",
   "linkWiredWarning": "Haz estos ajustes antes de enchufar el cable de red: una vez enchufado, la consola puede conectarse sola con su configuración predeterminada.",
   "modeTitle": "¿Cómo quieres configurar la dirección IP de la consola?",
-  "examplesNote": "Las direcciones fijas son ejemplos: adáptalas a tu red.",
   "endTitle": "La consola está configurada.",
   "endText": "Inicia los servicios y, después, ejecuta la prueba de conexión en la consola: aparecerá en la lista.",
   "endTextRunning": "Ejecuta la prueba de conexión en la consola: aparecerá en la lista.",

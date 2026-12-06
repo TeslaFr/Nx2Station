@@ -14,18 +14,8 @@
     "description": "Een nep-gateway blokkeert de internettoegang. Alleen het lokale netwerk blijft bereikbaar."
    }
   },
-  "summaryTitle": "Toe te passen instellingen",
   "tipLabel": "Tip:",
   "warningLabel": "Belangrijk:"
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}: uit",
-  "ipAuto": "{c:ipv4Settings}: {c:automatic}",
-  "ipStatic": "{c:ipv4Settings}: {c:manual} — adres {v:staticIp}, masker {v:subnetMask}",
-  "gateway": "{c:gatewayV4}: {v:gateway} (het adres van je router)",
-  "gatewayOffline": "{c:gatewayV4}: {v:fakeGateway} (nepadres, geen internettoegang)",
-  "dns": "{c:dnsSettings}: {c:manual} — {c:dnsPrimaryV4} {v:dnsPrimary}",
-  "autoConnect": "{c:autoConnect}: uit"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "De console wordt aangesloten met een netwerkkabel (dock of adapter).",
   "linkWiredWarning": "Pas deze instellingen aan voordat je de netwerkkabel aansluit: zodra de kabel is aangesloten, kan de console zelf verbinding maken met de standaardinstellingen.",
   "modeTitle": "Hoe wil je het IP-adres van de console instellen?",
-  "examplesNote": "De vaste adressen zijn voorbeelden: pas ze aan je netwerk aan.",
   "endTitle": "De console is ingesteld.",
   "endText": "Start de diensten en voer daarna de verbindingstest uit op de console: die verschijnt dan in de lijst.",
   "endTextRunning": "Voer de verbindingstest uit op de console: die verschijnt dan in de lijst.",

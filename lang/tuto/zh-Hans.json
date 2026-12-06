@@ -14,18 +14,8 @@
     "description": "使用虚设的网关阻断互联网访问，只能访问局域网。"
    }
   },
-  "summaryTitle": "需要应用的设置",
   "tipLabel": "提示：",
   "warningLabel": "注意："
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}：关闭",
-  "ipAuto": "{c:ipv4Settings}：{c:automatic}",
-  "ipStatic": "{c:ipv4Settings}：{c:manual}（地址 {v:staticIp}，掩码 {v:subnetMask}）",
-  "gateway": "{c:gatewayV4}：{v:gateway}（路由器的地址）",
-  "gatewayOffline": "{c:gatewayV4}：{v:fakeGateway}（虚设地址，无法访问互联网）",
-  "dns": "{c:dnsSettings}：{c:manual}（{c:dnsPrimaryV4} {v:dnsPrimary}）",
-  "autoConnect": "{c:autoConnect}：关闭"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "主机将通过网线连接（底座或转接器）。",
   "linkWiredWarning": "请在插上网线之前完成这些设置：网线一旦插上，主机可能会使用默认设置自动连接。",
   "modeTitle": "要如何设置主机的IP地址？",
-  "examplesNote": "固定地址仅为示例：请根据您的网络进行调整。",
   "endTitle": "主机已设置完成。",
   "endText": "请启动服务，然后在主机上进行连接测试：主机会出现在列表中。",
   "endTextRunning": "请在主机上进行连接测试：主机会出现在列表中。",

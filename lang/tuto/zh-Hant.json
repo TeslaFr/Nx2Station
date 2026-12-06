@@ -14,18 +14,8 @@
     "description": "使用虛設的閘道器阻斷網際網路連線，只能連到區域網路。"
    }
   },
-  "summaryTitle": "需要套用的設定",
   "tipLabel": "提示：",
   "warningLabel": "注意："
- },
- "summary": {
-  "ipv6": "{c:ipv6Connection}：關閉",
-  "ipAuto": "{c:ipv4Settings}：{c:automatic}",
-  "ipStatic": "{c:ipv4Settings}：{c:manual}（位址 {v:staticIp}，遮罩 {v:subnetMask}）",
-  "gateway": "{c:gatewayV4}：{v:gateway}（路由器的位址）",
-  "gatewayOffline": "{c:gatewayV4}：{v:fakeGateway}（虛設位址，無法連上網際網路）",
-  "dns": "{c:dnsSettings}：{c:manual}（{c:dnsPrimaryV4} {v:dnsPrimary}）",
-  "autoConnect": "{c:autoConnect}：關閉"
  },
  "steps": {
   "home": {
@@ -216,7 +206,6 @@
   "linkWiredText": "主機將透過網路線連接（使用底座或轉接器）。",
   "linkWiredWarning": "請在插上網路線之前完成這些設定：網路線一旦插上，主機可能會以預設設定自動連線。",
   "modeTitle": "要如何設定主機的IP位址？",
-  "examplesNote": "固定位址僅為範例：請依您的網路調整。",
   "endTitle": "主機已設定完成。",
   "endText": "請啟動服務，然後在主機上執行連線測試：主機會出現在清單中。",
   "endTextRunning": "請在主機上執行連線測試：主機會出現在清單中。",
