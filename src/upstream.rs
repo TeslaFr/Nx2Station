@@ -32,7 +32,8 @@ const UDP_ATTEMPTS: usize = 2;
 
 /// Parse the `nameserver` lines of a resolv.conf: IPv4 only, comments
 /// and IPv6 entries skipped, file order kept.
-pub fn parse_resolv_conf(text: &str) -> Vec<SocketAddr> {
+#[cfg(any(unix, test))]
+fn parse_resolv_conf(text: &str) -> Vec<SocketAddr> {
     let mut servers = Vec::new();
     for line in text.lines() {
         // Comments run to the end of the line, from # or ;.
