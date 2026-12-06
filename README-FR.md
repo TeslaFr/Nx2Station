@@ -145,7 +145,9 @@ Un script nécessite un `name`, exactement une source (`repo` avec un `ref` facu
 
 Dans `commands`, une phase est une ligne, une liste de lignes, ou une liste de mappings qui nomment chacun le répertoire de travail d'une ligne : `{ cmd: npm run build, dir: sub }`. Un `dir` est relatif à la racine du projet et doit y rester : composants `..`, chemins absolus, préfixes de lecteur Windows et composants vides sont refusés au chargement, par une erreur qui nomme le script et la commande. Le `dir` de la commande s'applique à toutes ses lignes, et le `dir` propre d'une ligne le remplace. La forme à plat accepte les lignes simples, les étapes d'attente et les pages, mais pas les mappings `dir` : les `dir` appartiennent à `commands`.
 
-Le catalogue embarqué est défini dans [`scripts.example.yaml`](scripts.example.yaml). Dans ton `scripts.yaml`, omets `id` pour ajouter un script ou indique un identifiant du catalogue, comme `civswitchfs` ou `kaihen`, pour fournir une définition de remplacement complète. Pour désactiver une entrée, ajoute `disabled: [civswitchfs]` à la racine du fichier. Les entrées inchangées copiées d’un ancien exemple connu suivent le nouveau catalogue. Les entrées modifiées qui correspondent à une source embarquée, référence comprise, la remplacent. Le fichier local reste intact sur disque.
+Le catalogue embarqué est défini dans [`scripts.example.yaml`](scripts.example.yaml). Dans ton `scripts.yaml`, omets `id` pour ajouter un script ou indique un identifiant du catalogue, comme `civswitchfs`, pour fournir une définition de remplacement complète. Pour désactiver une entrée, ajoute `disabled: [civswitchfs]` à la racine du fichier. Les entrées inchangées copiées d’un ancien exemple connu suivent le nouveau catalogue. Les entrées modifiées qui correspondent à une source embarquée, référence comprise, la remplacent. Le fichier local reste intact sur disque.
+
+L’exemple de configuration locale ci-dessous illustre les champs disponibles. Les définitions embarquées figurent dans le catalogue indiqué ci-dessus.
 
 ```yaml
 scripts:

@@ -145,7 +145,9 @@ A script needs a `name`, exactly one source (`repo` with an optional `ref`, or `
 
 Inside `commands`, a phase is one line, a list of lines, or a list of mappings that each name a line's working directory: `{ cmd: npm run build, dir: sub }`. A `dir` is relative to the project root and must stay inside it: `..` components, absolute paths, Windows drive prefixes and empty components are rejected at load, with an error naming the script and the command. The command's `dir` applies to all its lines, and a line's own `dir` overrides it. The flat form takes plain lines, gates and pages, but no `dir` mappings: the `dir` fields belong to `commands`.
 
-The built-in catalog is defined in [`scripts.example.yaml`](scripts.example.yaml). In your local `scripts.yaml`, omit `id` to add a script or set it to a built-in ID (such as `civswitchfs` or `kaihen`) to supply a complete replacement. Use a top-level `disabled: [civswitchfs]` to disable a built-in entry. Unchanged entries copied from a known older example follow the current catalog. Edited legacy entries matching a built-in source, including its ref, override it. The local YAML stays intact on disk.
+The built-in catalog is defined in [`scripts.example.yaml`](scripts.example.yaml). In your local `scripts.yaml`, omit `id` to add a script or set it to a built-in ID (such as `civswitchfs`) to supply a complete replacement. Use a top-level `disabled: [civswitchfs]` to disable a built-in entry. Unchanged entries copied from a known older example follow the current catalog. Edited legacy entries matching a built-in source, including its ref, override it. The local YAML stays intact on disk.
+
+The following local configuration demonstrates script fields. The built-in definitions are in the catalog linked above.
 
 ```yaml
 scripts:

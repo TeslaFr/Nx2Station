@@ -47,8 +47,7 @@ scripts:
   # when it does not (Continue runs the launcher anyway, Stop aborts).
   # Its exec starts with an instruction page that lists the SD card setup
   # and the upstream brick-risk caution.
-  # Hidden variant (visible: false): parsed but kept out of the Scripts
-  # menu - flip the flag to use it. kaihen.mjs looks for the unpacked
+  # kaihen.mjs looks for the unpacked
   # kaiHEN release at ../kaiHEN-20261117.1 from the project root, its
   # default; add --dir if yours lives elsewhere. The console and SD card
   # prerequisites are the README's, not the script's.
