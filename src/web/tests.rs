@@ -360,7 +360,7 @@ fn the_catalog_merges_local_changes_and_survives_invalid_yaml() {
     std::fs::create_dir_all(dir).unwrap();
     let yaml = r#"disabled: [civswitchfs]
 scripts:
-  - id: kaihen
+  - id: civswitchfs-kaihen
     name: My Replacement
     zip: https://example.com/replacement.zip
     exec: echo replacement
