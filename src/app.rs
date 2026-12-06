@@ -3041,9 +3041,11 @@ impl eframe::App for App {
                     // the header's controls.
                     if ui.available_width() >= 600.0 {
                         ui.label(
-                            RichText::new(language.text("Nintendo local network"))
-                                .small()
-                                .weak(),
+                            RichText::new(
+                                language.text("Local network for Nintendo Switch and Switch 2"),
+                            )
+                            .small()
+                            .weak(),
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

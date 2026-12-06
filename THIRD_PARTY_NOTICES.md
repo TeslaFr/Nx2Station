@@ -1,8 +1,6 @@
 # Attribution
 
-Les règles de test DNS et le format des réponses HTTP intègrent des éléments adaptés sous licence MIT.
-
-Licence MIT : copyright (c) 2026 TheNxtBigThing8. Le texte de permission et de garantie est reproduit dans LICENSE.
+Les règles de test DNS et le format des réponses HTTP intègrent des éléments adaptés sous licence MIT, copyright (c) 2026 TheNxtBigThing8. La notice de copyright et le texte de la licence figurent dans LICENSE.
 
 Les bibliothèques eframe/egui, tray-icon, GTK, directories, serde et leurs dépendances conservent leurs propres licences. Consulter les notices des dépendances résolues lors de la compilation avant redistribution. Cette application est un projet indépendant et n'est pas affiliée à Nintendo.
 
