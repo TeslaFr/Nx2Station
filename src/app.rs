@@ -90,7 +90,7 @@ pub struct App {
     neighbors: Neighbors,
     quitting: bool,
     path: Option<PathBuf>,
-    /// Scripts loaded from `scripts.yaml` in the config dir, if any.
+    /// Embedded scripts with optional local customizations.
     scripts: Vec<Script>,
     /// Source URLs the user has already agreed to run; persisted in the settings.
     confirmed_sources: Vec<String>,
@@ -405,28 +405,9 @@ impl App {
             }
         };
         let history = History::default();
-        let scripts = match i18n::resolve_scripts_path() {
-            Some(script_path) => match std::fs::read_to_string(&script_path) {
-                Ok(text) => match runner::config::load_scripts(&text) {
-                    Ok(scripts) => scripts,
-                    Err(e) => {
-                        if error.is_none() {
-                            error = Some(format!("scripts.yaml illisible : {e}"));
-                        }
-                        Vec::new()
-                    }
-                },
-                // A missing file simply means no scripts are configured.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-                Err(e) => {
-                    if error.is_none() {
-                        error = Some(format!("Lecture de scripts.yaml : {e}"));
-                    }
-                    Vec::new()
-                }
-            },
-            None => Vec::new(),
-        };
+        let (scripts, script_error) =
+            runner::config::load_catalog(i18n::resolve_scripts_path(path.as_deref()).as_deref());
+        error = error.or(script_error);
         let mut app = Self {
             listen: config.listen.to_string(),
             answer: answer.to_string(),

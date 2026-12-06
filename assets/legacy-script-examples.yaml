@@ -1,0 +1,84 @@
+# Pre-catalog versions of scripts.example.yaml, used only to recognize unchanged local copies.
+scripts:
+- name: CivSwitchFS
+  repo: https://github.com/ItsNerisma/CivSwitchFS
+  ref: main
+  node: 20
+  pre-exec: npm install
+  exec: npm run send -- {IP}
+- name: kaiHEN
+  repo: https://github.com/s8n/CivSwitchFS-kaiHEN
+  ref: slop
+  node: 20
+  visible: false
+  commands:
+  - name: Persist chain
+    pre-exec: npm install
+    exec: npm run persist:chain -- {IP}
+  - name: Send payload
+    pre-exec: npm install
+    exec: npm run send -- {IP}
+  - name: Boot kaiHEN manually
+    pre-exec: npm install
+    exec:
+    - page: "## SD card preparation\nOn top of the usual CivSwitch setup you need:\n- the kaiHEN release unpacked on your\
+        \ computer, in the SD-shaped\n  layout (`/kaihen/bin/bootstrap.bin`, `/hbmenu.nro`, ...)\n- a microSD card (fat32\
+        \ or exfat) inserted in the console;\n  the first run copies hbmenu and the HEN programs to it\nBeware that the fs\
+        \ vuln can be risky and may corrupt things\nlike your save file: read the upstream BRICK_RISKS doc before\ncontinuing.\n\
+        Details and updates: [CivSwitchFS-kaiHEN](https://github.com/s8n/CivSwitchFS-kaiHEN)\n"
+    - npm run send -- {IP}
+    - confirm: Wait for "You just Civ Sevened"
+      expect: You just Civ Sevened
+    - node tools/kaihen.mjs {IP} --dir ../kaiHEN-20261117.1
+- name: kaiHEN
+  repo: https://github.com/s8n/CivSwitchFS-kaiHEN
+  ref: slop
+  node: 20
+  visible: false
+  commands:
+  - name: Persist chain
+    pre-exec: npm install
+    exec: npm run persist:chain -- {IP}
+  - name: Send payload
+    pre-exec: npm install
+    exec: npm run send -- {IP}
+  - name: Boot kaiHEN manually
+    pre-exec: npm install
+    exec:
+    - page: "## SD card preparation\nOn top of the usual CivSwitch setup you need:\n- the kaiHEN release unpacked on your\
+        \ computer, in the SD-shaped\n  layout (`/kaihen/bin/bootstrap.bin`, `/hbmenu.nro`, ...)\n- a microSD card (fat32\
+        \ or exfat) inserted in the console;\n  the first run copies hbmenu and the HEN programs to it\nBeware that the fs\
+        \ vuln can be risky and may corrupt things\nlike your save file: read the upstream BRICK_RISKS doc before\ncontinuing.\n\
+        Details and updates: https://github.com/s8n/CivSwitchFS-kaiHEN\n"
+    - npm run send -- {IP}
+    - confirm: Wait for "You just Civ Sevened"
+      expect: You just Civ Sevened
+    - node tools/kaihen.mjs {IP} --dir ../kaiHEN-20261117.1
+- name: kaiHEN
+  repo: https://github.com/s8n/CivSwitchFS-kaiHEN
+  ref: slop
+  node: 20
+  visible: false
+  commands:
+  - name: Persist chain
+    pre-exec: npm install
+    exec: npm run persist:chain -- {IP}
+  - name: Send payload
+    pre-exec: npm install
+    exec: npm run send -- {IP}
+  - name: Boot kaiHEN manually
+    pre-exec: npm install
+    exec:
+    - npm run send -- {IP}
+    - confirm: Wait for "You just Civ Sevened"
+      expect: You just Civ Sevened
+    - node tools/kaihen.mjs {IP} --dir ../kaiHEN-20261117.1
+- name: kaiHEN
+  repo: https://github.com/s8n/CivSwitchFS-kaiHEN
+  ref: slop
+  node: 20
+  pre-exec:
+  - npm install
+  exec: npm run send -- {IP}
+  post-exec: node tools/kaihen.mjs {IP}
+  visible: false

@@ -269,17 +269,9 @@ impl Core {
             .map(|text| banned::load_ban_file(&text))
             .filter(|rules| !rules.is_empty())
             .unwrap_or_else(banned::fallback);
-        let scripts = match i18n::resolve_scripts_path().map(std::fs::read_to_string) {
-            Some(Ok(text)) => runner::config::load_scripts(&text).unwrap_or_else(|e| {
-                error.get_or_insert(format!("scripts.yaml illisible : {e}"));
-                Vec::new()
-            }),
-            Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
-                error.get_or_insert(format!("Lecture de scripts.yaml : {e}"));
-                Vec::new()
-            }
-            _ => Vec::new(),
-        };
+        let (scripts, script_error) =
+            runner::config::load_catalog(i18n::resolve_scripts_path(path.as_deref()).as_deref());
+        error = error.or(script_error);
         Self {
             path,
             config,

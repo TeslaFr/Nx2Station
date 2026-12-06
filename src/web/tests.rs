@@ -339,9 +339,59 @@ fn network_settings_are_checked_and_the_desktop_fields_survive() {
 }
 
 #[test]
+fn first_start_exposes_the_embedded_scripts() {
+    let core = Mutex::new(core("embedded-scripts"));
+    let state = answer(&core, "GET", "/api/state", "");
+    assert!(
+        state["scripts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|script| script["name"] == "CivSwitchFS")
+    );
+    assert_eq!(state["run"]["status"], "idle");
+}
+
+#[test]
+fn the_catalog_merges_local_changes_and_survives_invalid_yaml() {
+    let path = scratch("catalog-overrides");
+    let dir = path.parent().unwrap();
+    let local = dir.join("scripts.yaml");
+    std::fs::create_dir_all(dir).unwrap();
+    let yaml = r#"disabled: [civswitchfs]
+scripts:
+  - id: kaihen
+    name: My Replacement
+    zip: https://example.com/replacement.zip
+    exec: echo replacement
+  - name: My Tool
+    zip: https://example.com/tool.zip
+    exec: echo tool
+"#;
+    std::fs::write(&local, yaml).unwrap();
+    let startup = || Mutex::new(Core::with(Some(path.clone()), Settings::default(), None));
+    let state = answer(&startup(), "GET", "/api/state", "");
+    let names: Vec<_> = state["scripts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|script| script["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["My Replacement", "My Tool"]);
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), yaml);
+    assert_eq!(state["run"]["status"], "idle");
+
+    std::fs::write(&local, "scripts: [").unwrap();
+    let state = answer(&startup(), "GET", "/api/state", "");
+    assert_eq!(state["scripts"][0]["name"], "CivSwitchFS");
+    assert!(state["error"].is_string());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_unconfirmed_script_source_never_runs() {
     let core = Mutex::new(core("scripts"));
-    // No scripts.yaml in a scratch setup: the script is simply unknown.
+    // An unknown ID must never start a script.
     let refused = answer(
         &core,
         "POST",

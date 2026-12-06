@@ -4,7 +4,7 @@
 
 FROM rust:1-slim AS build
 WORKDIR /src
-COPY Cargo.toml Cargo.lock build.rs ./
+COPY Cargo.toml Cargo.lock build.rs scripts.example.yaml ./
 COPY assets ./assets
 COPY lang ./lang
 COPY src ./src

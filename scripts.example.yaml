@@ -1,12 +1,13 @@
 # scripts.example.yaml - optional per-device scripts for NX2 Station.
 #
-# This file is NOT installed automatically. To enable scripts, copy it under the
-# name scripts.yaml to EITHER of these, then edit it to keep only the scripts you
-# trust. A scripts.yaml next to the executable takes precedence over the one in
-# the configuration directory, so a portable install can ship its own:
-#   Next to the executable: <dir of the NX2Station binary>/scripts.yaml
-#   Config dir (Linux):     ~/.config/nx2station/scripts.yaml
-#   Config dir (Windows):   %APPDATA%\NX2Station\NX2Station\config\scripts.yaml
+# This catalog is built into NX2 Station. Use a separate scripts.yaml for
+# local changes. A file next to the executable takes precedence over one
+# in the configuration directory (e.g. ~/.config/nx2station/scripts.yaml).
+# To replace a built-in script, give its complete definition under scripts
+# with the same id. To hide it, list its id under disabled, e.g.
+# disabled: [civswitchfs]
+# Omit id on new local scripts. Unchanged copies of older examples use
+# the built-in version automatically.
 # Scripts are supported on Linux, macOS and Windows.
 #
 # WARNING: each script downloads and runs third-party code on this computer
@@ -29,7 +30,8 @@
 scripts:
   # Run a project straight from its Git repository (no local git needed; the
   # project is fetched as an archive for the given ref).
-  - name: CivSwitchFS
+  - id: civswitchfs
+    name: CivSwitchFS
     repo: https://github.com/ItsNerisma/CivSwitchFS
     ref: main                   # branch, tag, or commit; defaults to HEAD
     node: 20                    # minimum Node.js major version required
@@ -50,7 +52,8 @@ scripts:
   # kaiHEN release at ../kaiHEN-20261117.1 from the project root, its
   # default; add --dir if yours lives elsewhere. The console and SD card
   # prerequisites are the README's, not the script's.
-  - name: kaiHEN
+  - id: kaihen
+    name: kaiHEN
     repo: https://github.com/s8n/CivSwitchFS-kaiHEN
     ref: slop
     node: 20

@@ -288,11 +288,6 @@ pub fn config_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("org", "NX2Station", "NX2Station")
         .map(|d| d.config_dir().join("settings.json"))
 }
-/// Optional `scripts.yaml`, kept next to `settings.json` in the config dir.
-pub fn scripts_path() -> Option<PathBuf> {
-    directories::ProjectDirs::from("org", "NX2Station", "NX2Station")
-        .map(|d| d.config_dir().join("scripts.yaml"))
-}
 /// `scripts.yaml` next to the running executable, when its path is known. This
 /// lets a portable install ship its scripts beside the binary.
 pub fn exe_scripts_path() -> Option<PathBuf> {
@@ -303,7 +298,7 @@ pub fn exe_scripts_path() -> Option<PathBuf> {
 }
 /// Choose which `scripts.yaml` to load: the one next to the executable takes
 /// precedence when it exists, otherwise the config-dir one (which may itself be
-/// absent, meaning no scripts). Pure, so it is tested without the real
+/// absent, meaning no local overrides). Pure, so it is tested without the real
 /// filesystem or executable path.
 pub fn select_scripts_path(
     exe_candidate: Option<PathBuf>,
@@ -317,8 +312,11 @@ pub fn select_scripts_path(
 }
 /// The `scripts.yaml` the app should load: beside the executable first, then the
 /// config dir.
-pub fn resolve_scripts_path() -> Option<PathBuf> {
-    select_scripts_path(exe_scripts_path(), scripts_path(), |path| path.exists())
+pub fn resolve_scripts_path(settings: Option<&Path>) -> Option<PathBuf> {
+    let local = settings
+        .and_then(Path::parent)
+        .map(|dir| dir.join("scripts.yaml"));
+    select_scripts_path(exe_scripts_path(), local, |path| path.exists())
 }
 /// Private per-user data directory where runtimes and project trees are cached.
 pub fn data_dir() -> Option<PathBuf> {

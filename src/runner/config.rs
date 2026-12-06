@@ -1,6 +1,7 @@
 //! Script configuration model, parsed from a `scripts.yaml` document.
 
 use serde::Deserialize;
+use std::{collections::HashSet, io, path::Path};
 
 use crate::runner::markdown;
 
@@ -235,6 +236,7 @@ enum Version {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawScript {
+    id: Option<String>,
     name: String,
     repo: Option<String>,
     #[serde(rename = "ref")]
@@ -253,16 +255,127 @@ struct RawScript {
 
 #[derive(Deserialize)]
 struct RawDocument {
+    #[serde(default)]
     scripts: Vec<RawScript>,
+    #[serde(default)]
+    disabled: HashSet<String>,
+}
+
+const BUILTIN: &str = include_str!("../../scripts.example.yaml");
+const LEGACY: &str = include_str!("../../assets/legacy-script-examples.yaml");
+
+fn parse_document(yaml: &str) -> Result<RawDocument, String> {
+    serde_norway::from_str(yaml).map_err(|error| format!("Invalid scripts.yaml: {error}"))
+}
+
+fn definitions(
+    scripts: Vec<RawScript>,
+) -> impl Iterator<Item = Result<(Option<String>, Script), String>> {
+    scripts.into_iter().map(|mut raw| {
+        let id = raw.id.take();
+        convert(raw).map(|script| (id, script))
+    })
+}
+
+/// The catalog is shipped with the binary. A broken local file leaves the
+/// shipped entries usable and returns an error for the startup interface.
+pub fn load_catalog(path: Option<&Path>) -> (Vec<Script>, Option<String>) {
+    let builtin = parse_document(BUILTIN).expect("valid embedded script catalog");
+    let builtin: Vec<_> = definitions(builtin.scripts)
+        .collect::<Result<_, _>>()
+        .expect("valid embedded script definitions");
+    let local = path
+        .map(std::fs::read_to_string)
+        .transpose()
+        .or_else(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                Ok(None)
+            } else {
+                Err(format!("Lecture de scripts.yaml : {error}"))
+            }
+        });
+    let error = match local {
+        Ok(Some(yaml)) => match merge_catalog(&builtin, &yaml) {
+            Ok(scripts) => return (scripts, None),
+            Err(error) => Some(format!("scripts.yaml illisible : {error}")),
+        },
+        Ok(None) => None,
+        Err(error) => Some(error),
+    };
+    (
+        builtin.into_iter().map(|(_, script)| script).collect(),
+        error,
+    )
+}
+
+fn merge_catalog(builtin: &[(Option<String>, Script)], yaml: &str) -> Result<Vec<Script>, String> {
+    let RawDocument {
+        scripts: local,
+        disabled,
+    } = parse_document(yaml)?;
+    let legacy: Vec<_> = definitions(
+        parse_document(LEGACY)
+            .expect("valid legacy examples")
+            .scripts,
+    )
+    .collect::<Result<_, _>>()
+    .expect("valid legacy script definitions");
+    let mut scripts = builtin.to_vec();
+    let mut replacements = HashSet::new();
+    for local in definitions(local) {
+        let (id, script) = local?;
+        let index = if let Some(id) = &id {
+            builtin.iter().position(|(key, _)| key.as_ref() == Some(id))
+        } else {
+            // Compare parsed definitions so comments and YAML formatting
+            // do not turn an old example into a local replacement.
+            if builtin
+                .iter()
+                .chain(&legacy)
+                .any(|(_, known)| *known == script)
+            {
+                continue;
+            }
+            builtin
+                .iter()
+                .position(|(_, shipped)| shipped.source == script.source)
+        };
+        if let Some(index) = index {
+            if !replacements.insert(index) {
+                return Err(format!(
+                    "Multiple replacements for '{}'",
+                    scripts[index].1.name
+                ));
+            }
+            scripts[index].1 = script;
+        } else {
+            scripts.push((id, script));
+        }
+    }
+    let mut ids = HashSet::new();
+    scripts
+        .into_iter()
+        .filter(|(id, _)| id.as_ref().is_none_or(|id| !disabled.contains(id)))
+        .map(|(_, script)| {
+            if !ids.insert(script.id.clone()) {
+                return Err(format!(
+                    "Multiple definitions for the source of '{}'",
+                    script.name
+                ));
+            }
+            Ok(script)
+        })
+        .collect()
 }
 
 /// Reference used when a repo entry does not name one.
 const DEFAULT_REF: &str = "HEAD";
 
+#[cfg(test)]
 pub fn load_scripts(yaml: &str) -> Result<Vec<Script>, String> {
-    let document: RawDocument =
-        serde_norway::from_str(yaml).map_err(|error| format!("Invalid scripts.yaml: {error}"))?;
-    document.scripts.into_iter().map(convert).collect()
+    definitions(parse_document(yaml)?.scripts)
+        .map(|entry| entry.map(|(_, script)| script))
+        .collect()
 }
 
 fn convert(raw: RawScript) -> Result<Script, String> {
@@ -585,6 +698,38 @@ pub fn visible(scripts: &[Script]) -> impl Iterator<Item = &Script> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_examples_use_new_catalog_content_and_keep_local_edits() {
+        let builtin = definitions(parse_document(BUILTIN).unwrap().scripts)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let official: Vec<_> = builtin.iter().map(|(_, script)| script.clone()).collect();
+        assert_eq!(merge_catalog(&builtin, LEGACY).unwrap(), official);
+
+        let local = r#"scripts:
+  - name: My edited script
+    repo: https://github.com/s8n/CivSwitchFS-kaiHEN
+    ref: slop
+    exec: echo custom
+"#;
+        let updated = merge_catalog(&builtin, local).unwrap();
+        assert_eq!(updated.len(), official.len());
+        assert_eq!(updated[0], official[0]);
+        assert_eq!(updated[1], load_scripts(local).unwrap()[0]);
+    }
+
+    #[test]
+    fn the_shipped_catalog_has_unique_keys_and_sources() {
+        let mut keys = HashSet::new();
+        let mut sources = HashSet::new();
+        for entry in definitions(parse_document(BUILTIN).unwrap().scripts) {
+            let (key, script) = entry.unwrap();
+            let key = key.expect("each shipped script has a stable key");
+            assert!(!key.is_empty() && keys.insert(key));
+            assert!(sources.insert(script.id));
+        }
+    }
 
     const SAMPLE: &str = "\
 scripts:
