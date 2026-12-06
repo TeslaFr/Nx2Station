@@ -56,14 +56,17 @@ impl Server {
         forwarding: Option<DnsForwarding>,
     ) -> Result<Self, String> {
         config.validate()?;
-        // Shared with the relay workers: a reply must come back from the
-        // port the client queried, so workers answer on this socket.
-        let udp = Arc::new(
-            UdpSocket::bind((config.listen, config.dns_port))
-                .map_err(|e| format!("DNS UDP : {e}"))?,
-        );
-        let dns = udp.local_addr().map_err(|e| e.to_string())?;
-        let tcp = TcpListener::bind(dns).map_err(|e| format!("DNS TCP : {e}"))?;
+        let (udp, tcp, dns) = if config.dns_port == 0 {
+            bind_ephemeral_dns(|| TcpListener::bind((config.listen, 0)))?
+        } else {
+            let udp = UdpSocket::bind((config.listen, config.dns_port))
+                .map_err(|e| format!("DNS UDP : {e}"))?;
+            let dns = udp.local_addr().map_err(|e| e.to_string())?;
+            let tcp = TcpListener::bind(dns).map_err(|e| format!("DNS TCP : {e}"))?;
+            (udp, tcp, dns)
+        };
+        // Relay workers reply from the same socket the client queried.
+        let udp = Arc::new(udp);
         let web = TcpListener::bind((config.listen, config.http_port))
             .map_err(|e| format!("HTTP : {e}"))?;
         let http = web.local_addr().map_err(|e| e.to_string())?;
@@ -334,6 +337,31 @@ impl Drop for Server {
         self.stop();
     }
 }
+
+fn bind_ephemeral_dns(
+    mut bind_tcp: impl FnMut() -> io::Result<TcpListener>,
+) -> Result<(UdpSocket, TcpListener, SocketAddr), String> {
+    // TCP and UDP can draw from different ephemeral ranges. Ask TCP
+    // for a port and keep the listener open while trying the same port
+    // on UDP. Retry a collision or a protocol-specific reservation.
+    let mut attempts = 32;
+    loop {
+        attempts -= 1;
+        let tcp = bind_tcp().map_err(|e| format!("DNS TCP : {e}"))?;
+        let dns = tcp.local_addr().map_err(|e| e.to_string())?;
+        match UdpSocket::bind(dns) {
+            Ok(udp) => return Ok((udp, tcp, dns)),
+            Err(e)
+                if attempts > 0
+                    && matches!(
+                        e.kind(),
+                        io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+                    ) => {}
+            Err(e) => return Err(format!("DNS UDP : {e}")),
+        }
+    }
+}
+
 fn dns_result(r: &[u8]) -> (&'static str, Category) {
     if r[3] & 15 == 5 {
         ("REFUSED", Category::DnsRefused)
@@ -731,6 +759,32 @@ impl Drop for ActiveClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ephemeral_dns_retries_when_the_first_tcp_port_is_busy_on_udp() {
+        let find_pair = || {
+            (0..32)
+                .find_map(|_| {
+                    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+                    let udp = UdpSocket::bind(tcp.local_addr().unwrap()).ok()?;
+                    Some((tcp, udp))
+                })
+                .expect("a shared TCP and UDP port")
+        };
+
+        let (blocked_tcp, blocked_udp) = find_pair();
+        let (available_tcp, available_udp) = find_pair();
+        let expected = available_tcp.local_addr().unwrap();
+        drop(available_udp);
+        let mut candidates = [blocked_tcp, available_tcp].into_iter();
+        let (udp, tcp, address) =
+            bind_ephemeral_dns(|| Ok(candidates.next().expect("two candidates"))).unwrap();
+
+        assert_eq!(address, expected);
+        assert_eq!(udp.local_addr().unwrap(), expected);
+        assert_eq!(tcp.local_addr().unwrap(), expected);
+        drop(blocked_udp);
+    }
 
     #[test]
     fn the_guard_hits_only_on_a_repetition_of_the_same_key() {
