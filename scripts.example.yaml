@@ -51,12 +51,12 @@ scripts:
   # kaiHEN release at ../kaiHEN-20261117.1 from the project root, its
   # default; add --dir if yours lives elsewhere. The console and SD card
   # prerequisites are the README's, not the script's.
-  - id: kaihen
-    name: kaiHEN
+  - id: civswitchfs-kaihen
+    name: CivSwitchFS-kaiHEN
     repo: https://github.com/s8n/CivSwitchFS-kaiHEN
     ref: slop
     node: 20
-    visible: false
+    visible: true
     commands:
       - name: Persist chain
         pre-exec: npm install
