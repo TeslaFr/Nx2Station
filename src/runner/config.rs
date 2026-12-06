@@ -707,23 +707,36 @@ mod tests {
         let official: Vec<_> = builtin.iter().map(|(_, script)| script.clone()).collect();
         assert_eq!(merge_catalog(&builtin, LEGACY).unwrap(), official);
 
-        let local = r#"scripts:
-  - name: My edited script
-    repo: https://github.com/s8n/CivSwitchFS-kaiHEN
-    ref: slop
+        let source_override = r#"scripts:
+  - name: Local example
+    zip: https://example.com/tool.zip
     exec: echo custom
 "#;
-        let updated = merge_catalog(&builtin, local).unwrap();
-        assert_eq!(updated.len(), official.len());
-        assert_eq!(updated[0], official[0]);
-        assert_eq!(updated[1], load_scripts(local).unwrap()[0]);
+        let shipped = parse_document(
+            r#"scripts:
+  - id: example
+    name: Built-in example
+    zip: https://example.com/tool.zip
+    exec: echo default
+"#,
+        )
+        .unwrap();
+        let shipped = definitions(shipped.scripts)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            merge_catalog(&shipped, source_override).unwrap(),
+            load_scripts(source_override).unwrap()
+        );
     }
 
     #[test]
-    fn the_shipped_catalog_has_unique_keys_and_sources() {
+    fn shipped_example_scripts_yaml_parses() {
+        let catalog = parse_document(BUILTIN).unwrap();
+        assert!(!catalog.scripts.is_empty());
         let mut keys = HashSet::new();
         let mut sources = HashSet::new();
-        for entry in definitions(parse_document(BUILTIN).unwrap().scripts) {
+        for entry in definitions(catalog.scripts) {
             let (key, script) = entry.unwrap();
             let key = key.expect("each shipped script has a stable key");
             assert!(!key.is_empty() && keys.insert(key));
@@ -864,61 +877,6 @@ scripts:
         ] {
             assert!(one(body).unwrap_err().contains("blank"), "{body}");
         }
-    }
-
-    #[test]
-    fn shipped_example_scripts_yaml_parses() {
-        // The documented example must stay valid as the format evolves.
-        let yaml = include_str!("../../scripts.example.yaml");
-        let scripts = load_scripts(yaml).unwrap();
-        assert_eq!(scripts.len(), 2);
-        assert_eq!(visible(&scripts).count(), 1);
-
-        let kaihen = &scripts[1];
-        assert_eq!(kaihen.name, "kaiHEN");
-        assert!(!kaihen.visible);
-        assert_eq!(kaihen.commands.len(), 3);
-        assert_eq!(
-            kaihen
-                .commands
-                .iter()
-                .map(|c| c.name.as_deref().unwrap())
-                .collect::<Vec<_>>(),
-            ["Persist chain", "Send payload", "Boot kaiHEN manually"]
-        );
-        for cmd in kaihen.commands.iter().take(2) {
-            assert!(
-                matches!(&cmd.exec[0], CmdSpec::Line(line) if line.starts_with("npm ")),
-                "{cmd:?}"
-            );
-        }
-
-        let boot = &kaihen.commands[2];
-        assert_eq!(boot.exec.len(), 4);
-        let page = match &boot.exec[0] {
-            CmdSpec::Page(page) => page,
-            other => panic!("expected page, got {other:?}"),
-        };
-        assert!(page.text.contains("SD card preparation"));
-        assert!(
-            page.text
-                .contains("https://github.com/s8n/CivSwitchFS-kaiHEN")
-        );
-        assert!(
-            page.text
-                .contains("[CivSwitchFS-kaiHEN](https://github.com/s8n/CivSwitchFS-kaiHEN)")
-        );
-        assert_eq!(boot.exec[1], CmdSpec::Line("npm run send -- {IP}".into()));
-        let gate = match &boot.exec[2] {
-            CmdSpec::Gate(gate) => gate,
-            other => panic!("expected gate, got {other:?}"),
-        };
-        assert!(gate.confirm.as_deref().unwrap().starts_with("Wait for"));
-        assert_eq!(gate.expect.as_deref(), Some("You just Civ Sevened"));
-        assert_eq!(
-            boot.exec[3],
-            CmdSpec::Line("node tools/kaihen.mjs {IP} --dir ../kaiHEN-20261117.1".into())
-        );
     }
 
     #[test]

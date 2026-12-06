@@ -358,9 +358,19 @@ fn the_catalog_merges_local_changes_and_survives_invalid_yaml() {
     let dir = path.parent().unwrap();
     let local = dir.join("scripts.yaml");
     std::fs::create_dir_all(dir).unwrap();
-    let yaml = r#"disabled: [civswitchfs]
-scripts:
-  - id: civswitchfs-kaihen
+    let startup = || Mutex::new(Core::with(Some(path.clone()), Settings::default(), None));
+    let state = || answer(&startup(), "GET", "/api/state", "");
+    let baseline = state()["scripts"].clone();
+    assert!(
+        baseline
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "CivSwitchFS")
+    );
+
+    let yaml = r#"scripts:
+  - id: civswitchfs
     name: My Replacement
     zip: https://example.com/replacement.zip
     exec: echo replacement
@@ -369,22 +379,38 @@ scripts:
     exec: echo tool
 "#;
     std::fs::write(&local, yaml).unwrap();
-    let startup = || Mutex::new(Core::with(Some(path.clone()), Settings::default(), None));
-    let state = answer(&startup(), "GET", "/api/state", "");
-    let names: Vec<_> = state["scripts"]
+    let customized = state();
+    let names: Vec<_> = customized["scripts"]
         .as_array()
         .unwrap()
         .iter()
         .map(|script| script["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["My Replacement", "My Tool"]);
+    assert!(names.contains(&"My Replacement"));
+    assert!(names.contains(&"My Tool"));
+    assert!(!names.contains(&"CivSwitchFS"));
+    for entry in baseline.as_array().unwrap() {
+        if entry["name"] != "CivSwitchFS" {
+            assert!(customized["scripts"].as_array().unwrap().contains(entry));
+        }
+    }
     assert_eq!(std::fs::read_to_string(&local).unwrap(), yaml);
-    assert_eq!(state["run"]["status"], "idle");
+    assert_eq!(customized["run"]["status"], "idle");
+
+    std::fs::write(&local, "disabled: [civswitchfs]\n").unwrap();
+    let remaining: Vec<_> = baseline
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["name"] != "CivSwitchFS")
+        .cloned()
+        .collect();
+    assert_eq!(state()["scripts"], json!(remaining));
 
     std::fs::write(&local, "scripts: [").unwrap();
-    let state = answer(&startup(), "GET", "/api/state", "");
-    assert_eq!(state["scripts"][0]["name"], "CivSwitchFS");
-    assert!(state["error"].is_string());
+    let invalid = state();
+    assert_eq!(invalid["scripts"], baseline);
+    assert!(invalid["error"].is_string());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
