@@ -69,6 +69,8 @@ pub struct App {
     /// Domain being allowed in the dialog opened from a refused DNS row
     /// of a traffic window, with the pattern typed so far.
     allowing: Option<AllowState>,
+    /// Traffic window that owns the dialog, or None when embedded.
+    allowing_source: Option<Source>,
     /// Whether the DNS rules dialog is open.
     rules_open: bool,
     /// Whether the add-device dialog is open.
@@ -134,6 +136,7 @@ pub struct App {
     hidden: Hidden,
     /// The hidden-domains editor is open.
     hidden_open: bool,
+    hidden_source: Option<Source>,
     /// Its add / edit area, and the row being edited if any.
     hidden_add: AllowState,
     hidden_editing: Option<usize>,
@@ -426,6 +429,7 @@ impl App {
             new_name: String::new(),
             naming: None,
             allowing: None,
+            allowing_source: None,
             rules_open: false,
             add_open: false,
             confirm_clear: false,
@@ -466,6 +470,7 @@ impl App {
                 banned: !settings.show_banned_traffic,
             },
             hidden_open: false,
+            hidden_source: None,
             hidden_add: AllowState::default(),
             hidden_editing: None,
             hidden_error: None,
@@ -862,6 +867,7 @@ impl App {
                 match self.add_rule(&state.text, state.subdomains) {
                     Ok(()) => {
                         self.allow_error = None;
+                        self.allowing_source = None;
                         self.toast = Some(crate::ui::Toast::new(
                             self.language.text("Rule added.").to_owned(),
                         ));
@@ -877,6 +883,7 @@ impl App {
             }
         } else if cancel || modal.should_close() {
             self.allowing = None;
+            self.allowing_source = None;
             self.allow_error = None;
         }
     }
@@ -1590,7 +1597,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
             self.confirm_clear = true;
         }
         if open_hidden {
-            self.open_hidden_dialog();
+            self.open_hidden_dialog(None);
         }
         if open_assistant {
             self.open_tuto();
@@ -1919,10 +1926,10 @@ crate::ui::directed(ui, language.rtl(), |ui| {
     }
     fn traffic_windows(&mut self, ctx: &egui::Context) {
         let language = self.language;
-        let mut closed = Vec::new();
+        let mut traffic = std::mem::take(&mut self.traffic);
         let hidden = self.hidden.clone();
         let mut asks = Vec::new();
-        for (&source, view) in &mut self.traffic {
+        traffic.retain(|&source, view| {
             let label = source_label(language, source);
             let name = device_ip(source)
                 .and_then(|ip| self.devices.get(&ip))
@@ -1938,54 +1945,75 @@ crate::ui::directed(ui, language.rtl(), |ui| {
                 .with_decorations(false)
                 .with_inner_size([820.0, 420.0])
                 .with_min_inner_size([480.0, 240.0]);
-            // The button only names the domain to allow; the dialog
-            // itself is a ctx-level layer shown by the main window pass
-            // once every viewport has reported its clicks.
             let mut ask = TrafficAsk::default();
             let close =
                 ctx.show_viewport_immediate(traffic_viewport(source), builder, |ui, class| {
-                    traffic_ui(
+                    let close = traffic_ui(
                         ui, class, language, &title, &entries, &hidden, view, &mut ask,
-                    )
+                    );
+                    let native = class == egui::ViewportClass::Immediate;
+                    if let Some(text) = ask.allow.take() {
+                        self.allowing = Some(AllowState {
+                            text,
+                            subdomains: false,
+                        });
+                        self.allowing_source = native.then_some(source);
+                        self.allow_error = None;
+                    }
+                    if self.allowing_source == Some(source) {
+                        if close {
+                            self.allowing = None;
+                            self.allowing_source = None;
+                            self.allow_error = None;
+                        } else {
+                            self.allow_dialog(ui.ctx());
+                        }
+                    }
+                    if ask.manage {
+                        self.open_hidden_dialog(native.then_some(source));
+                    }
+                    if self.hidden_source == Some(source) {
+                        if close {
+                            self.hidden_open = false;
+                            self.hidden_source = None;
+                        } else {
+                            self.hidden_dialog(ui.ctx());
+                        }
+                    }
+                    close
                 });
-            asks.push((ask.hide, ask.unhide, ask.manage));
-            if let Some(text) = ask.allow {
-                self.allowing = Some(AllowState {
-                    text,
-                    subdomains: false,
-                });
-                self.allow_error = None;
-                // The dialog belongs to the main window: bring it
-                // forward so the backdrop never hides it.
-                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
-            }
-            if close {
-                closed.push(source);
-            }
+            asks.push((ask.hide, ask.unhide));
+            !close
+        });
+        self.traffic = traffic;
+        if self.allowing_source.is_none() {
+            self.allow_dialog(ctx);
         }
-        for source in closed {
-            self.traffic.remove(&source);
-        }
-        for (hide, unhide, manage) in asks {
+        for (hide, unhide) in asks {
             if let Some(domain) = hide {
                 let _ = self.hide_domain(&domain, false);
             }
             if let Some(domain) = unhide {
+                let edited = self
+                    .hidden_editing
+                    .map(|index| self.hidden.rules[index].clone());
                 self.hidden
                     .rules
                     .retain(|rule| rule.subdomains || !rule.pattern.eq_ignore_ascii_case(&domain));
+                if let Some(edited) = edited {
+                    self.hidden_editing = self.hidden.rules.iter().position(|rule| *rule == edited);
+                    if self.hidden_editing.is_none() {
+                        self.hidden_add = AllowState::default();
+                        self.hidden_error = None;
+                    }
+                }
                 let _ = self.persist();
-            }
-            if manage {
-                self.open_hidden_dialog();
-                // The editor belongs to the main window: bring it
-                // forward so it never opens behind the traffic.
-                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
             }
         }
     }
-    fn open_hidden_dialog(&mut self) {
+    fn open_hidden_dialog(&mut self, source: Option<Source>) {
         self.hidden_open = true;
+        self.hidden_source = source;
         self.hidden_add = AllowState::default();
         self.hidden_editing = None;
         self.hidden_error = None;
@@ -2191,6 +2219,7 @@ crate::ui::directed(ui, language.rtl(), |ui| {
             }
         } else if close || modal.should_close() {
             self.hidden_open = false;
+            self.hidden_source = None;
         }
     }
     /// One-time hint after the first hide with a working tray: the
@@ -2242,6 +2271,12 @@ crate::ui::directed(ui, language.rtl(), |ui| {
             // No egui pass runs while hidden, so child windows could not be
             // kept alive: close them together with the main window.
             self.traffic.clear();
+            if self.hidden_source.take().is_some() {
+                self.hidden_open = false;
+            }
+            self.allowing = None;
+            self.allowing_source = None;
+            self.allow_error = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -2923,11 +2958,12 @@ crate::ui::directed(ui, language.rtl(), |ui| {
                     // Only offered when the settings file has a home.
                     if let Some(folder) = self.path.as_deref().and_then(Path::parent)
                         && ui.link(language.text("Configuration folder")).clicked()
+                        && let Err(error) = open_configuration_folder(folder)
                     {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
-                            "file://{}",
-                            folder.display()
-                        )));
+                        self.error = Some(format!(
+                            "{} {error}",
+                            language.text("Could not open the configuration folder.")
+                        ));
                     }
                     if ui.link(language.text("Third-party notices")).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(repository_file(
@@ -3210,10 +3246,6 @@ impl eframe::App for App {
         // Shown last so that a Hide or Clear handled above already applies.
         self.traffic_windows(&ctx);
         if cards {
-            // The Allow buttons live in traffic viewports: their dialog
-            // is shown once they have all reported the row the user
-            // picked.
-            self.allow_dialog(&ctx);
             // The rules dialog is opened from the devices heading row
             // above.
             self.rules_dialog(&ctx);
@@ -3224,9 +3256,8 @@ impl eframe::App for App {
         }
         // Settings: opened from the header's gear button.
         self.settings_dialog(&ctx);
-        if cards {
-            // The hidden-domains editor, from the card menu or a
-            // traffic window.
+        if cards && self.hidden_source.is_none() {
+            // The editor opened from the card menu or embedded traffic.
             self.hidden_dialog(&ctx);
         }
         // The close question, from the window's close button.
@@ -3306,6 +3337,24 @@ fn paint_window_border(ui: &egui::Ui, window: egui::Rect) {
 }
 /// The URL identifying a script source, used both to name it in the run
 /// confirmation and as the key remembered in `confirmed_sources`.
+/// Pass a filesystem path to the desktop's directory opener.
+fn open_configuration_folder(folder: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    #[cfg(target_os = "linux")]
+    let opener = "xdg-open";
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(target_os = "windows")]
+    let opener = "explorer.exe";
+
+    let mut child = std::process::Command::new(opener).arg(folder).spawn()?;
+    // Some directory openers stay alive for as long as their window is open.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 fn source_url(source: &ScriptSource) -> &str {
     match source {
         ScriptSource::Repo { url, .. } => url,
@@ -3441,7 +3490,7 @@ fn matches(entry: &Entry, language: Language, lowercase_filter: &str) -> bool {
 }
 /// Content of one traffic window. Returns true when it must be closed.
 /// `allow` receives the name of a refused DNS row the user chose to
-/// allow, for the dialog the main window shows afterwards.
+/// allow, for the dialog shown in the same viewport.
 // One window's whole context: grouping these would only move the
 // list into a struct built at the single call site.
 #[allow(clippy::too_many_arguments)]
@@ -3465,6 +3514,7 @@ fn traffic_ui(
     }
     let mut content = |ui: &mut egui::Ui| {
         let colors = crate::ui::palette(ui);
+        let content_width = ui.available_width();
         // The title bar carries the window buttons; here ✕ really
         // closes the viewport.
         let strip = ui.horizontal(|ui| {
@@ -3624,16 +3674,38 @@ fn traffic_ui(
         // The table: the header stays visible while the rows scroll,
         // and the colours follow the result, always with its text.
         let plain = ui.visuals().text_color();
+        let allow_label = language.text("Allow");
+        let allow_font = egui::TextStyle::Button.resolve(ui.style());
+        let allow_width = ui.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(allow_label.to_owned(), allow_font, plain)
+                .size()
+                .x
+        });
+        let eye_size = 22.0;
+        let spacing = ui.spacing().item_spacing.x;
+        let actions_width =
+            allow_width.ceil() + 2.0 * ui.spacing().button_padding.x + spacing + eye_size + 2.0;
+        // Reserve room for the localized actions first. The other columns
+        // share what remains and truncate text that exceeds their width.
+        let widths = [150.0, 132.0, 70.0, 152.0, 45.0, 115.0];
+        let available = content_width
+            - ui.spacing().scroll.allocated_width()
+            - widths.len() as f32 * spacing
+            - actions_width;
+        let scale = (available / widths.iter().sum::<f32>()).clamp(0.0, 1.0);
+        let column = |width| egui_extras::Column::exact(width * scale).clip(true);
+        let [time, client, service, _, kind, result] = widths;
         let table = egui_extras::TableBuilder::new(ui)
             .striped(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(egui_extras::Column::exact(150.0))
-            .column(egui_extras::Column::initial(130.0).at_least(70.0))
-            .column(egui_extras::Column::initial(70.0).at_least(55.0))
-            .column(egui_extras::Column::remainder().at_least(120.0))
-            .column(egui_extras::Column::initial(50.0).at_least(40.0))
-            .column(egui_extras::Column::initial(140.0).at_least(100.0))
-            .column(egui_extras::Column::exact(112.0))
+            .column(column(time))
+            .column(column(client))
+            .column(column(service))
+            .column(egui_extras::Column::remainder().clip(true))
+            .column(column(kind))
+            .column(column(result))
+            .column(egui_extras::Column::exact(actions_width))
             .resizable(false)
             .min_scrolled_height(100.0);
         table
@@ -3648,7 +3720,9 @@ fn traffic_ui(
                     "",
                 ] {
                     header.col(|ui| {
-                        ui.label(RichText::new(title).heading().size(14.0));
+                        ui.add(
+                            egui::Label::new(RichText::new(title).heading().size(14.0)).truncate(),
+                        );
                     });
                 }
             })
@@ -3675,18 +3749,20 @@ fn traffic_ui(
                             // Local time at a glance, the UTC stamp one
                             // hover away.
                             let time = ui
-                                .label(local_timestamp(entry.time))
+                                .add(egui::Label::new(local_timestamp(entry.time)).truncate())
                                 .on_hover_text(format!("{} UTC", timestamp(entry.time)));
                             let _ = time;
                         });
                         row.col(|ui| {
-                            ui.label(language.message(&entry.client));
+                            ui.add(egui::Label::new(language.message(&entry.client)).truncate());
                         });
                         row.col(|ui| {
-                            ui.label(&entry.protocol);
+                            ui.add(egui::Label::new(&entry.protocol).truncate());
                         });
                         row.col(|ui| {
-                            let target = ui.label(language.history_target(&entry.target));
+                            let target = ui.add(
+                                egui::Label::new(language.history_target(&entry.target)).truncate(),
+                            );
                             // Right click: copy the domain, or allow it
                             // straight from the refused row.
                             target.context_menu(|ui| {
@@ -3711,9 +3787,10 @@ fn traffic_ui(
                             });
                         });
                         row.col(|ui| {
-                            ui.label(language.message(&entry.kind));
+                            ui.add(egui::Label::new(language.message(&entry.kind)).truncate());
                         });
                         row.col(|ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                             let text = language.message(&entry.result);
                             match result_icon {
                                 Some(icon) => {
@@ -3730,7 +3807,7 @@ fn traffic_ui(
                         row.col(|ui| {
                             if entry.category == Category::DnsRefused
                                 && dns::is_plain_domain(&entry.target)
-                                && ui.small_button(language.text("Allow")).clicked()
+                                && ui.small_button(allow_label).clicked()
                             {
                                 allow_here = Some(entry.target.clone());
                             }
@@ -3745,7 +3822,7 @@ fn traffic_ui(
                                             let eye = crate::ui::sized_icon_button(
                                                 ui,
                                                 crate::ui::Icon::EyeOff,
-                                                22.0,
+                                                eye_size,
                                             )
                                             .on_hover_text(language.text("Hide this domain"));
                                             if eye.clicked() {
@@ -3755,7 +3832,7 @@ fn traffic_ui(
                                             let eye = crate::ui::sized_icon_button(
                                                 ui,
                                                 crate::ui::Icon::Eye,
-                                                22.0,
+                                                eye_size,
                                             )
                                             .on_hover_text(language.text("Show again"));
                                             if eye.clicked() {
@@ -4043,7 +4120,7 @@ mod tests {
         app.hidden.banned = true;
         app.hide_domain_unsaved("a.example");
         app.hide_domain_unsaved("b.example");
-        app.open_hidden_dialog();
+        app.open_hidden_dialog(None);
         let ctx = egui::Context::default();
         pointer_frame(&mut app, &ctx, vec![]);
         pointer_frame(&mut app, &ctx, vec![]);
@@ -4158,6 +4235,32 @@ mod tests {
             commands
                 .iter()
                 .any(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
+        );
+    }
+    #[test]
+    fn configuration_folder_does_not_open_a_browser_url() {
+        let (mut app, _) = app();
+        let file = temp_settings("configuration-folder");
+        std::fs::write(&file, "").unwrap();
+        app.path = Some(file.join("settings.json"));
+        app.settings_open = true;
+        let ctx = egui::Context::default();
+        pointer_frame(&mut app, &ctx, vec![]);
+        let out = pointer_frame(&mut app, &ctx, vec![]);
+        let pos = find(&out, "Dossier de configuration").unwrap().center();
+        pointer_frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(pos), pointer_button(pos, true)],
+        );
+        let out = pointer_frame(&mut app, &ctx, vec![pointer_button(pos, false)]);
+        std::fs::remove_file(file).unwrap();
+        assert!(app.error.is_some());
+        assert!(
+            !out.platform_output
+                .commands
+                .iter()
+                .any(|command| { matches!(command, egui::OutputCommand::OpenUrl(_)) })
         );
     }
     #[test]
@@ -4370,6 +4473,7 @@ mod tests {
                 // Tests see every line unless they hide some themselves.
                 hidden: Hidden::default(),
                 hidden_open: false,
+                hidden_source: None,
                 hidden_add: AllowState::default(),
                 hidden_editing: None,
                 hidden_error: None,
@@ -4383,6 +4487,7 @@ mod tests {
                 new_name: String::new(),
                 naming: None,
                 allowing: None,
+                allowing_source: None,
                 rules_open: false,
                 add_open: false,
                 confirm_clear: false,
@@ -5503,6 +5608,68 @@ mod tests {
         let out = pointer_frame(app, ctx, vec![]);
         click(app, ctx, find(&out, "Autoriser").unwrap().center());
         pointer_frame(app, ctx, vec![])
+    }
+    #[test]
+    fn allow_dialog_opens_in_the_native_traffic_viewport() {
+        let (mut app, _) = app();
+        push(
+            &app,
+            42,
+            40000,
+            Category::DnsRefused,
+            "example.com",
+            "REFUSED",
+        );
+        assert_dialog_opens_in_native_traffic(&mut app, "Autoriser", "Autoriser un domaine");
+    }
+    #[test]
+    fn hidden_dialog_opens_in_the_native_traffic_viewport() {
+        let (mut app, _) = app();
+        assert_dialog_opens_in_native_traffic(&mut app, "Domaines masqués…", "Domaines masqués");
+    }
+    fn assert_dialog_opens_in_native_traffic(app: &mut App, button: &str, heading: &str) {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let source = Source::Device(IpAddr::from(D42));
+        app.open_traffic(&ctx, source);
+
+        let input = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let painted = std::rc::Rc::new(std::cell::RefCell::new(egui::FullOutput::default()));
+        egui::Context::set_immediate_viewport_renderer({
+            let input = input.clone();
+            let painted = painted.clone();
+            move |ctx, mut viewport| {
+                let mut raw = egui::RawInput {
+                    viewport_id: viewport.ids.this,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(820.0, 420.0),
+                    )),
+                    events: input.take(),
+                    ..Default::default()
+                };
+                raw.viewports
+                    .insert(viewport.ids.this, egui::ViewportInfo::default());
+                let mut output = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
+                output.textures_delta.clear();
+                *painted.borrow_mut() = output;
+            }
+        });
+
+        pointer_frame(app, &ctx, vec![]);
+        pointer_frame(app, &ctx, vec![]);
+        let pos = find(&painted.borrow(), button).unwrap().center();
+        input.replace(vec![
+            egui::Event::PointerMoved(pos),
+            pointer_button(pos, true),
+        ]);
+        pointer_frame(app, &ctx, vec![]);
+        input.replace(vec![pointer_button(pos, false)]);
+        pointer_frame(app, &ctx, vec![]);
+        let root = pointer_frame(app, &ctx, vec![]);
+
+        assert!(find(&painted.borrow(), heading).is_some());
+        assert!(find(&root, heading).is_none());
     }
     #[test]
     fn allowing_a_refused_domain_straight_from_the_traffic_window() {
@@ -6908,6 +7075,52 @@ mod tests {
         let out = pointer_frame(&mut app, &ctx, vec![]);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 650.0));
         assert_eq!(borders(&out), [screen]);
+    }
+    #[test]
+    fn traffic_row_actions_fit_at_default_and_minimum_widths() {
+        let entries = [Entry::device(
+            SocketAddr::from(([192, 168, 1, 252], 39944)),
+            Category::DnsRefused,
+            "DNS UDP",
+            "a-very-long-domain-name-for-the-traffic-table.example.com",
+            "A",
+            "REFUSED",
+        )];
+        let ctx = egui::Context::default();
+        let mut view = TrafficView::default();
+        let mut ask = TrafficAsk::default();
+        let mut frame = |width| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 420.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                traffic_ui(
+                    ui,
+                    egui::ViewportClass::Immediate,
+                    Language::Fr,
+                    "Trafic",
+                    &entries,
+                    &Hidden::default(),
+                    &mut view,
+                    &mut ask,
+                );
+            });
+            out.textures_delta.clear();
+            out
+        };
+        for width in [820.0, 480.0, 820.0] {
+            frame(width);
+            let out = frame(width);
+            let allow = find(&out, "Autoriser").expect("visible Allow button");
+            assert!(
+                allow.right() + 22.0 <= width,
+                "row actions overflow at {width}"
+            );
+        }
     }
     #[test]
     fn native_traffic_window_has_a_visible_border() {

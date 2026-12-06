@@ -131,6 +131,7 @@
  "About": "Tentang",
  "MIT license": "Lisensi MIT",
  "Configuration folder": "Folder konfigurasi",
+ "Could not open the configuration folder.": "Folder konfigurasi tidak dapat dibuka.",
  "Third-party notices": "Pemberitahuan pihak ketiga",
  "Nintendo local network": "Jaringan lokal Nintendo",
  "Restore": "Pulihkan",

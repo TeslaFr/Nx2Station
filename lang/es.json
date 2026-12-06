@@ -131,6 +131,7 @@
  "About": "Acerca de",
  "MIT license": "Licencia MIT",
  "Configuration folder": "Carpeta de configuración",
+ "Could not open the configuration folder.": "No se pudo abrir la carpeta de configuración.",
  "Third-party notices": "Avisos de terceros",
  "Nintendo local network": "Red local Nintendo",
  "Restore": "Restaurar",

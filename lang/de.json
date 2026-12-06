@@ -131,6 +131,7 @@
  "About": "Info",
  "MIT license": "MIT-Lizenz",
  "Configuration folder": "Konfigurationsordner",
+ "Could not open the configuration folder.": "Der Konfigurationsordner konnte nicht geöffnet werden.",
  "Third-party notices": "Hinweise zu Drittanbietern",
  "Nintendo local network": "Lokales Nintendo-Netzwerk",
  "Restore": "Wiederherstellen",

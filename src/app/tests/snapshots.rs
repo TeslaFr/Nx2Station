@@ -512,7 +512,7 @@ fn ui_snapshots() {
             app.hidden.banned = true;
             app.hide_domain_unsaved("telemetry.example.net");
             app.hide_domain_unsaved("*.tracker.example");
-            app.open_hidden_dialog();
+            app.open_hidden_dialog(None);
         }),
         ("6-traffic", [1000, 650], |app, _, ctx| {
             populate(app);

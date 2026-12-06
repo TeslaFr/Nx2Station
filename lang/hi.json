@@ -131,6 +131,7 @@
  "About": "परिचय",
  "MIT license": "MIT लाइसेंस",
  "Configuration folder": "कॉन्फ़िगरेशन फ़ोल्डर",
+ "Could not open the configuration folder.": "कॉन्फ़िगरेशन फ़ोल्डर नहीं खोला जा सका।",
  "Third-party notices": "तृतीय-पक्ष सूचनाएँ",
  "Nintendo local network": "Nintendo लोकल नेटवर्क",
  "Restore": "पुनर्स्थापित करें",

@@ -131,6 +131,7 @@
  "About": "About",
  "MIT license": "MIT license",
  "Configuration folder": "Configuration folder",
+ "Could not open the configuration folder.": "Could not open the configuration folder.",
  "Third-party notices": "Third-party notices",
  "Nintendo local network": "Nintendo local network",
  "Restore": "Restore",

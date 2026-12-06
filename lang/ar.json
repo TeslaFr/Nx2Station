@@ -131,6 +131,7 @@
  "About": "حول",
  "MIT license": "رخصة MIT",
  "Configuration folder": "مجلد الإعدادات",
+ "Could not open the configuration folder.": "تعذّر فتح مجلد الإعدادات.",
  "Third-party notices": "إشعارات الأطراف الخارجية",
  "Nintendo local network": "الشبكة المحلية Nintendo",
  "Restore": "استعادة",

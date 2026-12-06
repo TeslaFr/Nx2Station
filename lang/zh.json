@@ -131,6 +131,7 @@
  "About": "关于",
  "MIT license": "MIT 许可证",
  "Configuration folder": "配置文件夹",
+ "Could not open the configuration folder.": "无法打开配置文件夹。",
  "Third-party notices": "第三方声明",
  "Nintendo local network": "Nintendo 本地网络",
  "Restore": "还原",
